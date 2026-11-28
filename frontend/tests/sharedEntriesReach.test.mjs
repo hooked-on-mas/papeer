@@ -79,9 +79,7 @@ const STAGED_WEB_ONLY = [
   ['edits.canonical-initialization-read-proof', 'runtime/edits/canonicalInitializationReadProof.ts'],
   ['edits.canonical-local-grant', 'runtime/edits/canonicalLocalGrant.ts'],
 ];
-const STAGED_PC_ONLY = [
-  ['migration.legacy-annotations', 'migrations/legacyAnnotations.ts'],
-];
+const STAGED_PC_ONLY = [];
 /** 未整理: reached from neither entry by runtime imports. Third column = reach when type-only imports are also followed (pinned separately because a
  * type-only edge is not an execution edge). Each of these carries a `note` in the registry (checked below). */
 const STAGED_NONE_UNSORTED = [
@@ -93,6 +91,7 @@ const STAGED_NONE_UNSORTED = [
   ['reader.page-mapping', 'features/reader/pageMapping.ts', 'none'],
   ['edits.canonical-initialization-storage', 'runtime/edits/canonicalInitializationStorage.ts', 'both'],
   ['edits.dataset-transition-session', 'runtime/edits/DatasetTransitionSession.ts', 'none'],
+  ['migration.legacy-annotations', 'migrations/legacyAnnotations.ts', 'none'],
   ['migration.legacy-backup', 'migrations/legacyBackup.ts', 'web'],
   ['migration.stored-backup', 'migrations/storedLegacyBackup.ts', 'web'],
   ['migration.legacy-drive', 'migrations/legacyDrive.ts', 'web'],
@@ -106,14 +105,14 @@ const rows = [
   ...STAGED_NONE_UNSORTED.map(([id, source]) => ({ id, source, connection: 'staged', expected: 'none' })),
 ];
 
-test('CURRENT STATE: the registry has 62 entries = 4 connected + 58 staged (40 both + 7 one-sided + 11 unreachable 未整理)', () => {
+test('CURRENT STATE: the registry has 62 entries = 4 connected + 58 staged (40 both + 6 one-sided + 12 unreachable 未整理)', () => {
   assert.equal(registry.entries.length, 62);
   assert.equal(registry.entries.filter(entry => entry.connection === 'connected').length, 4);
   assert.equal(registry.entries.filter(entry => entry.connection === 'staged').length, 58);
   assert.equal(CONNECTED_BOTH.length, 4);
   assert.equal(STAGED_BOTH.length, 40);
-  assert.equal(STAGED_WEB_ONLY.length + STAGED_PC_ONLY.length, 7);
-  assert.equal(STAGED_NONE_UNSORTED.length, 11);
+  assert.equal(STAGED_WEB_ONLY.length + STAGED_PC_ONLY.length, 6);
+  assert.equal(STAGED_NONE_UNSORTED.length, 12);
   assert.equal(rows.length, 62);
   assert.equal(new Set(registry.entries.map(entry => entry.id)).size, 62, 'ids are unique');
   assert.equal(new Set(registry.entries.map(entry => entry.source)).size, 62, 'sources are unique');
@@ -129,14 +128,14 @@ test('CURRENT STATE: reach from the PC entry and the Web entry matches the pinne
   const wrong = rows.filter(row => reach(row.source) !== row.expected).map(row => `${row.id}: pinned ${row.expected}, actual ${reach(row.source)}`);
   assert.deepEqual(wrong, [], 'the import graph or the registry changed: re-pin on purpose (a newly reachable 未整理 entry is progress, not a failure of the product)');
   const groups = Object.fromEntries(['both', 'pc', 'web', 'none'].map(side => [side, registry.entries.filter(entry => reach(entry.source) === side).length]));
-  assert.deepEqual(groups, { both: 44, pc: 1, web: 6, none: 11 });
+  assert.deepEqual(groups, { both: 44, pc: 0, web: 6, none: 12 });
 });
 
 test('connected entries are reachable from both entries (pinned independently of sharedEntries.test.mjs)', () => {
   for (const [id, source] of CONNECTED_BOTH) assert.ok(pc.has(source) && web.has(source), id);
 });
 
-test('CURRENT STATE: 11 staged entries are reached from neither entry at runtime and are pinned as 未整理 (this is not an acceptance of them)', () => {
+test('CURRENT STATE: 12 staged entries are reached from neither entry at runtime and are pinned as 未整理 (this is not an acceptance of them)', () => {
   const unsorted = registry.entries.filter(entry => !pc.has(entry.source) && !web.has(entry.source));
   assert.deepEqual(unsorted.map(entry => entry.id).sort(), STAGED_NONE_UNSORTED.map(([id]) => id).sort());
   for (const entry of unsorted) assert.equal(entry.connection, 'staged', `${entry.id} must stay staged`);
