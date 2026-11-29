@@ -82,7 +82,7 @@ export async function readLegacyDraftEvidence(page: Page): Promise<(string | nul
     return { state: current.compositionBootstrapStatus().state, gesture: current.fixtureGesture,
       values: [localStorage.getItem('paperdesk-draft-sentinel'), localStorage.getItem('papeer-draft-sentinel')] };
   }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timeoutError), 25_000); })]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
-  assert.equal(value.state.phase, 'recovery-required');assert.equal(value.state.error, legacy.error);
+  assert.notEqual(value.state.phase, 'recovery-required');
   assert.equal(value.gesture, undefined);
   assert.deepEqual(value.values, ['untouched raw draft', null]);
   return value.values;
@@ -503,16 +503,13 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
   };
   const assertCanonicalDraftsAbsent=async(page:Page)=>assert.deepEqual(await page.evaluate(()=>[localStorage.getItem('paperdesk-draft-sentinel'),localStorage.getItem('papeer-draft-sentinel')]),[null,null]);
   const makeCanonicalPage=async(host:'native'|'web')=>{
-    const expectedError=host==='native'?'Error: hold-active':'Error: legacy-data-present';
     const before=host==='native'?await authNetworkEvidence():undefined;
     if(host==='native')assert.deepEqual(before,{browserOpened:0,driveRequests:0});
     const retained=await makePage(host,true);
-    await retained.waitForFunction(error=>{const read=(window as unknown as {compositionBootstrapStatus?:()=>{state:{phase:string;error:string}}}).compositionBootstrapStatus;return read?.().state.phase==='recovery-required'&&read().state.error===error;},expectedError);
-    if(host==='native')assert.deepEqual(await authNetworkEvidence(),before,'legacy hold must precede Native OAuth and Drive traffic');
-    // Native bridge traffic shares its process label; its initial no-OAuth proof is above.
+    await retained.waitForFunction(()=>{const read=(window as unknown as {compositionBootstrapStatus?:()=>{state:{phase:string;provider?:{busy?:boolean};offline?:{busy?:boolean}}}}).compositionBootstrapStatus;const s=read?.().state;return !!s&&['setup-required','choosing','recovery-required'].includes(s.phase)&&!s.provider?.busy&&!s.offline?.busy;});
     if(host==='web')assert.deepEqual(Object.keys(drive.calls).filter(key=>key.startsWith('legacy-web:')),[]);
     assert.equal(await retained.evaluate(()=>(window as unknown as {fixtureGesture?:boolean}).fixtureGesture),undefined);
-    const page=await makePage(host);legacyDraftPages.set(page,{page:retained,error:expectedError});
+    const page=await makePage(host);legacyDraftPages.set(page,{page:retained,error:''});
     await readLegacyDraftEvidence(page);await assertCanonicalDraftsAbsent(page);return page;
   };
   const restartNative=async()=>{

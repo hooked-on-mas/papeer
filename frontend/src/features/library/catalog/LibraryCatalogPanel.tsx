@@ -90,10 +90,17 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const folderCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of state.items) {
-      if (!item.ownerId && item.folderId) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1);
+      if (item.ownerId || !item.folderId) continue;
+      const seen = new Set<string>();
+      let fid: string | null = item.folderId;
+      while (fid && !seen.has(fid)) {
+        seen.add(fid);
+        counts.set(fid, (counts.get(fid) ?? 0) + 1);
+        fid = folderById.get(fid)?.parentId ?? null;
+      }
     }
     return counts;
-  }, [state.items]);
+  }, [state.items, folderById]);
   const catalogIds = useMemo(() => new Set(state.items.map(item => item.id)), [state.items]);
   const rows = useMemo(() => display.flat ? display.ids.flatMap(id => {
     const item = itemById.get(id); return item ? [{ key: canonicalItemKey(id), id, kind: 'item' as const, depth: 0,
