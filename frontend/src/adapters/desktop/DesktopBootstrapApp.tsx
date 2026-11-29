@@ -32,10 +32,14 @@ export function DesktopBootstrapApp({ host }: { host: DesktopBootstrapHost }) {
         renderDocument={binding => <DesktopDocumentLibrary binding={binding} />}
         renderMarkdown={binding => <DesktopMarkdownLibrary binding={binding} />} />
     </Suspense>
-    {closeState === 'refused' && <p role="alert" className="fixed bottom-2 left-2 z-50 rounded border bg-background p-2">
-      入力を確定または取り消し、保存を確認してから終了してください。</p>}
-    {closeState === 'failed' && <p role="alert" className="fixed bottom-2 left-2 z-50 rounded border bg-background p-2">
-      終了を完了できませんでした。もう一度お試しください。</p>}
+    {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-50 flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+      <span>入力を確定または取り消し、保存を確認してから終了してください。</span>
+      <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
+    </div>}
+    {closeState === 'failed' && <div role="alert" className="fixed bottom-2 left-2 z-50 flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+      <span>終了を完了できませんでした。もう一度お試しください。</span>
+      <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
+    </div>}
   </div>;
 }
 

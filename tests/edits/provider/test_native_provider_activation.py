@@ -1119,3 +1119,20 @@ def test_sync_readonly_snapshot_excludes_concurrent_write_and_next_transaction_r
         with sqlite3.connect(owner._path) as db:
             db.execute('UPDATE canonical_profiles SET payload=? WHERE identity=?', (original, identity))
     assert SqliteEditRepository(authority, scope).receipt(batch['id'])['id'] == batch['id']
+
+
+def test_transient_network_error_preserves_provider_owner_and_release_prunes_provider_handles(context):
+    registry, auth, lease, owner, verifier, scope, _admission, _authority, *_ = _sync_snapshot_fixture(context)
+    handle = registry.provider_handle(auth, lease, owner, scope)
+    assert handle in registry._handles
+    original_descriptor = verifier.descriptor
+    def transient_failure(_principal, _descriptor_id):
+        raise ValueError('drive-provider-network')
+    verifier.descriptor = transient_failure
+    with pytest.raises(ValueError, match='drive-provider-network'):
+        owner.display_title()
+    assert not owner._invalid.is_set()
+    verifier.descriptor = original_descriptor
+    owner.assert_current()
+    registry.release(auth, lease)
+    assert handle not in registry._handles

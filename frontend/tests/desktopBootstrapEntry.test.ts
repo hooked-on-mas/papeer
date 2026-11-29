@@ -591,3 +591,27 @@ test(`current Native generic denial ${status} still revokes its actual admission
     } finally { unsubscribe(); }
   } finally { await fixture.close(); }
 });
+
+test('desktop close controller dismisses refused/failed state and passes an abort signal to /shutdown', async () => {
+  const { createDesktopCloseController, tauriCloseHost } = await import('../src/adapters/desktop/desktopWindowClose.ts');
+  const controller = createDesktopCloseController(
+    { close: async () => ({ status: 'refused', reason: 'input-active', targets: [] }) },
+    { shutdown: async () => {}, exit: async () => {} },
+  );
+  await controller.request();
+  assert.equal(controller.getSnapshot(), 'refused');
+  controller.dismiss();
+  assert.equal(controller.getSnapshot(), 'idle');
+
+  const env = browserGlobals('shutdown-token');
+  try {
+    let capturedSignal: AbortSignal | undefined;
+    const host = tauriCloseHost(async (_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Response('{}', { status: 200 });
+    });
+    await host.shutdown();
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, false);
+  } finally { env.restore(); }
+});

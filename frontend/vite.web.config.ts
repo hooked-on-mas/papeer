@@ -20,9 +20,9 @@ export default defineConfig({
       for (const moduleId of this.getModuleIds()) {
         const id = moduleId.replaceAll("\\", "/");
         if (/\/node_modules\/@tauri-apps\//.test(id)
-            || /\/src\/api\/client\.ts(?:\?|$)/.test(id)
-            || /\/src\/features\/settings\//.test(id)
-            || /\/src\/app\/(?:actions|appClosing|jobHandlers)\./.test(id)) {
+            || /\/src\/adapters\/desktop\//.test(id)
+            || /\/src\/api\/connection\.ts(?:\?|$)/.test(id)
+            || /\/src\/DesktopApp\.tsx(?:\?|$)/.test(id)) {
           this.error("WebビルドへPC専用の接続・設定・操作が混入しています。");
         }
       }

@@ -12,12 +12,7 @@
       "allow": [{ "url": "http://*" }, { "url": "https://*" }, { "url": "mailto:*" }]
     },
     "dialog:default",
-    "notification:default",
-    "core:window:allow-set-progress-bar",
     "core:window:allow-hide",
-    "process:allow-exit",
-    "notification:allow-is-permission-granted",
-    "notification:allow-request-permission",
-    "core:window:allow-is-focused"
+    "process:allow-exit"
   ]
 }

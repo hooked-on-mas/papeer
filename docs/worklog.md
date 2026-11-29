@@ -10,7 +10,8 @@
 
 ### 2026-11-29
 - 旧 PC 実データ（原文・訳文 PDF 含む全件）をバックアップの上、本番 Google Drive ライブラリへ移行し、親フォルダーの件数バッジに子孫フォルダー配下の件数を含める修正と GitHub Pages 公開を反映した。
-- リポジトリ後片付けと独立コードレビューを実施。到達不能な旧 UI／ストア／API／旧 E2E テストおよび孤立スクリプトを削除し、境界・登録テストと `vectorWriter.test.ts`（CI で `.venv` 非存在時の安全なスキップ）を整備した。レビューで検出した `tools/migrate_legacy_data.py` の書誌メタデータキー不一致（`author`/`year`/`arxiv_id`）・2段所有の平坦化・リモート向け `upload="pending"` の単一トランザクション化も修正し、再検証と承認を得た。
+- リポジトリ後片付けと独立コードレビュー（Round 1〜3 収束）を実施。到達不能な旧 UI／ストア／API／旧 E2E テスト・孤立スクリプト・未使用 npm 8 パッケージ・Rust `tauri-plugin-notification`・不要権限を削減し、孤立 v1 文書 4 件を `docs/archive/` へ移管、ライセンス台帳・ワークフロー（Node 24 統一）・`vite.web.config.ts` の PC 混入ガードを更新した。
+- レビューで検出した実運用不具合を修正・検証：`migrate_legacy_data.py` の書誌キー（`author`/`year`/`arxiv_id`）・2段所有平坦化・リモート向け `upload="pending"` 単一トランザクション化、PC 版 Google Drive の一時通信断耐性、日本語 76 文字超タイトル書き出しの UTF-8 200B 切り詰め、`openScope` 再認可解放リーク、`/shutdown` タイムアウトと終了拒否通知の閉じる操作、PDF 書き出しの `\t`/`\r` 正規化とワーカーバッファ転送、参照固定のページ番号表示、切り抜き時の `手書き・図形を含める` 行表示、PWA 出力フォントの遅延キャッシュ、`_handles` リーク解消、および Markdown 競合解決拒否時のロック解除（`canDiscardRejected`）。
 
 ### 2026-11-28
 - M4（データ移行と PC 版の切り替え準備）を実装し、独立レビュー承認を得た。旧 PC データ（v8/v9）を読み取り専用で検査・バックアップ・変換してローカルまたは既存 Google Drive ライブラリへ取り込む一時 CLI（`tools/migrate_legacy_data.py`）と 1 枚手順書（[migration-runbook.md](migration-runbook.md)）を作成し、`SqliteEditRepository` の一括受信時の不要な再検証ループを最適化した。あわせて `tools/trial/`、`NativeRecoveryApp`、旧トップレベル入口および PC・Web の旧ブラウザデータ起動保留チェックを削除し、実データに対する一時フォルダーへの変換ドライランで警告なし完了を確認。

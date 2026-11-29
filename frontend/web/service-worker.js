@@ -5,6 +5,10 @@ const BASE = new URL("./", self.location.href);
 const PREFIX = `papeer-shell:${BASE.pathname}:`;
 const CACHE = PREFIX + VERSION;
 const URLS = new Set(ASSETS.map(name => new URL(name, BASE).href));
+const LAZY_URLS = new Set([
+  "fonts/output/NotoSansJP-Regular.ttf",
+  "fonts/output/NotoSerifJP-Regular.ttf",
+].map(name => new URL(name, BASE).href));
 const INDEX = new URL("index.html", BASE).href;
 
 self.addEventListener("install", event => {
@@ -49,10 +53,17 @@ self.addEventListener("fetch", event => {
     && (url.pathname === BASE.pathname || url.pathname === new URL(INDEX).pathname);
   // No wildcard runtime caching, query-string requests, fallback for arbitrary routes,
   // documents, OAuth redirects, or other apps sharing this GitHub Pages origin.
-  if (!navigation && (url.search || !URLS.has(url.href))) return;
+  const lazyAsset = !navigation && !url.search && LAZY_URLS.has(url.href);
+  if (!navigation && !lazyAsset && (url.search || !URLS.has(url.href))) return;
   const key = navigation ? INDEX : url.href;
   event.respondWith((async () => {
-    const cached = await (await caches.open(CACHE)).match(key);
-    return cached || fetch(request);
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(key);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (lazyAsset && response.ok && response.type === "basic") {
+      await cache.put(key, response.clone()).catch(() => undefined);
+    }
+    return response;
   })());
 });

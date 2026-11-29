@@ -10,7 +10,7 @@ export type CaptureDestination = 'note' | 'download' | 'clipboard';
 function outputError(cause: unknown) {
   const code = cause instanceof Error ? cause.message : '';
   if (/input-pending/.test(code)) return '描画や文字入力を確定または取り消してから出力してください。';
-  if (/font/.test(code)) return '出力に必要な文字やフォントを利用できません。内容は保持しています。';
+  if (/font|glyph/.test(code)) return '出力に必要な文字やフォントを利用できません。内容は保持しています。';
   if (/resource-limit|page-limit/.test(code)) return '一度に出力できる上限（PDF合計128MiB・10,000ページ）を超えています。';
   if (/translation/.test(code)) return '訳文の対応が未確定、または訳文のないページがあります。出力対象を確認してください。';
   if (/signed|signature|acroform/.test(code)) return '署名やフォームを保全できないため、このPDFの書き出しを中止しました。';
@@ -47,7 +47,20 @@ export function useDocumentOutput({ binding, session, active, inputBlocked, titl
     const release = binding.sessions.registerScopeViewGuard(() => !controller.current);
     return () => { mounted.current = false; controller.current?.abort(); release(); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show); };
   }, [binding.sessions]);
-  const filename = (extension: string) => `${(title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 140) || '資料').replace(/\.pdf$/i, '')}-注釈.${extension}`;
+  const filename = (extension: string) => {
+    const cleaned = (title.replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/g, '_').replace(/\.pdf$/i, '').trim() || '資料');
+    // Truncate by UTF-8 bytes so Japanese titles stay well under the desktop 240-byte filename limit.
+    const encoder = new TextEncoder();
+    let base = '';
+    let bytes = 0;
+    for (const ch of cleaned) {
+      const len = encoder.encode(ch).length;
+      if (bytes + len > 200) break;
+      base += ch;
+      bytes += len;
+    }
+    return `${base || '資料'}-注釈.${extension}`;
+  };
   async function run(operation: (signal: AbortSignal) => Promise<string>) {
     if (controller.current) return;
     const current = new AbortController(); controller.current = current; delivered.current = false; setBusy(true); setError(''); setStatus('開始時点の内容で出力しています…');

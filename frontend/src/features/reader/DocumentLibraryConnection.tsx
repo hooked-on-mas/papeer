@@ -631,7 +631,14 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current) && !isPdfPointerDraining(rootRef.current);
   const referenceControls = {
     pinned: reading.reference.mode === 'pinned',
-    label: reading.reference.target ? `${reading.reference.target.pool === 'original' ? '原文' : '訳文'}・${reading.reference.target.pageId}` : '表示対象なし',
+    label: (() => {
+      const target = reading.reference.target;
+      if (!target) return '表示対象なし';
+      const surface = target.pool === 'original' ? '原文' : '訳文';
+      const poolPages = target.pool === 'original' ? state.document?.pages : state.document?.translation?.pages;
+      const pageIndex = poolPages?.findIndex(page => page.id === target.pageId) ?? -1;
+      return pageIndex >= 0 ? `${surface}・p.${pageIndex + 1}` : surface;
+    })(),
     pin: () => {
       if (!referenceCommandAllowed()) { setCommandError('入力や保存、接触の終了後に操作してください。'); return false; }
       const active = reader.getSnapshot(), current = reader.resolvePage(active.activeSurface);

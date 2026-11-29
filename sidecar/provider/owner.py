@@ -64,9 +64,16 @@ class ProviderOperationOwner:
                 raise AuthorityError('provider-descriptor-changed')
             return actual
         except Exception as error:
+            from papeer.core.cloud_drive_auth import _OAuthFailure
             from papeer.core.providers.drive.request_group import ProviderRequestCancelled
             from papeer.core.providers.drive.transport import DriveProviderHttpError
-            if not isinstance(error, ProviderRequestCancelled) and not (isinstance(error, DriveProviderHttpError) and (error.status == 429 or 500 <= error.status <= 599)): self._invalid.set()
+            transient_http = isinstance(error, DriveProviderHttpError) and (error.status == 429 or 500 <= error.status <= 599)
+            transient_network = (
+                (isinstance(error, ValueError) and str(error) == 'drive-provider-network')
+                or (isinstance(error, _OAuthFailure) and error.code == 'network_error')
+            )
+            if not isinstance(error, ProviderRequestCancelled) and not transient_http and not transient_network:
+                self._invalid.set()
             raise
 
     def _check_locked(self):

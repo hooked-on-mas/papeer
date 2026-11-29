@@ -357,7 +357,7 @@ class NativeAuthority:
             lease = self._lease(authorization, lease_id)
             owner._memory()
             handle = secrets.token_urlsafe(32)
-            self._handles[handle] = {'namespace': lease['grant']['namespaceId'], 'offline_owner': owner, 'scope': deepcopy(admitted)}
+            self._handles[handle] = {'namespace': lease['grant']['namespaceId'], 'lease_id': lease_id, 'offline_owner': owner, 'scope': deepcopy(admitted)}
             return handle
 
     def provider_handle(self, authorization, lease_id, owner, scope):
@@ -367,7 +367,7 @@ class NativeAuthority:
         with self._lock:
             lease = self._lease(authorization, lease_id)
             handle = secrets.token_urlsafe(32)
-            self._handles[handle] = {'namespace': lease['grant']['namespaceId'], 'provider_owner': owner, 'scope': deepcopy(admitted)}
+            self._handles[handle] = {'namespace': lease['grant']['namespaceId'], 'lease_id': lease_id, 'provider_owner': owner, 'scope': deepcopy(admitted)}
             return handle
 
     def discover(self, authorization, lease_id):
@@ -433,6 +433,7 @@ class NativeAuthority:
                 del self._admissions[admission_id]
             else:
                 self._admissions = {k:v for k,v in self._admissions.items() if v['lease_id'] != lease_id}
+                self._handles = {k:v for k,v in self._handles.items() if v.get('lease_id') != lease_id}
                 del self._leases[lease_id]
 
     @contextmanager

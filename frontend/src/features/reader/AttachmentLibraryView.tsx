@@ -10,6 +10,12 @@ export function AttachmentLibraryView({ binding }: { binding: DocumentLibraryBin
   const { navigation } = useContentNavigation();
   const library = binding.sessions.getLibrary();
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
+  const activeItem = catalog.items.find(value => value.id === binding.documentId);
+  const deletedItem = catalog.deletedItems.find(value => value.id === binding.documentId);
+  const currentItem = activeItem ?? deletedItem;
+  const itemSignature = currentItem
+    ? `${currentItem.id}:${currentItem.title}:${currentItem.resourceId ?? ''}:${deletedItem ? '1' : '0'}`
+    : `missing:${catalog.selectedVersion ?? ''}`;
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
   const [attempt, setAttempt] = useState(0), [error, setError] = useState('');
   const [loaded, setLoaded] = useState<{ title: string; mediaType: string; text: string | null; url: string; deleted: boolean } | null>(null);
@@ -64,7 +70,7 @@ export function AttachmentLibraryView({ binding }: { binding: DocumentLibraryBin
     const releaseUrl = () => { if (url) { URL.revokeObjectURL(url); url = undefined; } };
     window.addEventListener('pagehide', releaseUrl);
     return () => { disposed = true; releaseUrl(); window.removeEventListener('pagehide', releaseUrl); };
-  }, [binding, attempt, catalog.selectedVersion]);
+  }, [binding, attempt, itemSignature]);
   return <section className="flex h-full min-h-0 flex-col" aria-label="添付ファイル" data-attachment-id={binding.documentId}>
     <h1 className="asset-heading shrink-0 border-b p-3">{loaded?.title ?? '添付ファイル'}</h1>
     <div className="shrink-0 border-b p-2">

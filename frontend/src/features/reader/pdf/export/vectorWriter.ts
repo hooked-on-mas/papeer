@@ -78,9 +78,10 @@ export async function exportCanonicalPdf(input: PdfExportRequest): Promise<Uint8
       page.pushOperators(concatTransformationMatrix(c*t.scaleX,s*t.scaleX,-s*t.scaleY,c*t.scaleY,t.x,t.y), setGraphicsState(opacity(style.opacity)));
       if (g.kind === 'text') {
         const font = fonts.get(g.fontFamily); if (!font) throw new Error(`pdf-export-font:${g.fontFamily}`);
+        const normalizedText = g.text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
         const supported = new Set(font.getCharacterSet());
-        for (const char of g.text) if (char !== '\n' && !supported.has(char.codePointAt(0)!)) throw new Error(`pdf-export-glyph:${g.fontFamily}:${char.codePointAt(0)!.toString(16)}`);
-        for (const [i,line] of g.text.split('\n').entries()) {
+        for (const char of normalizedText) if (char !== '\n' && !supported.has(char.codePointAt(0)!)) throw new Error(`pdf-export-glyph:${g.fontFamily}:${char.codePointAt(0)!.toString(16)}`);
+        for (const [i,line] of normalizedText.split('\n').entries()) {
           page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1,0,0,-1,0,g.fontSizePt*(.9+i*1.3)));
           page.drawText(line, { x: 0, y: 0, size: g.fontSizePt, font, color: color(style.color) }); page.pushOperators(popGraphicsState());
         }

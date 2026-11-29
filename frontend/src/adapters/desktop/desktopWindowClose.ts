@@ -23,6 +23,7 @@ export function createDesktopCloseController(session: Closable, host: DesktopClo
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    dismiss() { if (state === 'refused' || state === 'failed') set('idle'); },
     request(): Promise<void> {
       if (flight) return flight;
       const current = (async () => {
@@ -45,8 +46,18 @@ export function tauriCloseHost(fetcher: typeof fetch = globalThis.fetch): Deskto
   return {
     async shutdown() {
       const token = authToken();
-      const response = await fetcher(backendUrl('/shutdown'), { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      if (!response.ok) throw new Error('shutdown-refused');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetcher(backendUrl('/shutdown'), {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('shutdown-refused');
+      } finally {
+        clearTimeout(timer);
+      }
     },
     async exit() {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');

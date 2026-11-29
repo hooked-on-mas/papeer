@@ -104,3 +104,17 @@ test('rejects CFF fonts rather than emitting unreadable glyphs', async () => {
  const f=await fixture(); f.fonts.push({family:'cff',bytes:readFileSync(new URL('../../../../../papeer/core/assets/fonts/SourceHanSerifJP-Regular.otf',import.meta.url))});
  await assert.rejects(exportCanonicalPdf(f),/pdf-export-font-format:cff/);
 });
+
+test('normalizes CR/CRLF and tab characters in ink text annotations before glyph validation', async () => {
+ const f=await fixture();
+ f.snapshot.pages[0].annotations.push({
+  kind:'ink', id:crypto.randomUUID(),
+  geometry:{ kind:'text', widthPt:120, heightPt:40, text:'A\tB\r\nC\rD', fontSizePt:14, fontFamily:'sans-serif' },
+  style:{ color:'#000000', widthPt:1, opacity:1, highlighter:false },
+  transform:{ x:20, y:20, rotationRad:0, scaleX:1, scaleY:1 },
+ });
+ f.fonts.push({ family:'sans-serif', bytes:readFileSync(new URL('../../../../public/fonts/output/NotoSansJP-Regular.ttf', import.meta.url)) });
+ const bytes=await exportCanonicalPdf(f);
+ const parsed=await PDFDocument.load(bytes);
+ assert.equal(parsed.getPageCount(), 1);
+});

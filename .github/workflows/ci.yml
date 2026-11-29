@@ -1,5 +1,6 @@
 # Checks every pushed branch and every pull request on Windows and Linux (README「テストと lint」).
-# Three jobs run side by side:
+# Four jobs run side by side:
+#   audit    dependency vulnerability checks (Python, JavaScript, Rust)
 #   python   ruff, pyright, the generated files (frontend/openapi.json, the license inventory), pytest
 #            (Windows and Linux)
 #   frontend tsc, ESLint, node:test, vite build (Windows only: nothing in it depends on the platform)
@@ -95,7 +96,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -328,7 +329,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 

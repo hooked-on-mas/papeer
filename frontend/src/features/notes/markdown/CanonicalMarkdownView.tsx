@@ -59,7 +59,7 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
         {view.heads.map((version, index) => <option key={version} value={version}>版 {index + 1}（{version.slice(0, 8)}）</option>)}
       </NativeSelect>
     </div>}
-    {view.heads.length > 1 && <MarkdownConflictPanel port={view.conflict} />}
+    {(view.heads.length > 1 || view.conflict.canDiscardRejected) && <MarkdownConflictPanel port={view.conflict} />}
     {view.error && <div role="alert" className="flex shrink-0 items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
       <span>{view.error}</span><Button type="button" variant="outline" size="xs" onClick={view.retry}>再試行</Button>
     </div>}

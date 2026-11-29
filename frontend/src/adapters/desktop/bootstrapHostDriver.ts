@@ -109,7 +109,10 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       const response = await fetcher(backendUrl(path), { method:'POST', headers:{ 'Content-Type':'application/json', [authorizationHeader]:`Bearer ${token}`,
         ...(lease ? { [hostLeaseHeader]:lease.id } : {}), ...(admission ? { [admissionHeader]:admission } : {}),
         ...(providerOperation ? { 'X-Papeer-Provider-Operation':providerOperation } : {}) }, body:JSON.stringify(body), signal:controller.signal });
-      const bodyValue: unknown = await response.json(); check(signal);
+      let bodyValue: unknown;
+      try { bodyValue = await response.json(); }
+      catch (parseError) { if (response.ok) throw parseError; bodyValue = undefined; }
+      check(signal);
       if (closed || (lease && !lease.active)) throw new Error('host-unavailable'); check(controller.signal);
       // A status the caller named is a value (a refusal), not a failure: no invalidation, 401 is never accepted.
       if (!response.ok && response.status !== 401 && acceptStatuses?.includes(response.status)) return bodyValue as T;
@@ -407,6 +410,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       const rawWorkspace = new BrowserWorkspacePreferences(proof.scope);
       const rawSelection = new BrowserWorkspaceSelection(proof.scope);
       const rawQuery = new BrowserLibraryQueryPreferences(proof.scope);
+      let activeProof = proof;
       const resources: ScopeResources = {
         repository,
         markdownDrafts: drafts,
@@ -422,20 +426,21 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
         async reauthorize(next, reauthSignal) {
           const nextProof = proofOf(next);
           check(reauthSignal);
-          if (!hooks.sameAdmission(proof, nextProof)) throw new Error('admission-changed');
+          if (!hooks.sameAdmission(activeProof, nextProof)) throw new Error('admission-changed');
           const candidate = { lease: nextProof.lease }; candidateLeases.add(candidate);
           try {
+            await gate.reauthorize(candidate, nextProof, reauthSignal);
             binding.lease = nextProof.lease;
-            await gate.reauthorize(binding, nextProof, reauthSignal);
             activeLease = nextProof.lease;
+            activeProof = nextProof;
           } finally { candidateLeases.delete(candidate); }
         },
         async close() {
           gates.delete(gate);
           await gate.close();
-          if (proof.lease.active && !closed) {
+          if (activeProof.lease.active && !closed) {
             const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 3000);
-            try { await bootstrap(routes.release, { admissionId: proof.admission }, controller.signal, proof.lease); }
+            try { await bootstrap(routes.release, { admissionId: activeProof.admission }, controller.signal, activeProof.lease); }
             catch { /* already invalid or unreachable */ } finally { clearTimeout(timer); }
           }
         },

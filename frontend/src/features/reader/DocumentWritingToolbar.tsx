@@ -291,6 +291,17 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
         </div>
       )}
 
+      {/* コンテキスト行: 範囲切り抜き */}
+      {view.noteAppend && view.editor.tool === 'capture' && (
+        <div className="flex w-full flex-wrap items-center gap-2 border-t bg-accent/40 px-2.5 py-1 text-xs">
+          <span>ドラッグして画像化する範囲を選択してください</span>
+          <label className="inline-flex items-center gap-1" title="付箋・本文ハイライトは含まれません。">
+            <input type="checkbox" aria-label="手書き・図形を含める" checked={view.noteAppend.includeInk}
+              disabled={!view.noteAppend.canBegin} onChange={event => view.noteAppend?.changeIncludeInk(event.target.checked)} />手書き・図形を含める
+          </label>
+        </div>
+      )}
+
       {/* コンテキスト行: PDF本文選択中のみ */}
       {showPdfSelectionRow && (
         <div className="flex w-full flex-wrap items-center gap-1.5 border-t bg-accent/40 px-2.5 py-1 text-xs">
@@ -299,14 +310,10 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
           <Button type="button" variant="outline" size="xs" data-pdf-selection-command="highlight"
             disabled={!view.editable || !view.annotation.available}
             onPointerDown={event => event.preventDefault()} onClick={view.pdfTextCommands.highlight}>選択した文章をハイライト</Button>
-          {view.noteAppend && <>
+          {view.noteAppend && (
             <Button type="button" variant="outline" size="xs" data-pdf-selection-command="quote" disabled={!view.noteAppend.canBegin}
               onPointerDown={event => event.preventDefault()} onClick={view.noteAppend.quoteSelection}>選択した文章をノートへ追加</Button>
-            <label className="ml-1 inline-flex items-center gap-1" title="付箋・本文ハイライトは含まれません。">
-              <input type="checkbox" aria-label="手書き・図形を含める" checked={view.noteAppend.includeInk}
-                disabled={!view.noteAppend.canBegin} onChange={event => view.noteAppend?.changeIncludeInk(event.target.checked)} />手書き・図形を含める
-            </label>
-          </>}
+          )}
         </div>
       )}
     </div>
