@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::ffi::OsString;
+#[cfg(debug_assertions)]
 use std::path::PathBuf;
 
-use tauri::ipc::{CapabilityBuilder, InvokeBody, Request};
+use tauri::ipc::{InvokeBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::utils::config::{Csp, CspDirectiveSources};
@@ -187,102 +187,6 @@ async fn save_output_file(
     .map_err(|_| "output-write-failed")?
 }
 
-/// The folders the sidecar's library may be in, by the rules of `papeer.core.paths.data_directory`:
-/// PAPEER_DATA_DIR when set, else storage-location.json, else the platform's place (Windows `%LOCALAPPDATA%\Papeer`, macOS
-/// `~/Library/Application Support/Papeer`, Linux `$XDG_DATA_HOME/papeer`). The old `%LOCALAPPDATA%\PaperDesk`
-/// is no longer read.
-/// `os` is `std::env::consts::OS`; `var` reads the environment; `home` is the home folder.
-fn library_directories(
-    os: &str,
-    var: impl Fn(&str) -> Option<OsString>,
-    home: Option<PathBuf>,
-) -> Vec<PathBuf> {
-    let set = |name: &str| var(name).filter(|v| !v.is_empty());
-    if let Some(dir) = set("PAPEER_DATA_DIR").or_else(|| set("PAPERDESK_DATA_DIR")) {
-        let dir = PathBuf::from(dir);
-        let dir = match dir.strip_prefix("~") {
-            Ok(rest) => match &home {
-                Some(home) => home.join(rest),
-                None => return vec![],
-            },
-            Err(_) => dir,
-        };
-        return std::path::absolute(dir).ok().into_iter().collect();
-    }
-    let device = match os {
-        "windows" => set("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join("AppData").join("Local")))
-            .map(|base| base.join("PapeerSync")),
-        "macos" => home.as_ref().map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("PapeerSync")
-        }),
-        _ => set("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| home.as_ref().map(|home| home.join(".local").join("state")))
-            .map(|base| base.join("papeer")),
-    };
-    if let Some(settings) =
-        device.and_then(|dir| std::fs::read_to_string(dir.join("storage-location.json")).ok())
-    {
-        let selected = storage_directories(&settings);
-        if !selected.is_empty() {
-            return selected;
-        }
-    }
-    match os {
-        "windows" => {
-            let Some(base) = set("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .or_else(|| home.map(|home| home.join("AppData").join("Local")))
-            else {
-                return vec![];
-            };
-            vec![base.join("Papeer")]
-        }
-        "macos" => home
-            .map(|home| {
-                home.join("Library")
-                    .join("Application Support")
-                    .join("Papeer")
-            })
-            .into_iter()
-            .collect(),
-        _ => set("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| home.map(|home| home.join(".local").join("share")))
-            .map(|base| base.join("papeer"))
-            .into_iter()
-            .collect(),
-    }
-}
-
-/// Include the pending location: the sidecar may finish the copy during this launch.
-fn storage_directories(settings: &str) -> Vec<PathBuf> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(settings) else {
-        return vec![];
-    };
-    let mut directories = Vec::new();
-    for path in [
-        value.get("path"),
-        value.get("pending").and_then(|v| v.get("destination")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|v| v.as_str())
-    .map(PathBuf::from)
-    {
-        if path.is_absolute() && !directories.contains(&path) {
-            directories.push(path);
-        }
-    }
-    directories
-}
-
 /// Whether a tray icon can be made. Linux: whether one of the libraries it uses loads (tray-icon loads
 /// one at run time, and panics when there is none: the .deb only recommends libayatana-appindicator3-1,
 /// tauri.linux.conf.json).
@@ -344,27 +248,23 @@ fn webkit_workarounds() {
 /// menu's events to every handler, so each handler looks for its own ids only.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MENU_QUIT: &str = "app-quit";
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const MENU_SETTINGS: &str = "app-settings";
 
-/// What a menu bar item asks of the frontend: the same closing as the tray's 「終了」, or the settings.
+/// What a menu bar item asks of the frontend: the same closing as the tray's 「終了」.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn menu_event_name(id: &str) -> Option<&'static str> {
     match id {
         MENU_QUIT => Some("tray-quit-requested"),
-        MENU_SETTINGS => Some("open-settings-requested"),
         _ => None,
     }
 }
 
 /// macOS: the menu bar. Without one Tauri shows its own, whose Quit (⌘Q) ends the app at once, past the
-/// window's closing (frontend AppShell useCloseHandling: unsaved input, running jobs, the sync at exit).
-/// 「Papeer を終了」 and 「設定…」 are the app's own items (menu_event_name); the Edit menu keeps ⌘C, ⌘V,
+/// window's closing (desktopWindowClose: unsaved input, pending saves).
+/// 「Papeer を終了」 is the app's own item (menu_event_name); the Edit menu keeps ⌘C, ⌘V,
 /// ⌘X, ⌘A and ⌘Z working in the webview's text fields; ⌘W closes the window as its close button does.
 #[cfg(target_os = "macos")]
 fn app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<R>> {
     use tauri::menu::{AboutMetadata, PredefinedMenuItem, Submenu};
-    let settings = MenuItem::with_id(app, MENU_SETTINGS, "設定…", true, Some("CmdOrCtrl+,"))?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Papeer を終了", true, Some("CmdOrCtrl+Q"))?;
     let about = AboutMetadata {
         name: Some("Papeer".into()),
@@ -376,8 +276,6 @@ fn app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &PredefinedMenuItem::about(app, Some("Papeer について"), Some(about))?,
-            &PredefinedMenuItem::separator(app)?,
-            &settings,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, Some("サービス"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -509,7 +407,6 @@ pub fn run() {
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             get_backend_config,
@@ -605,27 +502,6 @@ pub fn run() {
                 token: token.clone(),
             });
 
-            // The frontend opens paper folders and PDFs in external apps. Limit that to the
-            // sidecar's data directory so a script in the webview cannot launch arbitrary files.
-            let scopes: Vec<_> = library_directories(
-                std::env::consts::OS,
-                |name| std::env::var_os(name),
-                app.path().home_dir().ok(),
-            )
-            .iter()
-            .map(|dir| {
-                let scope = PathBuf::from(glob::Pattern::escape(&dir.to_string_lossy())).join("**");
-                serde_json::json!({ "path": scope })
-            })
-            .collect();
-            if !scopes.is_empty() {
-                app.add_capability(
-                    CapabilityBuilder::new("open-data-directory")
-                        .window("main")
-                        .permission_scoped("opener:allow-open-path", scopes, vec![]),
-                )?;
-            }
-
             #[cfg(not(debug_assertions))]
             {
                 app.manage(sidecar::spawn(app, port, &token, search_path)?);
@@ -705,128 +581,9 @@ mod tests {
         )));
     }
 
-    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
-        move |name| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| OsString::from(value))
-        }
-    }
-
-    /// An absolute folder on the platform the test runs on.
-    fn root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(name)
-    }
-
-    #[test]
-    fn library_directories_follow_each_platforms_custom() {
-        let home = root("home");
-        let local = root("local");
-        let local_text = local.to_string_lossy().into_owned();
-        assert_eq!(
-            library_directories(
-                "windows",
-                env(&[("LOCALAPPDATA", &local_text)]),
-                Some(home.clone())
-            ),
-            vec![local.join("Papeer")]
-        );
-        assert_eq!(
-            library_directories("windows", env(&[]), Some(home.clone())),
-            vec![home.join("AppData").join("Local").join("Papeer")]
-        );
-        // LOCALAPPDATA means nothing on macOS and Linux.
-        assert_eq!(
-            library_directories(
-                "macos",
-                env(&[("LOCALAPPDATA", &local_text)]),
-                Some(home.clone())
-            ),
-            vec![home
-                .join("Library")
-                .join("Application Support")
-                .join("Papeer")]
-        );
-        assert_eq!(
-            library_directories(
-                "linux",
-                env(&[("LOCALAPPDATA", &local_text)]),
-                Some(home.clone())
-            ),
-            vec![home.join(".local").join("share").join("papeer")]
-        );
-        let xdg = root("xdg-data");
-        let xdg_text = xdg.to_string_lossy().into_owned();
-        assert_eq!(
-            library_directories(
-                "linux",
-                env(&[("XDG_DATA_HOME", &xdg_text)]),
-                Some(home.clone())
-            ),
-            vec![xdg.join("papeer")]
-        );
-        // A relative XDG folder is ignored, as the XDG Base Directory specification says.
-        assert_eq!(
-            library_directories(
-                "linux",
-                env(&[("XDG_DATA_HOME", "relative")]),
-                Some(home.clone())
-            ),
-            vec![home.join(".local").join("share").join("papeer")]
-        );
-        assert!(library_directories("macos", env(&[]), None).is_empty());
-    }
-
-    #[test]
-    fn storage_scopes_include_current_and_pending_locations() {
-        let current = root("current-library");
-        let pending = root("pending-library");
-        let settings = serde_json::json!({"path": current, "pending": {"destination": pending}});
-        assert_eq!(
-            storage_directories(&settings.to_string()),
-            vec![current.clone(), pending]
-        );
-        assert_eq!(
-            storage_directories(&serde_json::json!({"path": current}).to_string()),
-            vec![current]
-        );
-        assert!(storage_directories("invalid json").is_empty());
-        assert!(storage_directories(r#"{"path":"relative"}"#).is_empty());
-    }
-
-    #[test]
-    fn papeer_data_dir_names_the_only_library_directory() {
-        let home = root("home");
-        let data = root("elsewhere");
-        let data_text = data.to_string_lossy().into_owned();
-        for os in ["windows", "macos", "linux"] {
-            assert_eq!(
-                library_directories(
-                    os,
-                    env(&[("PAPEER_DATA_DIR", &data_text)]),
-                    Some(home.clone())
-                ),
-                vec![data.clone()]
-            );
-            assert_eq!(
-                library_directories(
-                    os,
-                    env(&[("PAPERDESK_DATA_DIR", "~/old")]),
-                    Some(home.clone())
-                ),
-                vec![home.join("old")]
-            );
-        }
-    }
-
     #[test]
     fn menu_bar_items_ask_the_frontend_as_the_tray_does() {
         assert_eq!(menu_event_name(MENU_QUIT), Some("tray-quit-requested"));
-        assert_eq!(
-            menu_event_name(MENU_SETTINGS),
-            Some("open-settings-requested")
-        );
         // The tray's own items are its handler's, not the menu bar's.
         assert_eq!(menu_event_name("quit"), None);
         assert_eq!(menu_event_name("show"), None);

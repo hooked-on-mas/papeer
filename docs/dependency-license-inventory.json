@@ -24,7 +24,7 @@
     },
     {
       "path": "frontend/src-tauri/Cargo.lock",
-      "sha256": "7e141e05ed91b8e82de7095688715cf5f531867850c4d2ba2fc149c2517ea9eb"
+      "sha256": "9d7659b20c2898e7b53058b28012dc2b12f99e1499c631d7e024dc9e41e0dbe6"
     }
   ],
   "summary": {
@@ -74,11 +74,11 @@
       "developmentUnknownLicenseRows": 57
     },
     "rust": {
-      "rows": 249,
-      "directRows": 11,
+      "rows": 247,
+      "directRows": 9,
       "unknownLicenseRows": 0,
       "scopeCounts": {
-        "normal-graph": 231,
+        "normal-graph": 229,
         "build-only-graph": 18
       }
     }
@@ -10149,10 +10149,8 @@
       {
         "name": "glob",
         "version": "0.3.4",
-        "dependencyType": "direct",
-        "directScopes": [
-          "runtime"
-        ],
+        "dependencyType": "transitive",
+        "directScopes": [],
         "scopes": [
           "normal-graph"
         ],
@@ -10614,18 +10612,6 @@
         ],
         "license": "MIT OR Apache-2.0",
         "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/once_cell-1.21.4/Cargo.toml",
-        "cachedSourceOnAuditMachine": true
-      },
-      {
-        "name": "open",
-        "version": "5.4.4",
-        "dependencyType": "transitive",
-        "directScopes": [],
-        "scopes": [
-          "normal-graph"
-        ],
-        "license": "MIT",
-        "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/open-5.4.4/Cargo.toml",
         "cachedSourceOnAuditMachine": true
       },
       {
@@ -11416,20 +11402,6 @@
         ],
         "license": "Apache-2.0 OR MIT",
         "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tauri-plugin-fs-2.5.2/Cargo.toml",
-        "cachedSourceOnAuditMachine": true
-      },
-      {
-        "name": "tauri-plugin-opener",
-        "version": "2.5.5",
-        "dependencyType": "direct",
-        "directScopes": [
-          "runtime"
-        ],
-        "scopes": [
-          "normal-graph"
-        ],
-        "license": "Apache-2.0 OR MIT",
-        "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tauri-plugin-opener-2.5.5/Cargo.toml",
         "cachedSourceOnAuditMachine": true
       },
       {

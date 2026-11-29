@@ -10,7 +10,7 @@
 
 ### 2026-11-29
 - 旧 PC 実データ（原文・訳文 PDF 含む全件）をバックアップの上、本番 Google Drive ライブラリへ移行し、親フォルダーの件数バッジに子孫フォルダー配下の件数を含める修正と GitHub Pages 公開を反映した。
-- リポジトリ後片付けと独立コードレビュー（Round 1〜3 収束）を実施。到達不能な旧 UI／ストア／API／旧 E2E テスト・孤立スクリプト・未使用 npm 8 パッケージ・Rust `tauri-plugin-notification`・不要権限を削減し、孤立 v1 文書 4 件を `docs/archive/` へ移管、ライセンス台帳・ワークフロー（Node 24 統一）・`vite.web.config.ts` の PC 混入ガードを更新した。
+- リポジトリ後片付けと独立コードレビュー（Round 1〜3 収束）を実施。到達不能な旧 UI／ストア／API／旧 E2E テスト・孤立スクリプト・未使用 npm 8 パッケージ・未使用 Rust プラグイン（`tauri-plugin-notification` / `tauri-plugin-opener` / `glob`）・macOS 未接続メニュー項目・不要権限を削減し、完了済み詳細設計書と孤立 v1 文書を `docs/archive/` へ移管、ライセンス台帳・`rust-dependency-review.md`（`zbus` 系警告 3 件解消）・ワークフロー（Node 24 統一）・`vite.web.config.ts` の PC 混入ガードを更新した。
 - レビューで検出した実運用不具合を修正・検証：`migrate_legacy_data.py` の書誌キー（`author`/`year`/`arxiv_id`）・2段所有平坦化・リモート向け `upload="pending"` 単一トランザクション化、PC 版 Google Drive の一時通信断耐性、日本語 76 文字超タイトル書き出しの UTF-8 200B 切り詰め、`openScope` 再認可解放リーク、`/shutdown` タイムアウトと終了拒否通知の閉じる操作、PDF 書き出しの `\t`/`\r` 正規化とワーカーバッファ転送、参照固定のページ番号表示、切り抜き時の `手書き・図形を含める` 行表示、PWA 出力フォントの遅延キャッシュ、`_handles` リーク解消、および Markdown 競合解決拒否時のロック解除（`canDiscardRejected`）。
 
 ### 2026-11-28

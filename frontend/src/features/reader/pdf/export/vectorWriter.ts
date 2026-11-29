@@ -1,4 +1,4 @@
-﻿import { PDFDocument, PDFSignature, PDFHexString, PDFName, PDFNumber, rgb, setFillingColor, setStrokingColor,
+import { PDFDocument, PDFSignature, PDFHexString, PDFName, PDFNumber, rgb, setFillingColor, setStrokingColor,
   pushGraphicsState, popGraphicsState, concatTransformationMatrix, setGraphicsState, setLineWidth,
   setLineCap, setLineJoin, LineCapStyle, LineJoinStyle, moveTo, lineTo, closePath, stroke, fill } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
