@@ -6,7 +6,6 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import sqlite3
 import time
@@ -317,12 +316,3 @@ def test_opened_times_of_removed_papers_are_forgotten_and_other_files_ignored(li
     path.write_text("{", "utf-8")
     assert opened_times(library.root) == {}
 
-
-def test_the_frontend_offers_exactly_the_orders_the_sidecar_accepts():
-    """SORT_LABELS names each LibrarySort by its number, and no other:
-    an order the sidecar refuses (400) would leave the library looking empty."""
-    source = (Path(__file__).parents[1] / "frontend/src/features/library/query/librarySort.ts").read_text("utf-8")
-    labels = re.search(r"export const SORT_LABELS = \[(.*?)\];", source, re.S)
-    assert labels is not None
-    assert len(re.findall(r'"[^"]+"', labels[1])) == len(LibrarySort)
-    assert f"RECENT_ORDER = {LibrarySort.RECENT.value};" in source

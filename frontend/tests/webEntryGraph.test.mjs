@@ -55,8 +55,16 @@ test('Web normal entry reaches the common bootstrap composition (positive contro
 });
 
 test('CURRENT STATE: Web normal entry reaches no legacy shell, store, api client or legacy-only feature, by runtime imports and even counting type imports', () => {
-  for (const file of [...LEGACY_MODULES, ...CAPABILITY_MODULES]) assert.ok(existsSync(path.join(src, file)), `pinned module no longer exists (update this test): ${file}`);
-  for (const directory of LEGACY_DIRECTORIES) assert.ok(existsSync(path.join(src, directory)), `pinned directory no longer exists (update this test): ${directory}`);
+  const existingPcOnlyModules = new Set(['api/connection.ts', 'App.tsx']);
+  const existingPcOnlyDirectories = new Set(['api/']);
+  for (const file of [...LEGACY_MODULES, ...CAPABILITY_MODULES]) {
+    if (existingPcOnlyModules.has(file)) assert.ok(existsSync(path.join(src, file)), `PC-only module should exist: ${file}`);
+    else assert.ok(!existsSync(path.join(src, file)), `deleted legacy module was reintroduced: ${file}`);
+  }
+  for (const directory of LEGACY_DIRECTORIES) {
+    if (existingPcOnlyDirectories.has(directory)) assert.ok(existsSync(path.join(src, directory)), `PC-only directory should exist: ${directory}`);
+    else assert.ok(!existsSync(path.join(src, directory)), `deleted legacy directory was reintroduced: ${directory}`);
+  }
   assert.deepEqual(legacyReached(runtime('web/main.tsx')), []);
   assert.deepEqual(legacyReached(withTypes('web/main.tsx')), []);
   // Under app/ the Web entry imports exactly the guarded startup; nothing of the old shell wiring.

@@ -25,7 +25,7 @@ test('connected common entries are reachable from both production compositions',
 });
 test('new shared model/session paths have no transitive host packages, globals or imports', () => {
   const roots = readdirSync(path.join(src, 'runtime/edits')).filter(file => /\.ts$/.test(file)).map(file => path.join(src, 'runtime/edits', file));
-  roots.push(...['library/annotations/AnnotationAppendHandoff.ts', 'notes/append/appendAllowsFocusChange.ts', 'workspace/related/relatedContent.ts', 'workspace/FileChooserHold.ts', 'workspace/WorkspaceCommandSession.ts', 'workspace/WorkspaceSelectionSession.ts', 'notes/noteEditSession.ts', 'reader/ConflictSession.ts', 'ink/inkDraft.ts', 'reader/inkEditor.ts', 'reader/edit/DocumentEditSession.ts', 'reader/DocumentEditSessions.ts', 'reader/edit/documentHistory.ts', 'reader/pageMapping.ts', 'library/recovery/deletedContent.ts'].map(file => path.join(src, 'features', file)));
+  roots.push(...['library/annotations/AnnotationAppendHandoff.ts', 'notes/append/appendAllowsFocusChange.ts', 'workspace/related/relatedContent.ts', 'workspace/FileChooserHold.ts', 'workspace/WorkspaceCommandSession.ts', 'workspace/WorkspaceSelectionSession.ts', 'ink/inkDraft.ts', 'reader/inkEditor.ts', 'reader/edit/DocumentEditSession.ts', 'reader/DocumentEditSessions.ts', 'reader/edit/documentHistory.ts', 'library/recovery/deletedContent.ts'].map(file => path.join(src, 'features', file)));
   // This module only builds a Markdown AST; it has no renderer, DOM, storage or network access.
   const allowedPackagesByModule = { 'runtime/markdown/markdownImages.ts': ['unified', 'remark-parse', 'remark-gfm', 'remark-math'] };
   roots.push(...['features/notes/markdown/MarkdownEditSession.ts', 'features/reader/ReaderSession.ts',
@@ -41,7 +41,7 @@ test('new shared model/session paths have no transitive host packages, globals o
 });
 
 test('shared views may use DOM and approved UI packages but never host storage or transport', () => {
-  const roots = ['features/notes/markdown/MarkdownSessionEditor.tsx', 'features/reader/DrawingKindSelect.tsx', 'features/reader/InkOverlay.tsx',
+  const roots = ['features/reader/DrawingKindSelect.tsx', 'features/reader/InkOverlay.tsx',
     'features/library/annotations/AnnotationBrowserPanel.tsx', 'features/workspace/WorkspaceCommandContext.tsx',
     'features/workspace/related/RelatedContentPanel.tsx', 'features/workspace/CanonicalReaderFrame.tsx', 'app/startup.ts'];
   for (const root of roots) assert.deepEqual(graphBoundaryViolations(path.join(src, root), src, { layer: 'ui' }), []);

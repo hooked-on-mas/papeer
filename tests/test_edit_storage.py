@@ -51,11 +51,11 @@ def test_default_native_api_does_not_depend_on_legacy_library_initialization(tmp
                            headers={key: value for key, value in api.headers.items() if key != "Authorization"}).status_code == 403
         monkeypatch.delenv("PAPEER_DEV_NO_AUTH")
         monkeypatch.setattr(deps, "get_auth_token", lambda: TOKEN)
-        # An old source appearing later must be retained and block ordinary I/O,
+        # An old source appearing beside canonical storage stays untouched without blocking ordinary I/O (M4),
         # while explicit raw backup remains available for deliberate recovery.
         (source / "library.sqlite3").write_bytes(b"raw input")
         assert client.post('/api/edits/legacy-startup/presence', json={}, headers={"Authorization": api.headers["Authorization"]}).json() == 'legacy-present'
-        assert api.post("read", {"scope": scope, "targetId": FIXTURE["document"]["id"]}).status_code == 403
+        assert api.post("read", {"scope": scope, "targetId": FIXTURE["document"]["id"]}).status_code == 200
         assert (source / "library.sqlite3").read_bytes() == b"raw input"
         auth = {"Authorization": api.headers["Authorization"]}
         plan = client.post("/api/edits/legacy-backup/inventory", json={"id": str(uuid4()), "area": "canonical"}, headers=auth).json()

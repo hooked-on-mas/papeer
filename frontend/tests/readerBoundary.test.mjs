@@ -7,33 +7,9 @@ const src = path.resolve(import.meta.dirname, '../src');
 
 test('shared reader controllers and editing sessions do not import a host or transport', () => {
   for (const file of ['navigation/readerCommands.ts', 'input/useReaderInput.ts', 'input/usePdfPointerInput.ts',
-    'input/usePdfSurfaceInput.ts', 'navigation/usePairedReaderScroll.ts', 'input/touchSwipe.ts', '../ink/inkDraft.ts', 'DrawingKindSelect.tsx', 'useInkSurfaceEditor.ts']) {
+    'input/touchSwipe.ts', '../ink/inkDraft.ts', 'DrawingKindSelect.tsx', 'useInkSurfaceEditor.ts']) {
     assert.deepEqual(graphBoundaryViolations(path.join(src, 'features/reader', file), src, { layer: 'ui',
       forbiddenPaths: /^(api|store|web|adapters|migrations)\/|^features\/reader\/navigation\./ }), [], file);
-  }
-  assert.deepEqual(graphBoundaryViolations(path.join(src, 'features/notes/noteEditSession.ts'), src), []);
-});
-
-test('production layout views cannot start legacy queries, storage or host services', () => {
-  const forbiddenPaths = /^(api|store|adapters|migrations)\/|^app\/Legacy|^web\/(?!WebLibrary\.tsx$|WebAppView\.tsx$)/;
-  for (const file of ['app/AppShell.tsx', 'app/ReaderArea.tsx', 'web/WebLibrary.tsx', 'web/WebAppView.tsx']) {
-    assert.deepEqual(graphBoundaryViolations(path.join(src, file), src, { layer: 'ui', forbiddenPaths }), [], file);
-  }
-});
-
-
-test('desktop PDF views cannot reach legacy persistence, navigation or host operations', () => {
-  const forbiddenPaths = /^(api|store|adapters|migrations|shell)\/|^app\/|^web\/|^features\/reader\/(Legacy|navigation\.|useInkEditor\.|inkStore\.|sticky\/stickyNotesStore\.)/;
-  for (const file of ['features/reader/Reader.tsx', 'features/reader/PdfPane.tsx']) {
-    assert.deepEqual(graphBoundaryViolations(path.join(src, file), src, { layer: 'ui', forbiddenPaths, allowedUiPackages: ['react-pdf', 'pdfjs-dist', 'react-markdown'] }), [], file);
-  }
-});
-
-test('web PDF views accept content and commands without legacy storage or connection imports', () => {
-  const forbiddenPaths = /^(api|store|adapters|migrations|shell)\/|^app\/Legacy|^web\/(?!DocumentReader\.tsx$|PdfReader\.tsx$|usePdfPinchZoom\.ts$|usePdfReadingPlace\.ts$|readerLayout\.ts$)/;
-  for (const file of ['web/DocumentReader.tsx', 'web/PdfReader.tsx']) {
-    assert.deepEqual(graphBoundaryViolations(path.join(src, file), src, { layer: 'ui', forbiddenPaths,
-      allowedUiPackages: ['react-pdf', 'pdfjs-dist'] }), [], file);
   }
 });
 

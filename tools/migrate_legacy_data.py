@@ -533,7 +533,14 @@ def _convert_legacy_stroke(stroke: dict, page_w: float, page_h: float, ann_id: s
         geometry = {"kind": "line", "start": points[0], "end": points[1]}
     elif kind == "arrow" and len(points) == 5 and same_pt(points[1], points[3]) and dist(points[0], points[1]) > 0:
         actual = dist(points[1], points[2])
-        pref = float(stroke.get("arrowHeadLength") or max(0.025, actual / page_w)) * page_w
+        raw_head = stroke.get("arrowHeadLength")
+        try:
+            head_ratio = float(raw_head) if raw_head is not None else 0.0
+        except (TypeError, ValueError):
+            head_ratio = 0.0
+        if not math.isfinite(head_ratio) or head_ratio <= 0:
+            head_ratio = max(0.025, actual / page_w)
+        pref = head_ratio * page_w
         geometry = {
             "kind": "arrow",
             "start": points[0],
@@ -920,6 +927,7 @@ def migrate_legacy_library(
 
     # 2. Papers (PDFs, Notebooks, standalone Markdown)
     canonical_id_by_legacy: dict[str, str] = {}
+    root_owner_by_legacy: dict[str, str] = {}
     canonical_kind_by_legacy: dict[str, str] = {}
     is_owned_by_legacy: dict[str, bool] = {}
     papers_root = source_dir / "papers"
@@ -934,10 +942,10 @@ def migrate_legacy_library(
         is_read = paper.get("read_status") in ("read", "読了")
         metadata: dict[str, str] = {"legacyId": pid}
         for col, key in (
-            ("first_author", "firstAuthor"),
-            ("publication_year", "publicationYear"),
+            ("first_author", "author"),
+            ("publication_year", "year"),
             ("doi", "doi"),
-            ("arxiv_id", "arxivId"),
+            ("arxiv_id", "arxiv_id"),
             ("venue", "venue"),
             ("created_at", "createdAt"),
         ):
@@ -950,6 +958,7 @@ def migrate_legacy_library(
             item_id = stable_id(target_lib_id, "pdf-document", [pid])
             if item_id in existing_item_ids:
                 canonical_id_by_legacy[pid] = item_id
+                root_owner_by_legacy[pid] = item_id
                 canonical_kind_by_legacy[pid] = "pdf"
                 is_owned_by_legacy[pid] = False
                 summary.skipped_already_present += 1
@@ -1076,6 +1085,7 @@ def migrate_legacy_library(
             queue_batch(pub["libraryBatch"], pub)
             existing_item_ids.add(item_id)
             canonical_id_by_legacy[pid] = item_id
+            root_owner_by_legacy[pid] = item_id
             canonical_kind_by_legacy[pid] = "pdf"
             is_owned_by_legacy[pid] = False
             summary.pdfs_migrated += 1
@@ -1083,9 +1093,10 @@ def migrate_legacy_library(
         elif kind == "notebook":
             item_id = stable_id(target_lib_id, "notebook-document", [pid])
             parent_legacy = paper.get("parent_id")
-            owner_id = canonical_id_by_legacy.get(parent_legacy) if parent_legacy else None
+            owner_id = root_owner_by_legacy.get(parent_legacy) if parent_legacy else None
             if item_id in existing_item_ids:
                 canonical_id_by_legacy[pid] = item_id
+                root_owner_by_legacy[pid] = owner_id or item_id
                 canonical_kind_by_legacy[pid] = "notebook"
                 is_owned_by_legacy[pid] = owner_id is not None
                 summary.skipped_already_present += 1
@@ -1186,6 +1197,7 @@ def migrate_legacy_library(
             queue_batch(pub["libraryBatch"], pub)
             existing_item_ids.add(item_id)
             canonical_id_by_legacy[pid] = item_id
+            root_owner_by_legacy[pid] = owner_id or item_id
             canonical_kind_by_legacy[pid] = "notebook"
             is_owned_by_legacy[pid] = owner_id is not None
             summary.notebooks_migrated += 1
@@ -1193,9 +1205,10 @@ def migrate_legacy_library(
         elif kind == "markdown":
             item_id = stable_id(target_lib_id, "markdown-note", [pid])
             parent_legacy = paper.get("parent_id")
-            owner_id = canonical_id_by_legacy.get(parent_legacy) if parent_legacy else None
+            owner_id = root_owner_by_legacy.get(parent_legacy) if parent_legacy else None
             if item_id in existing_item_ids:
                 canonical_id_by_legacy[pid] = item_id
+                root_owner_by_legacy[pid] = owner_id or item_id
                 canonical_kind_by_legacy[pid] = "markdown"
                 is_owned_by_legacy[pid] = owner_id is not None
                 summary.skipped_already_present += 1
@@ -1211,8 +1224,6 @@ def migrate_legacy_library(
                 "appendIds": [],
                 "imageResources": img_refs,
             }
-            parent_legacy = paper.get("parent_id")
-            owner_id = canonical_id_by_legacy.get(parent_legacy) if parent_legacy else None
             item = {
                 "id": item_id,
                 "kind": "markdown",
@@ -1238,6 +1249,7 @@ def migrate_legacy_library(
             queue_batch(pub["libraryBatch"], pub)
             existing_item_ids.add(item_id)
             canonical_id_by_legacy[pid] = item_id
+            root_owner_by_legacy[pid] = owner_id or item_id
             canonical_kind_by_legacy[pid] = "markdown"
             is_owned_by_legacy[pid] = owner_id is not None
             summary.markdown_migrated += 1
@@ -1245,7 +1257,7 @@ def migrate_legacy_library(
         # Inline note on PDF/notebook (v8 papers.note or note.md or v9 note_state)
         if kind in ("pdf", "notebook"):
             inline_md = _read_legacy_note_text(source_dir, pid, paper, note_state_map)
-            owner_id = canonical_id_by_legacy.get(pid)
+            owner_id = root_owner_by_legacy.get(pid)
             if inline_md.strip() and owner_id:
                 note_item_id = stable_id(target_lib_id, "inline-note", [pid])
                 if note_item_id in existing_item_ids:
@@ -1293,7 +1305,7 @@ def migrate_legacy_library(
         att_id = att["id"]
         owner_legacy = att["owner_id"]
         fmt = (att.get("format") or "").lower()
-        owner_id = canonical_id_by_legacy.get(owner_legacy)
+        owner_id = root_owner_by_legacy.get(owner_legacy)
         if not owner_id:
             summary.warnings.append(f"attachment {att_id} has unknown owner {owner_legacy}; skipped")
             continue
@@ -1330,7 +1342,7 @@ def migrate_legacy_library(
                             "position": att_pos,
                             "tags": [],
                             "read": False,
-                            "metadata": {"legacyAttachmentId": att_id, "legacySource": str(att.get("source") or "")},
+                            "metadata": {"legacyAttachmentId": att_id, "legacySource": str(att.get("source") or "")[:500]},
                         },
                     }],
                 },
@@ -1379,7 +1391,7 @@ def migrate_legacy_library(
                             "tags": [],
                             "read": False,
                             "resourceId": res_id,
-                            "metadata": {"legacyAttachmentId": att_id, "legacySource": str(att.get("source") or "")},
+                            "metadata": {"legacyAttachmentId": att_id, "legacySource": str(att.get("source") or "")[:500]},
                         },
                     }],
                 },
@@ -1423,30 +1435,9 @@ def migrate_legacy_library(
         queue_batch(batch)
         summary.links_migrated = len(link_changes)
 
-    # 5. Apply all queued canonical batches in ONE O(N) transaction
+    # 5. Apply all queued canonical batches in ONE atomic O(N) transaction
     if records_to_apply:
-        pre_existing_batch_ids: set[str] = set()
-        if is_remote_target:
-            with authority.transaction("read-existing-batches", scope) as db:
-                pre_existing_batch_ids = {
-                    row[0] for row in db.execute("SELECT id FROM edit_batches WHERE scope=?", (repo.namespace,)).fetchall()
-                }
-        repo.receive_records(records_to_apply)
-        if is_remote_target:
-            new_ids = [r["batch"]["id"] for r in records_to_apply if r["batch"]["id"] not in pre_existing_batch_ids]
-            if new_ids:
-                with authority.transaction("mark-pending-upload", scope) as db:
-                    for bid in new_ids:
-                        row = db.execute(
-                            "SELECT receipt FROM edit_batches WHERE scope=? AND id=?", (repo.namespace, bid)
-                        ).fetchone()
-                        if row:
-                            receipt = json.loads(row[0])
-                            receipt["upload"] = "pending"
-                            db.execute(
-                                "UPDATE edit_batches SET receipt=? WHERE scope=? AND id=?",
-                                (canonical_json(receipt), repo.namespace, bid),
-                            )
+        repo.receive_records(records_to_apply, upload_status="pending" if is_remote_target else "accepted")
 
     # 6. Final integrity verification through canonical read
     verified = repo.read(target_lib_id)

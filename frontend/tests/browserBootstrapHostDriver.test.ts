@@ -4,7 +4,6 @@ import type { ActiveLibraryProof, HostLease, LibraryHandle, ScopeResources } fro
 import { assembleBrowserBootstrapHostDriver, type BrowserScopeDraftPorts } from '../src/adapters/browser/bootstrapHostDriver.ts';
 import { LocalHostAuthority, type HostOperation, type PersistentTuple } from '../src/adapters/browser/localHostAuthority.ts';
 import { LOCAL_GRANT_STORE } from '../src/adapters/browser/canonicalIndexedDbSchema.ts';
-import { readLegacyHoldReadonly } from '../src/adapters/browser/legacyHoldReadonly.ts';
 import { initialRequest } from '../src/features/bootstrap/initialRequest.ts';
 import { makeInitializationIntent } from '../src/runtime/edits/canonicalInitializationIntent.ts';
 import { GateOperationStale } from '../src/runtime/lifecycle/RuntimeIoGate.ts';
@@ -291,35 +290,6 @@ test('resource close is idempotent and terminal for reauthorization', async () =
   const f = await fixture(); teardown.push(() => f.driver.close()); const { resources, proof } = await f.open();
   await Promise.all([resources.close(), resources.close()]);
   await assert.rejects(resources.reauthorize(proof, f.signal), /host-closed/);
-});
-
-// ---- readonly migration hold ----
-function holdFactory(state: { exists: boolean; version?: number; stores?: string[]; hold?: unknown; opened: number; created: number }): IDBFactory {
-  return { open() {
-    state.opened++;
-    const request: { result?: unknown; error?: unknown; transaction?: { abort(): void }; onupgradeneeded: (() => void) | null; onerror: (() => void) | null; onsuccess: (() => void) | null; onblocked: (() => void) | null } =
-      { onupgradeneeded: null, onerror: null, onsuccess: null, onblocked: null };
-    queueMicrotask(() => {
-      if (!state.exists) { request.transaction = { abort() {} }; request.error = new DOMException('Aborted', 'AbortError'); request.onupgradeneeded?.(); request.onerror?.(); return; }
-      const rows: Row[] = state.hold === undefined ? [] : [{ key: 'origin', scope: 'origin', value: state.hold }];
-      const database = fakeDatabase({ holds: rows }) as unknown as Record<string, unknown>;
-      request.result = Object.assign(database, { version: state.version ?? 3, objectStoreNames: { contains: (name: string) => (state.stores ?? ['holds']).includes(name) } });
-      request.onsuccess?.();
-    });
-    return request as unknown as IDBOpenDBRequest;
-  } } as unknown as IDBFactory;
-}
-test('hold reader never creates the database: absent is clear, existing hold is held, unverifiable fails closed', async () => {
-  const signal = new AbortController().signal;
-  const absent = { exists: false, opened: 0, created: 0 };
-  assert.equal(await readLegacyHoldReadonly(signal, holdFactory(absent), 'x'), 'clear'); assert.equal(absent.created, 0);
-  assert.equal(await readLegacyHoldReadonly(signal, holdFactory({ exists: true, opened: 0, created: 0 }), 'x'), 'clear');
-  assert.equal(await readLegacyHoldReadonly(signal, holdFactory({ exists: true, hold: { version: 1, runId: uuid() }, opened: 0, created: 0 }), 'x'), 'held');
-  await assert.rejects(readLegacyHoldReadonly(signal, holdFactory({ exists: true, hold: { version: 2 }, opened: 0, created: 0 }), 'x'));
-  await assert.rejects(readLegacyHoldReadonly(signal, holdFactory({ exists: true, version: 2, opened: 0, created: 0 }), 'x'), /legacy-hold-unverifiable/);
-  await assert.rejects(readLegacyHoldReadonly(signal, holdFactory({ exists: true, stores: ['plans'], opened: 0, created: 0 }), 'x'), /legacy-hold-unverifiable/);
-  const aborted = new AbortController(); aborted.abort();
-  await assert.rejects(readLegacyHoldReadonly(aborted.signal, holdFactory({ exists: true, opened: 0, created: 0 }), 'x'));
 });
 
 test('type surface: resources expose exactly the ScopeResources contract', async () => {

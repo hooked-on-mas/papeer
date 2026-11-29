@@ -238,7 +238,9 @@ def test_migrate_new_local_library_and_open_with_canonical_host(tmp_path: Path, 
     pdf_item = next(it for it in snap["items"] if it["kind"] == "pdf")
     assert pdf_item["tags"] == ["ml", "bounds"]
     assert pdf_item["read"] is True
-    assert pdf_item["metadata"]["firstAuthor"] == "Alice"
+    assert pdf_item["metadata"]["author"] == "Alice"
+    assert pdf_item["metadata"]["year"] == "2026"
+    assert pdf_item["metadata"]["arxiv_id"] == "2601.00001"
     pdf_doc = _snap(pdf_item["id"])
     assert len(pdf_doc["pages"]) == 2
     assert len(pdf_doc["pages"][0]["annotations"]) == 2  # 1 ink + 1 highlight
@@ -348,3 +350,48 @@ def test_skipped_missing_pdf_does_not_create_dangling_attachment_or_link(tmp_pat
     assert summary.markdown_migrated == 1
     assert summary.links_migrated == 1
     assert any(missing_pdf in w for w in summary.warnings)
+
+
+def test_two_level_ownership_flattens_to_root_owner(tmp_path: Path):
+    """Inline notes and attachments on an owned notebook must attach to the top-level PDF owner."""
+    src = _build_legacy_v8_dir(tmp_path / "legacy-src")
+    pdf_id = "11" * 16
+    owned_nb_id = "44" * 16
+    nb_dir = src / "papers" / owned_nb_id
+    (nb_dir / "attachments").mkdir(parents=True)
+    (nb_dir / "notebook.json").write_text(json.dumps({
+        "pages": [{"id": "p1", "size": "A4", "orientation": "portrait", "width_mm": 210, "height_mm": 297, "template": "blank", "color": "white"}],
+    }), encoding="utf-8")
+    (nb_dir / "attachments" / "att-nested.md").write_text("Nested attachment body", encoding="utf-8")
+    with closing(sqlite3.connect(src / "library.sqlite3")) as con:
+        con.execute(
+            "INSERT INTO papers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                owned_nb_id, "", "Child Notebook", "", 1, "ready", 0, "",
+                "Inline note on child notebook", "2026-05-04 00:00:00",
+                None, None, 0, "[]", "未読", None, None, None, "notebook", pdf_id,
+            ),
+        )
+        con.execute(
+            "INSERT INTO attachments VALUES (?,?,?,?,?,?,?,?)",
+            ("att-nested", owned_nb_id, "md", "Nested MD", "user", 1, "2026-05-04 00:00:00", "2026-05-04 00:00:00"),
+        )
+        con.commit()
+
+    target_dir = tmp_path / "target-data"
+    target_dir.mkdir()
+    summary = migrate_legacy_library(src, target_dir, title="FlatOwner", translations="none")
+    assert summary.notebooks_migrated == 2
+    assert summary.markdown_migrated == 3  # 1 original md att + 1 inline note + 1 nested md att
+    assert summary.warnings == []
+
+    from tools.migrate_legacy_data import _DirectSqliteAuthority
+    repo = SqliteEditRepository(
+        _DirectSqliteAuthority(Path(summary.target_db), summary.account_id),
+        {"accountId": summary.account_id, "libraryId": summary.library_id, "epoch": summary.epoch},
+    )
+    view = repo.read(summary.library_id)
+    snap = EditGraph(view["checkpoint"]).states[view["heads"][0]]
+    pdf_item = next(it for it in snap["items"] if it["kind"] == "pdf")
+    owned_items = [it for it in snap["items"] if it.get("ownerId") is not None]
+    assert all(it["ownerId"] == pdf_item["id"] for it in owned_items)

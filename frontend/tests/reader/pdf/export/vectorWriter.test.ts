@@ -1,4 +1,4 @@
-﻿import { test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument, PDFName, degrees } from 'pdf-lib';
 import { exportCanonicalPdf } from '../../../../src/features/reader/pdf/export/vectorWriter.ts';
@@ -74,12 +74,19 @@ test('rejects source AcroForms rather than silently discarding document-level fi
  await assert.rejects(exportCanonicalPdf(f), /pdf-export-acroform-unsupported/);
 });
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-test('actual Noto sans and serif exports render and extract Japanese in MuPDF', async () => {
+test('actual Noto sans and serif exports render and extract Japanese in MuPDF', async (t) => {
+ const pythonCandidates = ['../../../../../.venv/Scripts/python.exe', '../../../../../.venv/bin/python']
+  .map((rel) => fileURLToPath(new URL(rel, import.meta.url)));
+ const python = pythonCandidates.find((candidate) => existsSync(candidate));
  for (const [family,asset] of [['sans-serif','NotoSansJP-Regular.ttf'],['serif','NotoSerifJP-Regular.ttf']]) {
-  const f=await fixture(); f.snapshot.pages[0].annotations.push({kind:'ink',id:crypto.randomUUID(),geometry:{kind:'text',widthPt:100,heightPt:30,text:'???',fontSizePt:18,fontFamily:family},style:{color:'#000000',widthPt:1,opacity:1,highlighter:false},transform:{x:50,y:50,rotationRad:0,scaleX:1,scaleY:1}});
+  const f=await fixture(); f.snapshot.pages[0].annotations.push({kind:'ink',id:crypto.randomUUID(),geometry:{kind:'text',widthPt:100,heightPt:30,text:'日本語',fontSizePt:18,fontFamily:family},style:{color:'#000000',widthPt:1,opacity:1,highlighter:false},transform:{x:50,y:50,rotationRad:0,scaleX:1,scaleY:1}});
   f.fonts.push({family,bytes:readFileSync(new URL(`../../../../public/fonts/output/${asset}`,import.meta.url))});
-  const bytes=await exportCanonicalPdf(f), python=fileURLToPath(new URL('../../../../../.venv/Scripts/python.exe',import.meta.url));
+  const bytes=await exportCanonicalPdf(f);
+  const parsed=await PDFDocument.load(bytes);
+  assert.equal(parsed.getPageCount(), 1);
+  if (!python) continue;
   const check=spawnSync(python,['-c',`import sys, json, pymupdf as fitz
 fitz.TOOLS.mupdf_warnings(reset=True)
 doc=fitz.open(stream=sys.stdin.buffer.read(), filetype='pdf')
@@ -88,8 +95,9 @@ text=page.get_text()
 pix=page.get_pixmap()
 warnings=fitz.TOOLS.mupdf_warnings()
 print(json.dumps({'text':text,'warnings':warnings,'samples':len(pix.samples)},ensure_ascii=True))`],{input:bytes,encoding:'utf8',maxBuffer:1024*1024});
-  assert.equal(check.status,0,check.stderr); assert.equal(check.stderr,''); const result=JSON.parse(check.stdout); assert.ok(result.text.includes('???'),result.text); assert.ok(result.text.includes('Original source text')); assert.equal(result.warnings,''); assert.ok(result.samples>0);
+  assert.equal(check.status,0,check.stderr); assert.equal(check.stderr,''); const result=JSON.parse(check.stdout); assert.ok(result.text.includes('日本語'),result.text); assert.ok(result.text.includes('Original source text')); assert.equal(result.warnings,''); assert.ok(result.samples>0);
  }
+ if (!python) t.diagnostic('skipped optional MuPDF subprocess check because local .venv python was not found');
 });
 
 test('rejects CFF fonts rather than emitting unreadable glyphs', async () => {

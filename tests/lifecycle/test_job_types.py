@@ -3,49 +3,25 @@ GET /api/jobs/{job_id}, and the events of /ws/events, as the frontend's types fo
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-import re
 import threading
 import time
 
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, TypeAdapter
+from pydantic import TypeAdapter
 import pytest
 
 from sidecar import deps
 from sidecar.lifecycle import jobs
 from sidecar.app import app
 from sidecar.lifecycle.job_types import (
-    REFERENCE_RESEARCH_COMPATIBLE_KINDS, RESULT_TYPES, SNAPSHOT_KINDS, ArticleResult, BackupResult, GlossaryTerm, ImportResult, JobKind, ServerEvent,
-    TranslateResult, Usage, job_result,
+    RESULT_TYPES, ArticleResult, BackupResult, ImportResult, JobKind, ServerEvent,
+    TranslateResult, job_result,
 )
 from sidecar.lifecycle.jobs import JobManager
 
-FRONTEND = Path(__file__).parents[2] / "frontend/src"
 
-
-def _ts_list(source: str, name: str) -> list[str]:
-    match = re.search(rf"export const {name}\b[^=]*=\s*\[(.*?)\]", source, re.S)
-    assert match, name
-    return re.findall(r'"([^"]+)"', match[1])
-
-
-def test_the_frontend_names_the_same_kinds():
-    source = (FRONTEND / "features/jobs/jobKinds.ts").read_text("utf-8")
-    assert _ts_list(source, "JOB_KINDS") == [kind.value for kind in JobKind]
-    assert set(_ts_list(source, "SNAPSHOT_JOBS")) == {kind.value for kind in SNAPSHOT_KINDS}
-    # Every kind has a result model, and the frontend a result type for it.
+def test_every_job_kind_has_a_result_model():
     assert set(RESULT_TYPES) == set(JobKind)
-    results = (FRONTEND / "api/jobTypes.ts").read_text("utf-8")
-    block = re.search(r"export type JobResults = \{(.*?)\};", results, re.S)
-    assert block
-    assert set(re.findall(r'^\s*"?([a-z-]+)"?:', block[1], re.M)) == {kind.value for kind in JobKind}
-
-
-def test_frontend_reference_lookup_concurrency_matches_the_sidecar():
-    source = (FRONTEND / "features/jobs/jobKinds.ts").read_text("utf-8")
-    assert set(_ts_list(source, "REFERENCE_RESEARCH_COMPATIBLE_JOBS")) == {
-        kind.value for kind in REFERENCE_RESEARCH_COMPATIBLE_KINDS}
 
 
 def test_the_domain_jobs_have_results_of_their_shape():
@@ -57,16 +33,6 @@ def test_the_domain_jobs_have_results_of_their_shape():
     assert job_result(JobKind.GLOSSARY_SPLIT, preview).model_dump() == preview
     with pytest.raises(ValueError):
         job_result(JobKind.GLOSSARY_SPLIT, {"moved": 3})
-
-
-def test_the_frontend_result_types_are_the_generated_ones():
-    # The generated types follow the models (tests/test_openapi_schema.py); jobTypes.ts only names them.
-    source = (FRONTEND / "api/jobTypes.ts").read_text("utf-8")
-    models = {model for model in RESULT_TYPES.values() if isinstance(model, type) and issubclass(model, BaseModel)}
-    for model in models | {GlossaryTerm}:
-        assert f'export type {model.__name__} = Schemas["{model.__name__}"];' in source, model.__name__
-    usage = (FRONTEND / "lib/usage.ts").read_text("utf-8")
-    assert f'export type Usage = components["schemas"]["{Usage.__name__}"];' in usage
 
 
 @pytest.fixture

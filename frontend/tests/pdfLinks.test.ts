@@ -4,7 +4,6 @@ import {
   currentOutlineIndex, destAnchor, loadOutline, originalPageFor, resolveDestination,
   type OutlineNode, type PdfDocumentLike,
 } from "../src/features/reader/pdfLinks.ts";
-import { externalHttpUrl } from "../src/lib/externalLinks.ts";
 
 // A US Letter page: 612 x 792 points, y pointing up.
 const LETTER = [0, 0, 612, 792];
@@ -123,13 +122,4 @@ test("links in the translation pane map back to the original's pages", () => {
   assert.equal(originalPageFor(pages, "original.pdf", 0), 1);
   // A one-page preview has nothing else to link to.
   assert.equal(originalPageFor(pages, "translation-pages/page-0002.pdf", 1), null);
-});
-
-test("only http and https links open in the browser", () => {
-  assert.equal(externalHttpUrl("https://arxiv.org/abs/1706.03762"), "https://arxiv.org/abs/1706.03762");
-  assert.equal(externalHttpUrl(" http://example.com/a b "), "http://example.com/a%20b");
-  for (const href of ["mailto:a@example.com", "file:///C:/Windows/system32/calc.exe", "javascript:alert(1)",
-    "ftp://example.com/x", "tel:123", "/relative", "#", "", null, undefined, "https://"]) {
-    assert.equal(externalHttpUrl(href), null, String(href));
-  }
 });

@@ -5,7 +5,6 @@ import type { DocumentSnapshot, EditBatch, HistoryRecord, PageEditBatch, Documen
 import { applyBatch } from '../../../src/runtime/edits/editModel.ts';
 import { activeDocumentPages, pageExpectation } from '../../../src/runtime/edits/documentPages.ts';
 import { DocumentEditHistory, inverseDocumentEdit, type DocumentVersions } from '../../../src/features/reader/edit/documentHistory.ts';
-import { translatedBinding } from '../../../src/features/reader/pageMapping.ts';
 import { DurableEditRepository } from '../../../src/runtime/edits/repository.ts';
 import { EditMemoryDatabase } from '../../support/editMemoryDatabase.ts';
 import { EditGraph } from '../../../src/runtime/edits/editGraph.ts';
@@ -106,11 +105,11 @@ test('background Undo rebinds text highlights and translation references to the 
   h.apply({ kind: 'document', id, libraryId: fixture.libraryId, targetId: root.id, parents: [root.version], changes: [{ type: 'replace', expected: pageExpectation(first),
     page: { ...first, ...replacement, background: { ...first.background, kind: 'pdf', pdfPage: 2 } as typeof first.background,
       annotations: [], backgroundRevision: id } }] });
-  assert.equal(translatedBinding(h.current(), first.id).status, 'unresolved');
+  assert.equal(h.current().pages[0].backgroundRevision, id);
   h.undo();
   const restored = h.current().pages[0]; assert.equal(restored.widthPt, first.widthPt);
   assert.equal(restored.annotations[0].kind === 'highlight' && restored.annotations[0].backgroundRevision, restored.backgroundRevision);
-  assert.equal(translatedBinding(h.current(), first.id).status, 'resolved');
+  assert.notEqual(restored.backgroundRevision, id);
   h.redo(); assert.equal(h.current().pages[0].widthPt, replacement.widthPt);
 });
 

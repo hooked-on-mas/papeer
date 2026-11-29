@@ -4,11 +4,13 @@
 
 ## 未解決
 
-- `e2e/tests/library/composition/webDocumentConflict.browser.test.ts` は Chromium 通過、WebKit は `documentComposition.ts` の PDF 起動・同期待ちタイムアウトで未通過（`webLibraryConflict` 等は両 engine で通過）。
-- `e2e/webDocumentTools.browser.test.ts` は Chromium 通過・WebKit のみ 330 行目のテキスト入力中 SVG フォーカス確認で失敗（通常入口の `webOrdinaryTextRefusals` 等は両 engine で通過）。
-- 旧仮画面 UI 前提の残り `web*.browser.test.ts` と `e2e/support/ordinaryCatalog.ts` 等は未更新（主要 E2E のみ M1.5 新 UI へ追従済み、残り旧 E2E の整理・削減は未了）。
+（なし）
 
 ## 記録
+
+### 2026-11-29
+- 旧 PC 実データ（原文・訳文 PDF 含む全件）をバックアップの上、本番 Google Drive ライブラリへ移行し、親フォルダーの件数バッジに子孫フォルダー配下の件数を含める修正と GitHub Pages 公開を反映した。
+- リポジトリ後片付けと独立コードレビューを実施。到達不能な旧 UI／ストア／API／旧 E2E テストおよび孤立スクリプトを削除し、境界・登録テストと `vectorWriter.test.ts`（CI で `.venv` 非存在時の安全なスキップ）を整備した。レビューで検出した `tools/migrate_legacy_data.py` の書誌メタデータキー不一致（`author`/`year`/`arxiv_id`）・2段所有の平坦化・リモート向け `upload="pending"` の単一トランザクション化も修正し、再検証と承認を得た。
 
 ### 2026-11-28
 - M4（データ移行と PC 版の切り替え準備）を実装し、独立レビュー承認を得た。旧 PC データ（v8/v9）を読み取り専用で検査・バックアップ・変換してローカルまたは既存 Google Drive ライブラリへ取り込む一時 CLI（`tools/migrate_legacy_data.py`）と 1 枚手順書（[migration-runbook.md](migration-runbook.md)）を作成し、`SqliteEditRepository` の一括受信時の不要な再検証ループを最適化した。あわせて `tools/trial/`、`NativeRecoveryApp`、旧トップレベル入口および PC・Web の旧ブラウザデータ起動保留チェックを削除し、実データに対する一時フォルダーへの変換ドライランで警告なし完了を確認。

@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { DurableEditRepository } from '../src/runtime/edits/repository.ts';
 import { EditReplication, type EditTransferPort } from '../src/runtime/edits/replication.ts';
 import { EditMemoryDatabase } from './support/editMemoryDatabase.ts';
-import { ConflictSession } from '../src/features/reader/ConflictSession.ts';
 import type { ContentPublication, EditBatch, EditRecord } from '../src/runtime/edits/contracts.ts';
 import type { StoredResource } from '../src/runtime/edits/ports.ts';
 
@@ -48,29 +47,6 @@ test('logout during pull suspends import/upload while retaining durable pending 
   await pulling; sender.suspend(); release({ edits: [{ batch: batch(203) }], imports: [] }); await first;
   assert.equal(uploads, 0); assert.equal((await value.pending()).length, 1);
   assert.deepEqual((await value.read(fixture.document.id)).heads, [batch(201).id]);
-});
-test('conflict checkout/keep does not adopt; a late head rejects adoption until the comparison is refreshed', async () => {
-  const value = await repository(); await value.receive([batch(201), batch(202), batch(203), batch(204)]);
-  const session = new ConflictSession(value, fixture.document.id, (snapshot, id, parents) => value.commit({
-    kind: 'resolution', id, libraryId: value.scope.libraryId, targetId: fixture.document.id,
-    parents: [...parents], snapshot: { ...snapshot, version: id },
-  })); await session.refresh();
-  const compared = session.compare(); session.checkout(batch(202).id); session.keepBoth();
-  assert.equal((await value.read(fixture.document.id)).heads.length, 2); session.compare();
-  await value.receive([batch(205)]);
-  const rejected = await session.adopt(compared[0], crypto.randomUUID());
-  assert.equal(rejected.status, 'aborted'); assert.match(session.getSnapshot().error, /heads-changed/);
-  await session.refresh(); session.compare();
-  assert.equal((await session.adopt(compared[0], crypto.randomUUID())).status, 'durable');
-  assert.equal((await value.read(fixture.document.id)).heads.length, 1);
-});
-
-test('conflict comparison cannot write without the target authority', async () => {
-  const value = await repository(); await value.receive([batch(201), batch(202), batch(203), batch(204)]);
-  const session = new ConflictSession(value, fixture.document.id); await session.refresh();
-  const compared = session.compare();
-  await assert.rejects(() => session.adopt(compared[0], crypto.randomUUID()), /resolution-authority-required/);
-  assert.equal((await value.read(fixture.document.id)).heads.length, 2);
 });
 
 test('creation transfers verified background before its whole publication; response loss never uploads a metadata-only batch', async () => {

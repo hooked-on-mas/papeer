@@ -651,7 +651,9 @@ class SqliteEditRepository:
         return self.receive_records([{"batch": publication["libraryBatch"], "publication": publication} for publication in publications]
                                     + [{"batch": batch} for batch in (batches or [])])
 
-    def receive_records(self, records):
+    def receive_records(self, records, *, upload_status="accepted"):
+        if upload_status not in ("accepted", "pending"):
+            reject("invalid-upload-status")
         records = deepcopy(records)
         for record in records:
             assert_edit_record(record)
@@ -686,13 +688,13 @@ class SqliteEditRepository:
                     self._install_root(db, content)
                 if not old:
                     ids[batch["id"]] = {"batch": batch, "publication": publication,
-                                         "receipt": {"id": batch["id"], "targetId": batch["targetId"], "durable": True, "upload": "accepted", "importedBy": []}}
+                                         "receipt": {"id": batch["id"], "targetId": batch["targetId"], "durable": True, "upload": upload_status, "importedBy": []}}
             for batch in batches:
                 old = ids.get(batch["id"])
                 if old and old["batch"] != batch:
                     reject("batch-id-reused")
                 if not old:
-                    ids[batch["id"]] = {"batch": batch, "receipt": {"id": batch["id"], "targetId": batch["targetId"], "durable": True, "upload": "accepted", "importedBy": []}}
+                    ids[batch["id"]] = {"batch": batch, "receipt": {"id": batch["id"], "targetId": batch["targetId"], "durable": True, "upload": upload_status, "importedBy": []}}
             roots = None
             for record in records:
                 old = ids[record["batch"]["id"]]
