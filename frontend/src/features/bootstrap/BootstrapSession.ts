@@ -33,6 +33,7 @@ export class BootstrapSession {
  private readonly offlineConnection: ProviderOfflineSession | null;
  private providerFacade: ProviderOwnerFacade | null = null;
  private providerRequestId: string | null = null;
+ private runtimeTitle = '';
  private lease: HostLease | null = null; private runtime: LibraryRuntime | null = null;
  private generation = 0; private controller = new AbortController(); private pageAvailable = true; private flight: Promise<void> | null = null;
  private fixed: CanonicalInitializeRequest | null = null; private closing = false;
@@ -56,16 +57,18 @@ export class BootstrapSession {
      const retained = !!this.runtime && this.state.locked && this.getRuntimeStorageKind() === 'google-drive' && !!this.providerRequestId;
      if (this.closing || this.flight || this.leaveFlight || offline?.busy || offline?.pendingGuard && !(reauth && retained) || this.state.creation && ['preparing','unknown','pending'].includes(this.state.creation.stage)) throw new Error('local-operation-pending'); };
     this.providerFacade = { ...facade,
-     connect: signal => { guard(true);
+     connect: (signal, options) => { guard(true);
       if (this.runtime && this.getRuntimeProviderOffline() && !this.state.locked) {
        if (this.runtime.binding.sessions.needsExitConfirmation()) throw new Error('offline-pending');
        this.hostLost();
       }
-      return facade.connect(signal);
+      return facade.connect(signal, options);
      },
      ...(facade.reconnectSaved ? {
       reconnectSaved: async (signal: AbortSignal) => {
-       guard(true);
+       // Startup preparation can reach here while the local discovery that rendered it is still settling.
+       if (this.flight) await this.flight.catch(() => undefined);
+       signal.throwIfAborted(); guard(true);
        if (this.runtime && this.getRuntimeProviderOffline() && !this.state.locked
         && this.runtime.binding.sessions.needsExitConfirmation()) {
         throw new Error('offline-pending');
@@ -83,6 +86,7 @@ export class BootstrapSession {
    retained: () => this.runtime ? { kind: this.getRuntimeStorageKind(), requestId: this.providerRequestId, locked: this.state.locked } : null,
    subscribe: listener => this.subscribe(listener),
    openInstalled: (target, signal, beforeActivate) => this.openProviderTarget(target, signal, beforeActivate),
+   hasSaved: () => !!this.driver.getProvider?.()?.hasSavedConnection?.(),
    prepareDisconnect: () => { const offline = this.offlineConnection?.getSnapshot();
     return offline?.busy || offline?.pendingGuard ? Promise.resolve(refused('offline-operation-pending')) : this.leaveRuntime(); },
   }) : null;
@@ -102,6 +106,7 @@ export class BootstrapSession {
  getProviderConnection(): ProviderConnectionController | null { return this.providerConnection; }
  getOfflineConnection(): ProviderOfflineController | null { return this.offlineConnection; }
  getRuntimeStorageKind(): 'local' | 'google-drive' { return this.runtime ? this.driver.storageKind?.(this.runtime.proof) ?? 'local' : 'local'; }
+ getRuntimeTitle(): string { return this.runtime ? this.runtimeTitle : ''; }
  getRuntimeProviderOffline(): boolean { return !!this.runtime && !!this.driver.providerOffline?.(this.runtime.proof); }
  private providerBlocksLocal(): boolean { const state = this.providerConnection?.getSnapshot(), offline = this.offlineConnection?.getSnapshot();
   return !!(state?.busy || state?.pendingGuard || offline?.busy || offline?.pendingGuard); }
@@ -191,9 +196,12 @@ export class BootstrapSession {
  }); }
  openLibrary(handle: LibraryHandle): Promise<void> { return this.run(async () => {
   const f = this.fence(); if (!this.lease || this.runtime) return;
-  await this.openTarget(this.lease, handle, f.signal, f.alive);
+  const title = this.state.discovery?.libraries.find(library => library.handle === handle)?.title;
+  // Choosing a local library means the next reload must not move back to a Drive one.
+  if (await this.openTarget(this.lease, handle, f.signal, f.alive, title)) this.forgetLastProviderLibrary();
  }); }
- private async openTarget(lease: HostLease, handle: LibraryHandle, signal: AbortSignal, alive: () => boolean): Promise<boolean> {
+ private forgetLastProviderLibrary() { this.driver.getProvider?.()?.lastLibrary?.forget(); }
+ private async openTarget(lease: HostLease, handle: LibraryHandle, signal: AbortSignal, alive: () => boolean, title = ''): Promise<boolean> {
   this.update({ phase: 'opening', error: '' }); let resource: LibraryRuntime['resources'] | null = null;
   let replication: LibraryRuntime['binding']['replication'] | null = null;
   try { const proof = await this.driver.inspect(lease, handle, signal); if (!alive()) return false;
@@ -211,7 +219,7 @@ export class BootstrapSession {
    await sessions.initialize(); if (!alive()) return false; if (!sessions.getSnapshot().ready) throw new Error('recovery-not-ready');
    if (!await sessions.getLibrary().refresh()) throw new Error('catalog-unavailable'); if (!alive()) return false;
    await this.driver.revalidate(proof, signal); if (!alive()) return false;
-   this.runtime = { binding, navigation, proof, handle, resources: resource }; resource = null; navigation.setAvailable(true);
+   this.runtimeTitle = title; this.runtime = { binding, navigation, proof, handle, resources: resource }; resource = null; navigation.setAvailable(true);
    this.update({ phase: 'ready', locked: false, error: '' });
    if (this.driver.storageKind?.(proof) === 'google-drive' && !this.driver.providerOffline?.(proof)) void replication.resume().catch(() => undefined);
    replication = null; return true;
@@ -223,7 +231,7 @@ export class BootstrapSession {
   const f = this.fence(), alive = () => f.alive() && !signal.aborted, runtime = this.runtime;
   if (!runtime) {
    if (beforeActivate) return false; // Retained readmission cannot replace a vanished runtime.
-   const opened = await this.openTarget(target.lease, target.handle, signal, alive);
+   const opened = await this.openTarget(target.lease, target.handle, signal, alive, target.title);
    if (opened) { this.providerRequestId = target.requestId; this.update({}); } return opened;
   }
   if (this.getRuntimeStorageKind() !== 'google-drive' || this.providerRequestId !== target.requestId) return false;
@@ -301,7 +309,8 @@ export class BootstrapSession {
   if (this.providerBlocksLocal()) return Promise.resolve(refused('provider-operation-pending'));
   if (this.closeFlight) return this.closeFlight;
   if (this.leaveFlight) return this.leaveFlight;
-  const flight = this.leaveRuntime().finally(() => { if (this.leaveFlight === flight) { this.leaveFlight = null; this.update({}); } });
+  const fromProvider = this.getRuntimeStorageKind() === 'google-drive';
+  const flight = this.leaveRuntime().then(result => { if (fromProvider && result.status === 'allowed') this.forgetLastProviderLibrary(); return result; }).finally(() => { if (this.leaveFlight === flight) { this.leaveFlight = null; this.update({}); } });
   this.leaveFlight = flight; this.update({}); return flight;
  }
  close(): Promise<ScopeLeaveResult> {

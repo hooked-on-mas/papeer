@@ -303,3 +303,33 @@ test('prepare retires saved grant via releaseOnClose when afterConnected fails o
   assert.deepEqual(closedRetired, [closing.grant]);
   assert.equal(closing.calls.disconnected, 0);
 });
+
+test('a connection reopens the remembered library once listed; explicit disconnect and account choice forget it', async () => {
+  const h = harness(), memory: string[] = [], options: unknown[] = [];
+  let remembered = true;
+  h.facade.preload = async () => ({ configured: true, accountChoice: true });
+  h.facade.connect = async (_signal, chosen) => { options.push(chosen); return h.grant; };
+  h.facade.openSelected = async () => h.target('remembered-request');
+  h.facade.lastLibrary = { remember: () => { memory.push('remember'); remembered = true; }, match: () => remembered ? h.choice : null,
+    forget: () => { memory.push('forget'); remembered = false; } };
+  await h.session.prepare(); assert.equal(h.session.getSnapshot().accountChoice, true);
+  await h.session.connect();
+  assert.deepEqual(h.calls.opened, ['remembered-request']); assert.equal(h.session.getSnapshot().phase, 'ready');
+  assert.deepEqual(memory, ['remember']);
+  assert.equal((await h.session.disconnect()).status, 'allowed'); assert.deepEqual(memory, ['remember', 'forget']);
+  remembered = true; await h.session.connect({ selectAccount: true });
+  assert.deepEqual(options, [undefined, { selectAccount: true }]);
+  assert.deepEqual(h.calls.opened, ['remembered-request']); assert.deepEqual(memory, ['remember', 'forget', 'forget']);
+  await h.session.close(); assert.deepEqual(memory, ['remember', 'forget', 'forget']);
+});
+
+test('a failed automatic reopen keeps the connection and its list', async () => {
+  const h = harness();
+  h.facade.openSelected = async () => { throw new Error('drive-descriptor-version-changed'); };
+  h.facade.lastLibrary = { remember() {}, match: () => h.choice, forget() {} };
+  await h.session.prepare(); await h.session.connect();
+  const state = h.session.getSnapshot();
+  assert.equal(state.connected, true); assert.equal(state.phase, 'choosing'); assert.equal(state.canJoin, true);
+  assert.equal(state.error, '前回のライブラリを開けませんでした。一覧から選んでください。'); assert.equal(h.calls.disconnected, 0);
+  await h.session.close();
+});

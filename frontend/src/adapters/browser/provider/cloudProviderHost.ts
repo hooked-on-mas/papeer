@@ -10,6 +10,7 @@ import { ProviderGrantIssuer } from '../ownership/providerGrantIssuer.ts';
 import { canonicalHostTransaction } from '../canonicalHostTransaction.ts';
 import { acquireCloudProviderCache } from './cloudProviderCache.ts';
 import { createGoogleDriveProviderHost } from './googleDriveProvider.ts';
+import { forgetLastLibrary, readLastLibrary, writeLastLibrary } from './lastProviderLibrary.ts';
 import { ProviderActivation } from './providerActivation.ts';
 import { ProviderOwnerPreparation } from './providerOwnerPreparation.ts';
 import { createProviderReplication } from './providerReplication.ts';
@@ -48,6 +49,9 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
   let lifecycle = 0;
   const resumedGrants = new WeakSet<ProviderGrant>();
   let admitted: { grant: ProviderGrant; requestId: string; handle: RemoteLibraryHandle } | undefined;
+  /** Account of the latest verified connection. A page-return resume keeps the same account. */
+  let principalDigest = '';
+  const offlineTitles = new WeakMap<object, string>();
   let parked: { grant: ProviderGrant; requestId: string } | undefined;
   let pendingAdoption: { grant: ProviderGrant; retire(): void; adopt(): void } | undefined;
   const discardParked = () => {
@@ -138,6 +142,7 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
         if (await driver.readHold(signal) !== 'clear' || activeGrant || admitted || connecting) {
           cache.authority.invalidate(); throw new Error('offline-unlock-failed');
         }
+        for (const choice of result.choices) offlineTitles.set(choice.handle, choice.title);
         offlineBroker = broker; return result;
       } catch {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -146,7 +151,8 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
     },
     async open(session, handle, signal) {
       const broker = offlineBroker; if (!broker) throw new Error('offline-unlock-failed');
-      const target = await broker.open(session, handle, signal); admittedLeases.add(target.lease); return target;
+      const target = await broker.open(session, handle, signal); admittedLeases.add(target.lease);
+      return { ...target, title: offlineTitles.get(handle) };
     },
     async revoke(session, handle, signal) {
       const broker = offlineBroker; if (!broker) throw new Error('offline-unlock-failed');
@@ -207,16 +213,52 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
   const facade: ProviderOwnerFacade = Object.freeze<ProviderOwnerFacade>({
     subscribeInvalidation: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async preload(signal) { await google.preload(); if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-      return { configured: true }; },
-    connect(signal) {
+      return { configured: true, accountChoice: true }; },
+    // An offline start must not reach out to Google on its own.
+    hasSavedConnection: () => globalThis.navigator?.onLine !== false && (google.hasSavedToken() || readLastLibrary() !== null),
+    lastLibrary: Object.freeze({
+      remember(grant: ProviderGrant) {
+        if (!principalDigest || !issuer || grant !== activeGrant || admitted?.grant !== grant) return;
+        try { writeLastLibrary({ principal: principalDigest, library: issuer.inspectSelection(grant, admitted.handle).id }); }
+        catch { /* A selection retired meanwhile is simply not remembered. */ }
+      },
+      match(grant: ProviderGrant, handles: readonly RemoteLibraryHandle[]) {
+        const last = readLastLibrary();
+        if (!last || grant !== activeGrant) return null;
+        if (last.principal !== principalDigest) { forgetLastLibrary(); return null; }
+        return handles.find(handle => { const row = selections.get(handle); return row?.principal === last.principal && row.descriptor.id === last.library; }) ?? null;
+      },
+      forget: forgetLastLibrary,
+    }),
+    async reconnectSaved(signal) {
+      assertOpen();
+      if (activeGrant || admitted || parked || connecting || offlineUnlocking || offlineBroker || !google.hasSavedToken()) return null;
+      connecting = true; const epoch = lifecycle;
+      try {
+        const principal = await google.resume(signal); if (!principal) return null;
+        await acquire(signal); const { cache, issuer } = parts();
+        const fresh = await cache.authority.discover(signal);
+        if (fresh.status !== 'ready') throw new Error('cloud-cache-owner-recovery-required');
+        const grant = await issuer.connect(fresh.lease, signal);
+        if (epoch !== lifecycle || signal.aborted) { issuer.disconnect(grant); return null; }
+        principalDigest = principal.digest; activeGrant = grant; return grant;
+      } finally { connecting = false; }
+    },
+    /** Retire this page's authority but keep the tab-session grant for the next reconnection. */
+    async releaseOnClose(grant) {
+      discardParked(); admitted = undefined;
+      await Promise.all([...replications].map(replication => replication.suspendAndWait()));
+      issuer?.disconnect(grant); if (activeGrant === grant) activeGrant = undefined;
+    },
+    connect(signal, options) {
       // GIS starts in the actual click stack; cache/SDK preparation already settled.
       assertOpen(); if (offlineUnlocking) throw new Error('offline-lock-required');
       if (offlineBroker) { offlineBroker = undefined; cache?.authority.invalidate(); }
       discardParked(); admitted = undefined; connecting = true;
       let login: ReturnType<typeof google.connect>;
-      try { login = google.connect({ selectAccount: true }, signal); } catch (error) { connecting = false; throw error; }
+      try { login = google.connect({ selectAccount: !!options?.selectAccount }, signal); } catch (error) { connecting = false; throw error; }
       return (async () => {
-        try { await login; await acquire(signal); const { cache, issuer } = parts();
+        try { principalDigest = (await login).digest; await acquire(signal); const { cache, issuer } = parts();
           const fresh = await cache.authority.discover(signal);
           if (fresh.status !== 'ready') throw new Error('cloud-cache-owner-recovery-required');
           activeGrant = await issuer.connect(fresh.lease, signal); return activeGrant;
@@ -327,7 +369,9 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
       if (!selection) throw new Error('provider-selection-invalid');
       const selected = await selectExact(grant, selection, signal);
       const target = await driver.admitProvider(issuer, grant, selected, undefined, signal);
-      if (target) { admittedLeases.add(target.lease); admitted = { grant, requestId: target.requestId, handle: selected }; } return target;
+      if (!target) return target;
+      admittedLeases.add(target.lease); admitted = { grant, requestId: target.requestId, handle: selected };
+      return { ...target, title: selection.descriptor.title };
     },
     async openInstalled(grant, requestId, signal) {
       fenceRequest(grant, requestId, signal);
@@ -336,7 +380,7 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
       const selected = await forPlan(grant, plan, signal);
       const target = await driver.admitProvider(issuer, grant, selected, requestId, signal);
       if (!target) throw new Error('provider-installation-missing');
-      admittedLeases.add(target.lease); admitted = { grant, requestId, handle: selected }; return target;
+      admittedLeases.add(target.lease); admitted = { grant, requestId, handle: selected }; return { ...target, title: plan.title };
     },
     async resumeRetained(requestId, signal) {
       assertOpen(); const expected = parked, epoch = lifecycle;

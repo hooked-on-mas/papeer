@@ -14,6 +14,7 @@ const suites = [
   "e2e/tests/workspace/webOrdinaryFocus.browser.test.ts",
   "e2e/tests/workspace/webOrdinaryWorkspacePreferences.browser.test.ts",
   "e2e/tests/bootstrap/provider/webProviderOrdinary.browser.test.ts",
+  "e2e/tests/bootstrap/provider/webProviderReconnect.browser.test.ts",
   "e2e/tests/library/composition/webLibraryAutomaticReceive.browser.test.ts",
   "e2e/tests/bootstrap/provider/webProviderOfflineOrdinary.browser.test.ts",
   "e2e/tests/bootstrap/provider/webProviderPwaShell.browser.test.ts",

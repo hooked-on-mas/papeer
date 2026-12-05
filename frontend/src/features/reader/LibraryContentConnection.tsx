@@ -18,7 +18,7 @@ import { RelatedContentPanel } from '../workspace/related/RelatedContentPanel';
 
 const emptySubscribe = () => () => {};
 
-export type LibrarySwitcherProps = { label: string; onSwitch(): void; error?: boolean; extra?: ReactNode };
+export type LibrarySwitcherProps = { name?: string; label: string; onSwitch(): void; error?: boolean; extra?: ReactNode };
 
 /** Resolve the stored content before obtaining its kind-specific editing authority. */
 export function LibraryContentConnection(props: {
@@ -179,6 +179,7 @@ function WorkspaceShell({
   const sidebarHidden = focused || !catalogOpen;
   const sidebarFooter = librarySwitcher ? (
     <div className="shrink-0 border-t bg-muted/30 px-3 py-2 text-xs">
+      {librarySwitcher.name && <div data-library-name className="truncate font-medium" title={librarySwitcher.name}>{librarySwitcher.name}</div>}
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-muted-foreground" title={librarySwitcher.label}>{librarySwitcher.label}</span>
         <Button type="button" variant="ghost" size="xs" onClick={librarySwitcher.onSwitch}>

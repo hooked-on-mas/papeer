@@ -121,7 +121,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
       )}
       <LibraryContentConnection key={JSON.stringify([runtime.proof.scope.accountId, runtime.proof.scope.libraryId, runtime.proof.scope.epoch])}
         binding={runtime.binding} navigation={runtime.navigation}
-        librarySwitcher={{ label: storageLabel, onSwitch: leave, error: leaveError, extra: offlineButton }}
+        librarySwitcher={{ name: session.getRuntimeTitle(), label: storageLabel, onSwitch: leave, error: leaveError, extra: offlineButton }}
         renderDocument={renderDocument} renderMarkdown={renderMarkdown} />
       {canManageOffline && offline && offlineState && (
         <Dialog open={offlineDialogVisible} onOpenChange={open => { if (!open && !offlineDialogForced) setOfflineDialogOpen(false); }}>

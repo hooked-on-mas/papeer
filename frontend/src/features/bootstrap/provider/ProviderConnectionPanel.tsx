@@ -15,7 +15,7 @@ export function ProviderConnectionPanel({ controller, state, disabled = false, i
   const [title, setTitle] = useState('');
   const [actionError, setActionError] = useState(false);
   const [leaveRefused, setLeaveRefused] = useState(false);
-  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const [expanded, setExpanded] = useState(() => initiallyExpanded || controller.hasSaved());
   const titleId = useId();
   const visible = expanded || state.connected || state.request !== null;
 
@@ -60,6 +60,8 @@ export function ProviderConnectionPanel({ controller, state, disabled = false, i
 
     {!state.connected && <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" disabled={disabled || !state.canConnect} onClick={() => perform(() => controller.connect())}>Googleに接続</Button>
+      {state.accountChoice && <Button type="button" variant="ghost" size="sm" disabled={disabled || !state.canConnect}
+        onClick={() => perform(() => controller.connect({ selectAccount: true }))}>別のアカウントで接続</Button>}
       {state.phase === 'unavailable' && <Button type="button" variant="outline" size="sm" disabled={disabled || state.busy}
         onClick={() => perform(() => controller.prepare())}>接続の準備を再確認</Button>}
       {state.phase === 'connecting' && <Button type="button" variant="outline" size="sm" disabled={disabled}

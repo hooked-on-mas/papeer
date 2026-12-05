@@ -128,7 +128,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
     contexts.add(context);
     context.on('page', observePage);
     if (online) await installBrowserDriveBoundary(context, drive, client);
-    else await context.route('**/*', async route => {
+    else await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
+    if (!online) await context.route('**/*', async route => {
       const request = new URL(route.request().url());
       if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
       else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }

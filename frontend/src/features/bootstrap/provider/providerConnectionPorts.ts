@@ -26,6 +26,8 @@ export type ProviderConnectionState = Readonly<{
   error: string;
   busy: boolean;
   canConnect: boolean;
+  /** The host can force Google's account chooser. */
+  accountChoice: boolean;
   canCreate: boolean;
   canJoin: boolean;
   canRefresh: boolean;
@@ -44,6 +46,8 @@ export interface ProviderConnectionBridge {
   subscribe(listener: () => void): () => void;
   /** Restore the retained same-scope runtime when present; otherwise use normal session openLibrary. */
   openInstalled(target: ProviderInstalledLibrary, signal: AbortSignal, beforeActivate?: () => Promise<void>): Promise<boolean>;
+  /** Whether the connection section should open and prepare itself at startup. */
+  hasSaved?(): boolean;
   prepareDisconnect(): Promise<ScopeLeaveResult>;
 }
 
@@ -51,12 +55,13 @@ export interface ProviderConnectionBridge {
 export interface ProviderConnectionController {
   getSnapshot(): ProviderConnectionState;
   subscribe(listener: () => void): () => void;
+  hasSaved(): boolean;
   /** Run when the Google section opens. Cache the facade and preload SDK before enabling connect. */
   prepare(): Promise<void>;
   /** Call directly inside the actual click handler, without an await before it.
    * The implementation starts facade.connect synchronously before cache/lock/network awaits.
    */
-  connect(): Promise<void>;
+  connect(options?: { selectAccount?: boolean }): Promise<void>;
   cancelConnect(): Promise<void>;
   refresh(): Promise<void>;
   /** Preparation automatically advances execute/activation/open; pending/unknown retains the same request ID. */

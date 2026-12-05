@@ -23,6 +23,10 @@ let configuredSession: DriveSession | undefined;
 export interface GoogleDriveProviderHost {
  preload(): Promise<void>;
  connect(options: { selectAccount?: boolean }, signal: AbortSignal): Promise<Principal>;
+ /** An unexpired tab-session grant is available, so resume() can run without Google's popup. */
+ hasSavedToken(): boolean;
+ /** Rebind the tab-session grant after a reload, re-verifying the account with Google. Null without one. */
+ resume(signal: AbortSignal): Promise<Principal | null>;
  readonly verifier: ProviderVerifier;
  list(signal: AbortSignal): Promise<readonly { id: string; title: string }[]>;
  boundStorage(groupSignal?: () => AbortSignal): DriveEditStorage;
@@ -116,16 +120,26 @@ export function createGoogleDriveProviderHost(): GoogleDriveProviderHost {
     || !same(before.parents, after.parents) || downloaded.length !== stable.length || await resourceHash(downloaded) !== digest) throw new Error('drive-immutable-changed');
   assert(expected);return { id: fileId, version: after.version, sha256: digest };
  };
+ const adopt = async (signal: AbortSignal): Promise<Principal> => {
+  const captured = session.captureProviderTransport();
+  const about = await captured.about(signal) as { user?: { permissionId?: unknown } };captured.assertCurrent();
+  if (typeof about?.user?.permissionId !== 'string') throw new Error('drive-principal-missing');
+  const digest = await googleDrivePrincipalDigest(about.user.permissionId);signal.throwIfAborted();captured.assertCurrent();transport = captured;principal = Object.freeze({ digest, generation: captured.generation });selected.clear();return { ...principal };
+ };
  return Object.freeze({ preload: loadGoogleSdk, verifier,
+  hasSavedToken: () => session.restorable,
+  resume(signal: AbortSignal): Promise<Principal | null> {
+   if (connecting || signal.aborted) return Promise.reject(new Error('drive-connect-unavailable'));
+   if (!session.restorable) return Promise.resolve(null);
+   connecting = true;
+   return adopt(signal).finally(() => { connecting = false; });
+  },
   connect(options: { selectAccount?: boolean }, signal: AbortSignal) {
    if (connecting || signal.aborted) return Promise.reject(new Error('drive-connect-unavailable'));connecting = true;
    // Deliberately synchronous before any awaited DB/lock/network work, preserving the actual click activation.
    const login = session.signIn(options);const cancel = () => session.cancelSignIn();signal.addEventListener('abort', cancel, { once: true });
    return (async () => { try {
-    await login;if (signal.aborted) throw new Error('drive-connect-cancelled');const captured = session.captureProviderTransport();
-    const about = await captured.about(signal) as { user?: { permissionId?: unknown } };captured.assertCurrent();
-    if (typeof about?.user?.permissionId !== 'string') throw new Error('drive-principal-missing');
-    const digest = await googleDrivePrincipalDigest(about.user.permissionId);signal.throwIfAborted();captured.assertCurrent();transport = captured;principal = Object.freeze({ digest, generation: captured.generation });selected.clear();return { ...principal };
+    await login;if (signal.aborted) throw new Error('drive-connect-cancelled');return await adopt(signal);
    } finally { signal.removeEventListener('abort', cancel);connecting = false; } })();
   },
   list: async (signal: AbortSignal) => { const expected = principal!;assert(expected);await currentPrincipal(signal, expected);const values = await call(current => current.list("trashed = false and 'me' in owners and properties has { key='papeer' and value='canonical-provider-v1' }", 'id,name', signal), expected);

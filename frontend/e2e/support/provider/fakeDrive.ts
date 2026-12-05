@@ -108,11 +108,11 @@ export function createCompositionDrive(options: {uncertainDescriptor?:boolean} =
 export async function installBrowserDriveBoundary(context:BrowserContext,drive:ReturnType<typeof createCompositionDrive>,client:string){
  await context.exposeBinding('__fixtureDrive',(_source,input:Input)=>drive.request(input,client));
  await context.addInitScript(()=>{
-  const current=window as unknown as {__fixtureDrive(input:Input):Promise<Output>;fixtureGesture?:boolean;google:unknown;fixtureDriveTimings():FixtureTimingSnapshot};
+  const current=window as unknown as {__fixtureDrive(input:Input):Promise<Output>;fixtureGesture?:boolean;fixturePrompts?:string[];google:unknown;fixtureDriveTimings():FixtureTimingSnapshot};
   const timingEnabled=new URLSearchParams(location.search).get('startupDiagnostics')==='1';
   let sequence=0;const timings:FixtureTimingSpan[]=[];
   current.fixtureDriveTimings=()=>({sequence,entries:timings.map(value=>({...value}))});
-  current.google={accounts:{oauth2:{initTokenClient:(options:{callback(value:unknown):void})=>({requestAccessToken(){current.fixtureGesture=navigator.userActivation.isActive;queueMicrotask(()=>options.callback({access_token:'fixture-only-token',expires_in:3600}));}})}}};
+  current.google={accounts:{oauth2:{initTokenClient:(options:{callback(value:unknown):void})=>({requestAccessToken(request?:{prompt?:string}){current.fixtureGesture=navigator.userActivation.isActive;(current.fixturePrompts??=[]).push(request?.prompt??'');queueMicrotask(()=>options.callback({access_token:'fixture-only-token',expires_in:3600}));}})}}};
   const real=window.fetch.bind(window);
   window.fetch=async(input,init={})=>{
    const normalized=new Request(input,init),url=normalized.url;if(!url.startsWith('https://www.googleapis.com/'))return real(normalized);

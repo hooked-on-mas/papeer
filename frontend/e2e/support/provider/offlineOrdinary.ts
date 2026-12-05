@@ -71,7 +71,8 @@ export async function openWorld(t: TestContext, engine: Engine, prefix: string, 
       : await webkit.launchPersistentContext(profile, launchOptions);
     contexts.add(context); context.on('page', observePage);
     if (mode === 'online') await installBrowserDriveBoundary(context, view, client);
-    else await context.route('**/*', async route => {
+    else await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
+    if (mode !== 'online') await context.route('**/*', async route => {
       const request = new URL(route.request().url());
       if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
       else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }

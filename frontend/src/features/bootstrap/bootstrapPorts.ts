@@ -44,16 +44,24 @@ export interface ProviderReplication {
  getSnapshot(): ReplicationState; subscribe(listener: () => void): () => void;
  resume(): Promise<void>; suspendAndWait(): Promise<void>;
 }
-export type ProviderInstalledLibrary = Readonly<{ lease: HostLease; handle: LibraryHandle; requestId: string }>;
+export type ProviderInstalledLibrary = Readonly<{ lease: HostLease; handle: LibraryHandle; requestId: string; title?: string }>;
+/** Host-held, non-secret pointer to the library this device opened last. It grants nothing by itself. */
+export interface ProviderLastLibrary {
+ /** Record the library currently admitted for this grant. */
+ remember(grant: ProviderGrant): void;
+ /** The listed handle matching the remembered library of this same account, or null. */
+ match(grant: ProviderGrant, handles: readonly RemoteLibraryHandle[]): RemoteLibraryHandle | null;
+ forget(): void;
+}
 export type ProviderRecoveryRequest = Readonly<{ requestId: string; action: 'create' | 'join'; title: string;
  status: 'pending' | 'unknown' | 'accepted' | 'rejected' }>;
 export interface ProviderOwnerFacade {
  /** Live credential generation loss, including while no editor is open. */
  subscribeInvalidation?(listener: () => void): () => void;
  /** SDK/configuration preparation only. Must settle before connect is enabled; never opens OAuth itself. */
- preload(signal: AbortSignal): Promise<{ configured: boolean; reason?: string }>;
+ preload(signal: AbortSignal): Promise<{ configured: boolean; reason?: string; accountChoice?: boolean }>;
  /** Initiated directly by a user gesture; a new grant requires live identity and read/write ownership verification. */
- connect(signal: AbortSignal): Promise<ProviderGrant>;
+ connect(signal: AbortSignal, options?: { selectAccount?: boolean }): Promise<ProviderGrant>;
  recoveries(grant: ProviderGrant, signal: AbortSignal): Promise<readonly ProviderRecoveryRequest[]>;
  list(grant: ProviderGrant, signal: AbortSignal): Promise<readonly { handle: RemoteLibraryHandle; title: string;
   status: 'available' | 'owner-write-required' | 'unavailable' }[]>;
@@ -66,6 +74,9 @@ export interface ProviderOwnerFacade {
  openSelected(grant: ProviderGrant, handle: RemoteLibraryHandle, signal: AbortSignal): Promise<ProviderInstalledLibrary | null>;
  /** Fresh provider/binding admission for exactly this retained activation request. */
  openInstalled(grant: ProviderGrant, requestId: string, signal: AbortSignal): Promise<ProviderInstalledLibrary>;
+ /** Synchronous startup hint: a reconnection or a remembered library is worth preparing without a click. */
+ hasSavedConnection?(): boolean;
+ lastLibrary?: ProviderLastLibrary;
  /** OAuth-free startup reconnection from host-persisted credentials, or null when none are available. */
  reconnectSaved?(signal: AbortSignal): Promise<ProviderGrant | null>;
  /** OAuth-free, one-shot fresh admission of the privately parked exact installed request. */

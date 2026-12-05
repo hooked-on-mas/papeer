@@ -40,6 +40,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
   private closeFlight: Promise<ScopeLeaveResult> | null = null;
   private wasLocked = false;
   private autoReconnectAttempted = false;
+  private accountChoice = false;
   private view: View = { phase: 'idle', connected: false, choices: [], request: null, error: '' };
   private state!: ProviderConnectionState;
 
@@ -69,6 +70,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     const begin = available && this.view.connected && !retained && !pendingGuard && this.backlog.length === 0;
     const next: ProviderConnectionState = Object.freeze({ ...this.view, busy, pendingGuard,
       canConnect: available && this.configured && !!this.facade && !this.grant,
+      accountChoice: this.accountChoice,
       canCreate: begin, canJoin: begin,
       canRefresh: available && this.view.connected && !pendingGuard,
       canRetry: available && this.view.connected && !!this.fixed && this.view.request?.status !== 'rejected',
@@ -132,7 +134,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
           this.unsubscribeProvider = facade.subscribeInvalidation?.(this.providerLost) ?? null;
         }
         const result = await facade.preload(frame.signal); if (!frame.alive()) return;
-        this.configured = result.configured;
+        this.configured = result.configured; this.accountChoice = !!result.accountChoice;
         if (result.configured && !this.autoReconnectAttempted && !this.grant && facade.reconnectSaved) {
           this.autoReconnectAttempted = true;
           const saved = await facade.reconnectSaved(frame.signal).catch(() => null);
@@ -172,6 +174,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
       const target = await facade.openInstalled(grant, retained.requestId, frame.signal); if (!frame.alive()) return;
       if (target.requestId !== retained.requestId || !await this.bridge.openInstalled(target, frame.signal)) throw new Error('provider-retained-open-refused');
       if (!frame.alive()) return;
+      facade.lastLibrary?.remember(grant);
     }
     const recoveries = await facade.recoveries(grant, frame.signal); if (!frame.alive()) return;
     this.backlog = recoveries.map(request => Object.freeze({ ...request }));
@@ -185,13 +188,49 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     const choices = await facade.list(grant, frame.signal); if (!frame.alive()) return;
     this.publish({ choices: Object.freeze(choices.map(choice => Object.freeze({ ...choice }))),
       phase: this.bridge.retained()?.kind === 'google-drive' ? 'ready' : 'choosing', error: '' });
+    await this.reopenLast(facade, grant, choices, frame);
+  }
+  /** Return to the library this device had open. A failure keeps the connection and the list. */
+  private async reopenLast(facade: ProviderOwnerFacade, grant: ProviderGrant, choices: ProviderConnectionState['choices'], frame: Frame): Promise<void> {
+    if (this.bridge.retained() || this.backlog.length || (this.view.request && unsettled(this.view.request.status))) return;
+    const handle = facade.lastLibrary?.match(grant, choices.map(choice => choice.handle));
+    const choice = choices.find(choice => choice.handle === handle && choice.status === 'available');
+    if (!choice) return;
+    try { await this.openChoice(facade, grant, choice, frame); }
+    catch (error) {
+      if (!frame.alive()) return;
+      if (needsReconnect(error)) throw error;
+      this.publish({ phase: 'choosing', error: explanation(error, '前回のライブラリを開けませんでした。一覧から選んでください。') });
+    }
+  }
+  private async openChoice(facade: ProviderOwnerFacade, grant: ProviderGrant, choice: ProviderConnectionState['choices'][number], frame: Frame): Promise<void> {
+    let preparing = false;
+    try {
+      this.publish({ phase: 'opening' });
+      const installed = await facade.openSelected(grant, choice.handle, frame.signal); if (!frame.alive()) return;
+      if (installed) {
+        this.fixed = { requestId: installed.requestId, action: 'join', title: choice.title, recoverable: true };
+        this.requestStatus('accepted');
+        if (!await this.bridge.openInstalled(installed, frame.signal)) throw new Error('provider-open-refused');
+        if (!frame.alive()) return;
+        facade.lastLibrary?.remember(grant);
+        this.publish({ phase: 'ready' }); return;
+      }
+      this.fixed = { requestId: crypto.randomUUID(), action: 'join', title: choice.title, handle: choice.handle, recoverable: false };
+      preparing = true;
+      this.requestStatus('preparing'); this.publish({ phase: 'preparing' });
+      await this.advance(await facade.prepareJoin(grant, choice.handle, this.fixed.requestId, frame.signal), frame);
+    } catch (error) { if (preparing) this.failedRequest(error, frame); else throw error; }
   }
 
-  connect = (): Promise<void> => {
+  hasSaved = (): boolean => !!this.bridge.hasSaved?.();
+  connect = (options?: { selectAccount?: boolean }): Promise<void> => {
     const facade = this.facade; if (!facade || !this.state.canConnect) return Promise.resolve();
+    // Choosing an account is an explicit change: nothing remembered carries over to it.
+    if (options?.selectAccount) facade.lastLibrary?.forget();
     return this.operate('connecting', async frame => {
       try {
-        const grant = await facade.connect(frame.signal); if (!frame.alive()) return;
+        const grant = await facade.connect(frame.signal, options); if (!frame.alive()) return;
         await this.afterConnected(facade, grant, frame);
       } catch (error) {
         if (!frame.alive()) return;
@@ -252,6 +291,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     const target = await facade.openInstalled(grant, fixed.requestId, frame.signal); if (!frame.alive()) return;
     if (target.requestId !== fixed.requestId || !await this.bridge.openInstalled(target, frame.signal)) throw new Error('provider-open-refused');
     if (!frame.alive()) return;
+    facade.lastLibrary?.remember(grant);
     this.publish({ phase: 'ready', error: '' });
     try { await facade.acknowledge(grant, fixed.requestId, frame.signal); if (frame.alive()) this.backlog = this.backlog.filter(request => request.requestId !== fixed.requestId); }
     catch { if (frame.alive()) this.publish({ error: 'ライブラリは保存されています。操作の確認を完了できなかったため、後でもう一度確認してください。' }); }
@@ -302,22 +342,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     const facade = this.facade, grant = this.grant;
     const choice = this.view.choices.find(choice => choice.handle === handle && choice.status === 'available');
     if (!facade || !grant || !this.state.canJoin || !choice) return Promise.resolve();
-    return this.operate('opening', async frame => {
-      let preparing = false;
-      try {
-        const installed = await facade.openSelected(grant, handle, frame.signal); if (!frame.alive()) return;
-        if (installed) {
-          this.fixed = { requestId: installed.requestId, action: 'join', title: choice.title, recoverable: true };
-          this.requestStatus('accepted');
-          if (!await this.bridge.openInstalled(installed, frame.signal)) throw new Error('provider-open-refused');
-          if (frame.alive()) this.publish({ phase: 'ready' }); return;
-        }
-        this.fixed = { requestId: crypto.randomUUID(), action: 'join', title: choice.title, handle, recoverable: false };
-        preparing = true;
-        this.requestStatus('preparing'); this.publish({ phase: 'preparing' });
-        await this.advance(await facade.prepareJoin(grant, handle, this.fixed.requestId, frame.signal), frame);
-      } catch (error) { if (preparing) this.failedRequest(error, frame); else throw error; }
-    }, undefined) ?? Promise.resolve();
+    return this.operate('opening', frame => this.openChoice(facade, grant, choice, frame), undefined) ?? Promise.resolve();
   };
   retry = (): Promise<void> => {
     const fixed = this.fixed, facade = this.facade, grant = this.grant;
@@ -348,6 +373,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     return this.operate('disconnecting', async frame => {
       const allowed = await this.bridge.prepareDisconnect(); if (!frame.alive() || allowed.status !== 'allowed') return allowed;
       const facade = this.facade, grant = this.grant;
+      if (!closing) facade?.lastLibrary?.forget();
       if (facade && grant) {
         this.retiringGrant = true;
         try {

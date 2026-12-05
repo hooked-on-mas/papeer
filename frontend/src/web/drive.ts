@@ -68,6 +68,9 @@ export class DriveSession {
     } catch { this.clearToken(); }
   }
 
+  /** Whether an unexpired grant is held. Unlike hasValidToken this never changes the session, so it is safe during render. */
+  get restorable(): boolean { return !!this.token && Date.now() < this.expires; }
+
   hasValidToken(): boolean {
     if (this.token && Date.now() < this.expires) return true;
     this.clearToken(); return false;
