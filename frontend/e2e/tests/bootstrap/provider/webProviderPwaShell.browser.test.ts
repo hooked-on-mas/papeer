@@ -12,7 +12,7 @@ for (const engine of ['chromium', 'webkit'] as const satisfies Engine[]) {
   test(`the built ordinary Web registers its service worker (${engine})`, { timeout: 120_000 }, async t => {
     const w = await openWorld(t, engine, 'pwa-reg', { built: true });
     const { page } = await w.launch(w.profile('a'), 'online', 'pwa-reg');
-    await page.getByRole('button', { name: 'この端末で使い始める', exact: true }).waitFor();
+    await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).waitFor();
     const seen = await until(() => registration(page), value => value.registered && value.controlled, 'service worker registration by the ordinary entry', 20_000);
     assert.equal(seen.registered, true);
     assert.equal(seen.controlled, true);

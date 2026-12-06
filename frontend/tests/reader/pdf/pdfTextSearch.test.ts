@@ -27,3 +27,15 @@ test('incremental hits preserve page identity and match the text item anchor', a
   assert.deepEqual(await searchPdfPages(pages(), 'two', new AbortController().signal),
     { hits: [{ pageId: 'p', backgroundRevision: 'r', start: 4, end: 7, y: .7, rects: [{ x: .1, y: .7, width: .2, height: .05 }] }], limited: false });
 });
+
+test('a hit covers only the matched word of its line unless the text cannot be narrowed', async () => {
+  const { searchPdfPages } = await import('../../../src/features/reader/pdf/pdfTextSearch.ts');
+  const line = { start: 0, end: 8, x: 0, y: .5, width: .8, height: .05 };
+  const rects = async (anchor: typeof line & { at?: ((offset: number) => number) | null }) => {
+    async function* pages() { yield { id: 'p', backgroundRevision: 'r', text: async () => ({ text: 'one four', anchors: [anchor] }) }; }
+    return (await searchPdfPages(pages(), 'four', new AbortController().signal)).hits[0].rects;
+  };
+  assert.deepEqual(await rects(line), [{ x: .4, y: .5, width: .4, height: .05 }]);
+  assert.deepEqual(await rects({ ...line, at: offset => offset === 4 ? .25 : 1 }), [{ x: .2, y: .5, width: .8 * .75, height: .05 }]);
+  assert.deepEqual(await rects({ ...line, at: null }), [{ x: 0, y: .5, width: .8, height: .05 }]);
+});

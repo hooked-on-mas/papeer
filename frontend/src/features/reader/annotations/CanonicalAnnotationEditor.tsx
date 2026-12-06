@@ -1,6 +1,7 @@
 import type { AnnotationDraftPatch, AnnotationHighlightSeed, DocumentAnnotationDraft } from '../edit/DocumentEditSession';
 import type { Point, StickyNote, TextHighlight } from '../../../runtime/edits/contracts';
 import { AnnotationForm } from '../AnnotationForm';
+import { Button } from '../../../components/ui/button';
 
 export type EditableCanonicalAnnotation = StickyNote | TextHighlight;
 
@@ -19,30 +20,43 @@ export type CanonicalAnnotationFacade = {
   canReposition(): boolean;
 };
 
+const COLOR_NAMES: Record<string, string> = {
+  '#facc15': '黄', '#f59e0b': '橙', '#f87171': '赤', '#60a5fa': '青', '#a78bfa': '紫', '#34d399': '緑',
+  // Colours carried over from migrated annotations.
+  '#4ade80': '黄緑', '#f472b6': '桃', '#c084fc': '薄紫',
+};
+
 export function CanonicalAnnotationEditor({ annotation, description }: { annotation: CanonicalAnnotationFacade; description: string }) {
   const draft = annotation.draft; if (!draft) return null;
   const value = draft.annotation, id = draft.draftId;
   const colors = [...new Set(['#facc15', '#f59e0b', '#f87171', '#60a5fa', '#a78bfa', '#34d399', ...(value.color ? [value.color] : [])])];
-  return <section role="region" aria-label="注釈を編集" className="space-y-2 border-b bg-background p-3">
-    <h3>{value.kind === 'highlight' ? draft.original ? '本文ハイライトを編集' : '本文ハイライトを作成' : draft.original ? '付箋を編集' : '付箋を貼る'}</h3><p className="text-xs">{description}</p>
+  const locked = !annotation.available || annotation.busy;
+  const swatch = (color: string | null, name: string) => <button key={name} type="button" role="radio" aria-checked={(value.color ?? null) === color}
+    aria-label={name} title={name} disabled={locked} onClick={() => annotation.change(id, { color })}
+    className={`size-6 shrink-0 rounded-full border ${(value.color ?? null) === color ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : ''}`}
+    style={color ? { backgroundColor: color } : undefined}>{color ? null : '無'}</button>;
+  return <section role="region" aria-label="注釈を編集" className="space-y-1.5 border-b bg-background px-3 py-2">
+    {/* Delete and move stay in the first row: this area scrolls, and anything below the memo can be out of sight. */}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <h3 className="text-sm font-medium">{value.kind === 'highlight' ? draft.original ? '本文ハイライトを編集' : '本文ハイライトを作成' : draft.original ? '付箋を編集' : '付箋を貼る'}</h3>
+      <p className="mr-auto text-xs text-muted-foreground">{description}</p>
+      <Button type="button" variant="ghost" size="xs" aria-pressed={annotation.mode === 'annotation-move'} disabled={locked || draft.deleted}
+        onClick={() => annotation.setMode(annotation.mode === 'annotation-move' ? 'annotation-select' : 'annotation-move')}>{value.kind === 'highlight' ? 'コメント位置を変更' : '注釈の位置を変更'}</Button>
+      {draft.original && <Button type="button" variant="ghost" size="xs" className="text-destructive" disabled={locked || draft.deleted}
+        onClick={() => annotation.change(id, { deleted: true })}>この注釈を削除</Button>}
+    </div>
+    {draft.deleted && <p role="status" className="text-xs text-destructive">この注釈を削除します。「確定」で保存し、「キャンセル」で元の内容を残します。</p>}
+    {annotation.mode === 'annotation-move' && <p role="status" className="text-xs">ページ上で{value.kind === 'highlight' ? 'コメント' : '付箋'}の新しい位置を選んでください。</p>}
     <AnnotationForm quote={value.quote ?? ''} label={value.kind === 'highlight' ? '本文ハイライトのコメント' : '付箋のメモ'} value={value.text} busy={annotation.busy} disabled={!annotation.available}
       cancelEnabled={annotation.cancelAllowed}
       onChange={text => annotation.change(id, { text })} onSave={() => annotation.commit(id)} onCancel={() => { annotation.cancel(id); }}
       controls={<>
-        <label>分類 <input aria-label="注釈の分類" maxLength={40} value={value.metadata.label} disabled={!annotation.available || annotation.busy}
+        <div role="radiogroup" aria-label="注釈の色" className="flex flex-wrap items-center gap-2">
+          {value.kind === 'sticky' && swatch(null, '色なし')}{colors.map(color => swatch(color, COLOR_NAMES[color] ?? 'その他の色'))}
+        </div>
+        <label className="ml-auto inline-flex items-center gap-1">分類 <input aria-label="注釈の分類" maxLength={40} value={value.metadata.label} disabled={locked}
+          placeholder="任意" className="h-7 w-28 rounded border bg-background px-2"
           onChange={event => annotation.change(id, { label: event.target.value })} /></label>
-        <label>色 <select aria-label="注釈の色" value={value.color ?? ''} disabled={!annotation.available || annotation.busy}
-          onChange={event => annotation.change(id, { color: event.target.value || null })}>
-          {value.kind === 'sticky' && <option value="">色なし</option>}{colors.map(color => <option key={color} value={color}>{color}</option>)}
-        </select></label>
       </>} />
-    <div className="flex flex-wrap gap-2">
-      <button type="button" aria-pressed={annotation.mode === 'annotation-move'} disabled={!annotation.available || annotation.busy || draft.deleted}
-        onClick={() => annotation.setMode(annotation.mode === 'annotation-move' ? 'annotation-select' : 'annotation-move')}>{value.kind === 'highlight' ? 'コメント位置を変更' : '注釈の位置を変更'}</button>
-      {draft.original && <button type="button" disabled={!annotation.available || annotation.busy || draft.deleted}
-        onClick={() => annotation.change(id, { deleted: true })}>この注釈を削除</button>}
-    </div>
-    {draft.deleted && <p role="status">この注釈を削除します。「確定」で保存し、「キャンセル」で元の内容を残します。</p>}
-    {annotation.mode === 'annotation-move' && <p role="status">ページ上で{value.kind === 'highlight' ? 'コメント' : '付箋'}の新しい位置を選んでください。</p>}
   </section>;
 }

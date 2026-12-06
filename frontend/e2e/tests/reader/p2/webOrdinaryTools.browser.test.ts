@@ -9,11 +9,24 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 seven to
   const created: string[] = [];
   let count = 0;
   await page.getByRole('button', { name: 'ペン', exact: true }).click();
+  // With the tools hidden the page is not drawn on; showing them again brings the pen back.
+  const tools = page.getByRole('button', { name: '書き込みツール', exact: true });
+  await tools.click();
+  await gesture(page, [[.15, .9], [.40, .9]]);
+  await tools.click();
+  assert.equal(await page.getByRole('button', { name: 'ペン', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-ink-id]').count(), 0);
   await page.getByLabel('書き込みの色', { exact: true }).fill('#225588');
   await page.getByLabel('線の太さ', { exact: true }).selectOption('0.006');
-  await page.getByRole('button', { name: '現在のペンをお気に入りに追加', exact: true }).click();
+  await page.getByRole('button', { name: 'ペンの設定', exact: true }).click();
+  await page.getByRole('menuitem', { name: '現在のペンをお気に入りに追加', exact: true }).click();
+  const shapes: Record<string, string> = { line: '直線', arrow: '矢印', rectangle: '四角', ellipse: '丸' };
   for (const [offset, kind] of ['pen', 'highlighter', 'line', 'arrow', 'rectangle', 'ellipse'].entries()) {
-    await page.getByLabel('描画の種類', { exact: true }).selectOption(kind);
+    if (kind === 'pen' || kind === 'highlighter') await page.getByRole('button', { name: kind === 'pen' ? 'ペン' : '蛍光ペン', exact: true }).click();
+    else {
+      await page.getByRole('button', { name: '図形', exact: true }).click();
+      await page.getByRole('menuitem', { name: shapes[kind], exact: true }).click();
+    }
     await gesture(page, [[.15, .12 + offset * .10], [.40, .14 + offset * .10]]);
     await page.waitForFunction(expected => document.querySelectorAll('[data-ink-id]').length === expected, ++count);
     const ids = (await inks(page)).map(value => value.id);
@@ -40,7 +53,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 seven to
 
   await page.getByRole('button', { name: '消しゴム', exact: true }).click();
   await page.getByLabel('部分消しゴム', { exact: true }).uncheck();
-  await page.getByLabel('蛍光ペンだけ消す', { exact: true }).check();
+  await page.getByLabel('蛍光ペンの線だけ消す', { exact: true }).check();
   await gesture(page, [[.25, .08], [.25, .27]]);
   await durable(page, documentId, created.filter(id => id !== created[1]), 8);
   await page.getByRole('button', { name: '元に戻す', exact: true }).click();
@@ -55,9 +68,11 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 seven to
   await reopened.getByRole('button', { name: 'ペン', exact: true }).click();
   assert.equal(await reopened.getByLabel('書き込みの色', { exact: true }).inputValue(), '#225588');
   assert.equal(await reopened.getByLabel('線の太さ', { exact: true }).inputValue(), '0.006');
-  assert.equal(await reopened.getByLabel('お気に入りのペン', { exact: true }).locator('option').count(), 2);
   await reopened.getByLabel('書き込みの色', { exact: true }).fill('#112233');
-  await reopened.getByLabel('お気に入りのペン', { exact: true }).selectOption('0');
+  await reopened.getByRole('button', { name: 'ペンの設定', exact: true }).click();
+  await reopened.getByRole('menuitem', { name: /^お気に入り 1/ }).waitFor();
+  assert.equal(await reopened.getByRole('menuitem', { name: /^お気に入り \d/ }).count(), 1);
+  await reopened.getByRole('menuitem', { name: /^お気に入り 1/ }).click();
   assert.equal(await reopened.getByLabel('書き込みの色', { exact: true }).inputValue(), '#225588');
   t.diagnostic(JSON.stringify({ engine, documentId, kinds: byId.map(value => value.geometry.kind),
     durableBatches: restarted.edits.map(value => value.batch.id), browserRestarted: true,

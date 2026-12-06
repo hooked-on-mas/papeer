@@ -13,7 +13,7 @@ export type NoteAppendInput = ({ target: CitationTarget; label?: string } & (
   | { kind: 'annotations'; result: AnnotationBrowserExport };
 export type NoteAppendState = {
   request: { id: string; input: NoteAppendInput } | null;
-  candidates: readonly { id: string; title: string }[]; destinationId: string | null;
+  candidates: readonly { id: string; title: string; ownerId?: string | null }[]; destinationId: string | null;
   phase: 'idle' | 'choosing' | 'loading' | 'saving' | 'failed' | 'accepted' | 'canceled'; busy: boolean; error: string;
   creation: AnnotationNoteCreation | null;
 };
@@ -70,6 +70,9 @@ export class NoteAppendSession {
     if (options.drafts && canonicalJson(options.drafts.scope) !== this.scopeKey) throw new Error('append-draft-scope');
     this.drafts = options.drafts; this.createNote = options.createNote;
   }
+  private lastDestination: string | null = null;
+  /** Where the previous append from this source went, so the next one can offer it first. */
+  lastDestinationId = () => this.lastDestination;
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(fields: Partial<NoteAppendState>) { this.state = Object.freeze({ ...this.state, ...fields }); this.listeners.forEach(listener => listener()); }
@@ -163,7 +166,7 @@ export class NoteAppendSession {
     const library = new EditGraph(read.checkpoint).snapshot(read.heads[0]);
     if (library?.kind !== 'library' || library.id !== this.repository.scope.libraryId) throw new Error('append-catalog-invalid');
     const deleted = new Set(library.deletions.filter(value => value.active).flatMap(value => value.itemIds));
-    return library.items.filter(item => item.kind === 'markdown' && !deleted.has(item.id)).map(({ id, title }) => Object.freeze({ id, title }));
+    return library.items.filter(item => item.kind === 'markdown' && !deleted.has(item.id)).map(({ id, title, ownerId }) => Object.freeze({ id, title, ownerId }));
   }
   private loadCandidates = async (): Promise<boolean> => {
     if (!this.active() || this.state.busy || !this.state.request) return false;
@@ -223,7 +226,7 @@ export class NoteAppendSession {
   };
   createAndSubmit = async (input: Omit<LibraryCreateInput, 'kind'>): Promise<boolean> => {
     if (!this.restore() || !this.active() || this.state.busy || this.creationFlights || this.state.phase === 'canceled'
-      || this.state.request?.input.kind !== 'annotations' || !this.createNote) return false;
+      || !this.state.request || !this.createNote) return false;
     if (this.accepted()) { this.observe(); return this.clearDraft(); }
     const existing = this.state.creation;
     if (this.state.destinationId && !existing) return false;
@@ -317,6 +320,7 @@ export class NoteAppendSession {
   dismiss = (): boolean => {
     if (this.state.busy || !this.canLeave()) return false;
     this.generation++; this.unsubscribe?.(); this.unsubscribe = undefined; this.target = undefined;
+    if (this.state.phase === 'accepted') this.lastDestination = this.state.destinationId;
     this.update({ request: null, candidates: Object.freeze([]), destinationId: null, creation: null, phase: 'idle', error: '' }); return true;
   };
 }

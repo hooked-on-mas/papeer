@@ -1,4 +1,4 @@
-import { Columns2, ImagePlus, PanelRight, Redo2, RefreshCw, Undo2, X } from 'lucide-react';
+import { Columns2, ImagePlus, PanelRight, Redo2, Undo2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { ReaderWorkspace } from '../../reader/ReaderWorkspace';
@@ -20,11 +20,13 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
   const selected = view.state.accepted?.version ?? '';
   return <>
     <div role="toolbar" aria-label="Markdownノートの操作" className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
-      <Button type="button" variant="ghost" size="sm" disabled={blocked}
-        onClick={() => { void view.moveEditor(view.placement === 'center' ? 'right' : 'center'); }}>
-        {view.placement === 'center' ? <><PanelRight className="size-3.5" />右側で編集</> : <><Columns2 className="size-3.5" />中央で編集</>}
-      </Button>
-      <span className="mx-1 h-4 border-l" />
+      {!view.embedded && <>
+        <Button type="button" variant="ghost" size="sm" disabled={blocked}
+          onClick={() => { void view.moveEditor(view.placement === 'center' ? 'right' : 'center'); }}>
+          {view.placement === 'center' ? <><PanelRight className="size-3.5" />右に並べて表示</> : <><Columns2 className="size-3.5" />中央に戻す</>}
+        </Button>
+        <span className="mx-1 h-4 border-l" />
+      </>}
       <Button type="button" variant="ghost" size="sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
         <Undo2 className="size-3.5" /><span className="hidden sm:inline">元に戻す</span>
       </Button>
@@ -43,12 +45,6 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
       {view.state.imagePending && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={view.cancelImage}>
         <X className="size-3.5" />画像の追加を取り消す
       </Button>}
-      <div className="ml-auto flex items-center gap-1.5">
-        {view.status && <span role="status" className="text-xs text-muted-foreground">{view.status}</span>}
-        <Button type="button" variant="ghost" size="sm" disabled={view.syncDisabled} onClick={view.sync}>
-          <RefreshCw className="size-3.5" /><span className="hidden sm:inline">同期</span>
-        </Button>
-      </div>
     </div>
     {view.heads.length > 1 && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs">
       <span>複数の端末で変更されています。確認する版を選んでください。各版の内容は保持しています。</span>
@@ -69,10 +65,10 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
 /** Exactly one editable surface; the reference always renders the current draft. */
 export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
   const state = view.state;
-  return <ReaderWorkspace placement={view.placement}
-    editor={<div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
+  const editor = <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
       {view.editable ? <MarkdownEditorPanel content={state.content} dirty={state.dirty} saving={state.saving} durable={state.durable}
         error="" showStatus={false} statePort={view.session} externalVersion={state.textGeneration}
+        startInPreview={view.binding.sessions.getLibrary().getSnapshot().items.some(item => item.id === view.binding.documentId && item.metadata['papeer.summary'] === 'v1')}
         onChange={view.editText} onBlur={() => { void view.flush(); }} onRetry={view.retry}
         renderTemplates={(content, insert) => <MarkdownTemplates binding={view.binding} currentContent={content} onInsert={insert} onOpenChange={view.setTemplateOpen} />}
         renderPreview={content => <Preview content={content} view={view} />} />
@@ -81,9 +77,20 @@ export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
             : view.deleted ? 'この資料は削除されています。新しい編集はできません。'
             : !state.ready && view.heads.length > 1 ? '確認する版を選んでください。'
               : view.scopeWriteHeld ? 'ライブラリの変更を確認しています。編集は一時停止しています。'
-              : state.editingBlocked ? '保存データを確認してください。' : 'このノートは別の表示面で編集中です。'}</p>
+              : state.editingBlocked ? '保存データを確認してください。' : 'このノートは別の場所で開いて編集中です。'}</p>
           <Preview content={state.content} view={view} />
         </div>}
-    </div>}
+    </div>;
+  if (view.embedded) return editor;
+  return <ReaderWorkspace placement={view.placement} editor={editor}
     reference={<div className="h-full min-h-0 overflow-auto bg-background p-4"><Preview content={state.content} view={view} /></div>} />;
+}
+
+/** The same editor fitted into the side panel, beside the paper it belongs to. */
+export function EmbeddedMarkdownView({ view }: { view: MarkdownLibraryView }) {
+  return <div ref={view.rootRef} className="flex h-full min-h-0 min-w-0 flex-col">
+    <p role="status" className="shrink-0 border-b px-3 py-1 text-right text-xs text-muted-foreground">{view.status}</p>
+    <CanonicalMarkdownToolbar view={view} />
+    <div className="min-h-0 flex-1"><CanonicalMarkdownView view={view} /></div>
+  </div>;
 }

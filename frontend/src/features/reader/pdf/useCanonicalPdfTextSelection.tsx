@@ -1,6 +1,7 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
+import { pdfRangeText } from '../../../lib/pdfSelection';
 import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfCaretRange,
   pdfWordAt, restorePdfSelectionBodyFocus, type PdfCaretMap } from './canonicalPdfCaret';
 import { pdfHandleMotion, type PdfTextEndpoint, type PdfTextPointerPort } from './pdfTextGesture';
@@ -9,7 +10,11 @@ import { pdfSelectionKeyIntent, pdfSelectionHandleVisible, type ReaderSelectionK
 type Selection = { binding: CanonicalPdfTextBinding; map: PdfCaretMap; anchor: number; focus: number; range: Range };
 type Box = Readonly<{ left: number; top: number; width: number; height: number }>;
 type Display = { rects: readonly Box[]; anchor: Box | null; focus: Box | null; announcement: string;
-  focusedEndpoint: PdfTextEndpoint | null };
+  focusedEndpoint: PdfTextEndpoint | null;
+  /** The selection is finished (not mid-drag) and its command menu may show. */
+  settled: boolean; menuPoint: Readonly<{ x: number; y: number }> | null };
+/** Where the selection's command menu goes: beside the selected text, or where it was right-clicked. */
+export type PdfSelectionMenuPlacement = Readonly<{ kind: 'selection'; box: Box } | { kind: 'point'; x: number; y: number }>;
 export type CanonicalPdfSelectionRead = Readonly<{ binding: CanonicalPdfTextBinding; range: Range }>;
 export type CanonicalPdfTextSelectionOptions = {
   binding: CanonicalPdfTextBinding | null;
@@ -23,9 +28,11 @@ export type CanonicalPdfTextSelectionOptions = {
   hasContact(): boolean;
   /** Only this Reader's copy/quote/highlight toolbar. Never include inputs/editors. */
   isToolbarTarget(target: Element): boolean;
+  /** Commands shown next to a finished selection. Buttons must be isToolbarTarget and keep focus (preventDefault on pointerdown). */
+  menu?(placement: PdfSelectionMenuPlacement, hide: () => void): ReactNode;
 };
 
-const emptyDisplay = (): Display => ({ rects: [], anchor: null, focus: null, announcement: '', focusedEndpoint: null });
+const emptyDisplay = (): Display => ({ rects: [], anchor: null, focus: null, announcement: '', focusedEndpoint: null, settled: false, menuPoint: null });
 const editable = (target: Element | null) => !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
 const box = (rect: DOMRect): Box => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
 const hidden: CSSProperties = { position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
@@ -82,7 +89,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       const rect = Array.from(caret.getClientRects()).find(item => Number.isFinite(item.left) && Number.isFinite(item.top) && item.height > 0);
       return rect ? box(rect) : null;
     };
-    const paint = (state: Selection, announcement?: string) => {
+    const paint = (state: Selection, announcement?: string, settled?: boolean) => {
       if (!alive.current) return;
       const rects = Array.from(state.range.getClientRects()).filter(rect => [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)
         && rect.height > 0 && (state.range.collapsed || rect.width > 0)).map(box);
@@ -93,19 +100,20 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         // Keep its last actual handle position; no glyph position is estimated.
         anchor: anchor ?? (focusedEndpoint === 'anchor' ? previous.anchor : null),
         focus: focus ?? (focusedEndpoint === 'focus' ? previous.focus : null),
-        announcement: announcement ?? previous.announcement, focusedEndpoint }));
+        announcement: announcement ?? previous.announcement, focusedEndpoint,
+        settled: settled ?? previous.settled, menuPoint: settled === false ? null : previous.menuPoint }));
     };
     const apply = (binding: CanonicalPdfTextBinding, map: PdfCaretMap, anchor: number, focus: number) => {
       const range = pdfCaretRange(map, anchor, focus);
       if (!range || bindingNow() !== binding) return false;
-      const state = { binding, map, anchor, focus, range }; selection.current = state; paint(state); return true;
+      const state = { binding, map, anchor, focus, range }; selection.current = state; paint(state, undefined, false); return true;
     };
     const finish = () => {
       const state = valid();
       if (!state) { clear(); return; }
       const text = state.range.toString();
       const count = state.map.boundaries.filter(boundary => boundary >= Math.min(state.anchor, state.focus) && boundary < Math.max(state.anchor, state.focus)).length;
-      paint(state, text ? `${count}文字を選択しました。${text.slice(0, 60)}` : '本文の選択操作を開始しました。左右キーで移動、Shiftと左右キーで選択します。');
+      paint(state, text ? `${count}文字を選択しました。${text.slice(0, 60)}` : '本文の選択操作を開始しました。左右キーで移動、Shiftと左右キーで選択します。', true);
     };
     const readSelection = (): CanonicalPdfSelectionRead | null => {
       const state = valid();
@@ -218,19 +226,27 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       },
     };
     const refresh = () => { const state = valid(); if (state) paint(state); else if (selection.current) clear(); };
-    return { pointerPort, keyPort, clear, clearSelection: () => clear(true, true), readSelection, refresh, commandFocus, valid,
+    const hideMenu = () => { if (alive.current) setDisplay(previous => ({ ...previous, settled: false, menuPoint: null })); };
+    /** A right-click on the page while text is selected opens the commands at the pointer. */
+    const contextMenu = (event: MouseEvent) => {
+      const state = valid(), target = event.target instanceof Element ? event.target : null;
+      if (!state || state.range.collapsed || !target || !state.binding.textLayer.contains(target) || !current.current.menu) return;
+      event.preventDefault();
+      if (alive.current) setDisplay(previous => ({ ...previous, settled: true, menuPoint: { x: event.clientX, y: event.clientY } }));
+    };
+    return { pointerPort, keyPort, clear, clearSelection: () => clear(true, true), readSelection, refresh, commandFocus, valid, hideMenu, contextMenu,
       copy(event: ClipboardEvent) {
         const target = event.target instanceof Element ? event.target : null;
         if (event.defaultPrevented || editable(target) || !commandFocus(target)) return;
         const read = readSelection();
         if (!read || !event.clipboardData) return;
-        event.clipboardData.setData('text/plain', read.range.toString()); event.preventDefault();
+        event.clipboardData.setData('text/plain', pdfRangeText(read.range)); event.preventDefault();
       },
       async copySelection() {
         const read = readSelection(); if (!read) return false;
         const clipboard = read.binding.textLayer.ownerDocument.defaultView?.navigator.clipboard;
         if (!clipboard) return false;
-        try { await clipboard.writeText(read.range.toString()); return true; } catch { return false; }
+        try { await clipboard.writeText(pdfRangeText(read.range)); return true; } catch { return false; }
       },
     };
   }, [identity]);
@@ -256,6 +272,8 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     const mutation = new MutationObserver(actions.refresh); mutation.observe(layer, { subtree: true, childList: true, characterData: true });
     const fonts = document.fonts;
     const onCopy = (event: Event) => actions.copy(event as ClipboardEvent);
+    const onContextMenu = (event: MouseEvent) => actions.contextMenu(event);
+    layer.addEventListener('contextmenu', onContextMenu);
     // Filter copy at the document boundary by this Reader's exact target predicate.
     document.addEventListener('copy', onCopy);
     document.addEventListener('focusin', focus);
@@ -263,7 +281,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     view.addEventListener('scroll', actions.refresh, true); view.addEventListener('resize', actions.refresh);
     fonts?.addEventListener('loading', clear);
     return () => {
-      mutation.disconnect(); document.removeEventListener('copy', onCopy); document.removeEventListener('focusin', focus);
+      mutation.disconnect(); document.removeEventListener('copy', onCopy); layer.removeEventListener('contextmenu', onContextMenu); document.removeEventListener('focusin', focus);
       view.removeEventListener('blur', clear); view.removeEventListener('pagehide', clear);
       view.removeEventListener('scroll', actions.refresh, true); view.removeEventListener('resize', actions.refresh);
       fonts?.removeEventListener('loading', clear);
@@ -277,11 +295,22 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
   const handle = (endpoint: PdfTextEndpoint, rect: Box | null) => rect && <button type="button" key={endpoint}
     data-pdf-text-selection={identity} data-pdf-text-endpoint={endpoint}
     aria-label={endpoint === 'anchor' ? '本文選択の開始端。左右キーで移動' : '本文選択の終了端。左右キーで移動'}
-    style={{ position: 'fixed', left: rect.left - 22, top: rect.top + rect.height - 8, width: 44, height: 44, padding: 0,
-      border: 0, borderRadius: 22, background: 'transparent', pointerEvents: 'auto', touchAction: 'none', cursor: 'grab' }}>
-    <span aria-hidden="true" style={{ display: 'block', width: 14, height: 14, margin: '8px auto 0', borderRadius: '50%', background: '#2563eb' }} />
+    // A finger needs a large target; with a mouse the same one hides the words beside the selection.
+    className="size-11 rounded-full pointer-fine:size-5"
+    style={{ position: 'fixed', left: rect.left, top: rect.top + rect.height - 8, transform: 'translateX(-50%)', padding: 0,
+      border: 0, background: 'transparent', pointerEvents: 'auto', touchAction: 'none', cursor: 'grab' }}>
+    <span aria-hidden="true" className="mx-auto mt-2 block size-3.5 rounded-full bg-[#2563eb] pointer-fine:size-2" />
   </button>;
   const state = actions.valid();
+  const menuBox = display.rects.length ? (() => {
+    const left = Math.min(...display.rects.map(rect => rect.left)), top = Math.min(...display.rects.map(rect => rect.top));
+    const right = Math.max(...display.rects.map(rect => rect.left + rect.width)), bottom = Math.max(...display.rects.map(rect => rect.top + rect.height));
+    return { left, top, width: right - left, height: bottom - top };
+  })() : null;
+  const menu = state && !state.range.collapsed && display.settled && options.menu
+    ? display.menuPoint ? options.menu({ kind: 'point', ...display.menuPoint }, actions.hideMenu)
+      : menuBox ? options.menu({ kind: 'selection', box: menuBox }, actions.hideMenu) : null
+    : null;
   const portalRoot = options.readerRootRef.current;
   const overlay = portalRoot?.isConnected && (!options.binding || options.binding.textLayer.ownerDocument === portalRoot.ownerDocument) ? createPortal(<div data-managed-pdf-selection-overlay
     style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 50 }}>
@@ -291,6 +320,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       {pdfSelectionHandleVisible('anchor', state.range.collapsed, display.focusedEndpoint) && handle('anchor', display.anchor)}
       {pdfSelectionHandleVisible('focus', state.range.collapsed, display.focusedEndpoint) && handle('focus', display.focus)}
     </>}
+    {menu}
     <span id={instructionsId} style={hidden}>Enterで本文選択を開始。左右キーで文字移動、Shiftと左右キーで選択、HomeとEndで本文の端へ移動。Escapeで解除。</span>
     <span aria-live="polite" aria-atomic="true" style={hidden}>{display.announcement}</span>
   </div>, portalRoot) : null;

@@ -37,7 +37,17 @@ export function findPdfTextMatches(source: string, query: string, limit = PDF_SE
 }
 
 export type PdfSearchRect = { x: number; y: number; width: number; height: number };
-export type PdfSearchPage = { id: string; backgroundRevision: string; text(): Promise<{ text: string; anchors: ({ start: number; end: number } & PdfSearchRect)[] }> };
+/** One text item. `at` gives the fraction of its width before a character; null keeps the whole box (rotated text). */
+export type PdfSearchAnchor = { start: number; end: number; at?: ((offset: number) => number) | null } & PdfSearchRect;
+export type PdfSearchPage = { id: string; backgroundRevision: string; text(): Promise<{ text: string; anchors: PdfSearchAnchor[] }> };
+
+function matchedPart({ start, end, at, x, y, width, height }: PdfSearchAnchor, match: PdfTextMatch): PdfSearchRect {
+  const length = end - start;
+  if (at === null || length <= 0) return { x, y, width, height };
+  const place = at ?? ((offset: number) => offset / length);
+  const left = place(Math.max(0, match.start - start)), right = place(Math.min(length, match.end - start));
+  return { x: x + width * left, y, width: width * (right - left), height };
+}
 export type PdfSearchHit = PdfTextMatch & { pageId: string; backgroundRevision: string; y?: number; rects?: PdfSearchRect[] };
 /** Retains only bounded hits and one page of text. The caller owns aborting its PDF loading task. */
 export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query: string, signal: AbortSignal,
@@ -57,7 +67,7 @@ export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query:
       const anchors: typeof source.anchors = [];
       while (low < source.anchors.length && source.anchors[low].start < match.end && anchors.length < 128) anchors.push(source.anchors[low++]);
       hits.push({ pageId: page.id, backgroundRevision: page.backgroundRevision, ...match,
-        ...(anchors.length ? { y: anchors[0].y, rects: anchors.map(({ x, y, width, height }) => ({ x, y, width, height })) } : {}) });
+        ...(anchors.length ? { y: anchors[0].y, rects: anchors.map(anchor => matchedPart(anchor, match)) } : {}) });
     }
     onPage?.(page.id);
     if (found.limited) return { hits, limited: true };

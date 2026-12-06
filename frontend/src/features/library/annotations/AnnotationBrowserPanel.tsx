@@ -20,6 +20,13 @@ const sessionKeys = new WeakMap<AnnotationBrowserSession, number>();
 let nextSessionKey = 0;
 
 /** Presentation only. Reads and append/navigation admission remain in the supplied authorities. */
+const createdAtFormat = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** Stored timestamps are UTC ISO strings; show them in the device's own time. */
+function formatCreatedAt(value: string | null | undefined) {
+  const time = value ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? '不明' : createdAtFormat.format(time);
+}
+
 export function AnnotationBrowserPanel(props: AnnotationBrowserPanelProps) {
   let key = sessionKeys.get(props.session);
   if (key === undefined) { key = ++nextSessionKey; sessionKeys.set(props.session, key); }
@@ -96,7 +103,8 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
       const opened = await openLocation(result);
       if (!mounted.current || generation !== lifetime.current) return;
       if (opened.status === 'blocked') setError('出典を開けませんでした。現在の入力・保存状態と原訳の対応を確認してください。');
-      else { rememberScroll(); restoreFocus.current = true; setExpanded(false); }
+      // The list stays open so that the next annotation is one click away.
+      else rememberScroll();
     } catch { if (mounted.current && generation === lifetime.current) setError('出典を開けませんでした。一覧と選択内容は保持しています。'); }
     finally { if (mounted.current && generation === lifetime.current) setGuardedBusy(false); }
   };
@@ -156,36 +164,41 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
           <Input className={inputClass} type="search" value={state.query.query ?? ''} placeholder="複数の語を空白で区切る"
             onChange={event => session.setQuery({ query: event.target.value })} />
         </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">原訳</span>
-          <NativeSelect aria-label="原訳" className={inputClass} value={state.query.surface ?? ''}
-            onChange={event => session.setQuery({ surface: (event.target.value || undefined) as 'original' | 'translated' | undefined })}>
-            <option value="">両方</option><option value="original">原文</option><option value="translated">訳文</option>
-          </NativeSelect>
-        </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">順序</span>
-          <NativeSelect aria-label="順序" className={inputClass} value={state.query.sort ?? 'document'}
-            onChange={event => session.setQuery({ sort: event.target.value as 'document' | 'created-ascending' | 'created-descending' })}>
-            <option value="document">資料・ページ順</option><option value="created-ascending">作成日時が古い順</option><option value="created-descending">作成日時が新しい順</option>
-          </NativeSelect>
-        </label>
-        <label className="col-span-2 space-y-1">
-          <span className="text-muted-foreground">分類</span>
-          <Input className={inputClass} value={state.query.label ?? ''} placeholder="分類名と完全一致"
-            onChange={event => session.setQuery({ label: event.target.value || undefined })} />
-        </label>
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      {/* Seldom-used conditions stay folded so that the results are visible without scrolling. */}
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">詳しい条件{(state.query.surface || state.query.label || (state.query.sort ?? 'document') !== 'document') && '（指定あり）'}</summary>
+        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <label className="space-y-1">
+            <span className="text-muted-foreground">原文/訳文</span>
+            <NativeSelect aria-label="原文/訳文" className={inputClass} value={state.query.surface ?? ''}
+              onChange={event => session.setQuery({ surface: (event.target.value || undefined) as 'original' | 'translated' | undefined })}>
+              <option value="">両方</option><option value="original">原文</option><option value="translated">訳文</option>
+            </NativeSelect>
+          </label>
+          <label className="space-y-1">
+            <span className="text-muted-foreground">順序</span>
+            <NativeSelect aria-label="順序" className={inputClass} value={state.query.sort ?? 'document'}
+              onChange={event => session.setQuery({ sort: event.target.value as 'document' | 'created-ascending' | 'created-descending' })}>
+              <option value="document">資料・ページ順</option><option value="created-ascending">作成日時が古い順</option><option value="created-descending">作成日時が新しい順</option>
+            </NativeSelect>
+          </label>
+          <label className="col-span-2 space-y-1">
+            <span className="text-muted-foreground">ラベル</span>
+            <Input className={inputClass} value={state.query.label ?? ''} placeholder="ラベル名と完全一致"
+              onChange={event => session.setQuery({ label: event.target.value || undefined })} />
+          </label>
+        </div>
+      </details>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <p role="status" className="mr-auto text-muted-foreground">{state.loading ? '注釈を取得中… ' : `${state.rows.length}件 `}
+          {state.missingIds.length + state.partialIds.length > 0 && '一部の資料を読み込めていません（更新してください） '}
+          {state.conflictedIds.length > 0 && `複数の版 ${state.conflictedIds.length}資料 `}
+          {state.staleIds.length > 0 && `以前の結果 ${state.staleIds.length}資料`}
+        </p>
         <Button type="button" variant="outline" size="xs" onClick={() => session.clear()}>条件を解除</Button>
         <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => { void update(); }}>一覧を更新</Button>
       </div>
-      <p role="status" className="text-muted-foreground">{state.loading ? '注釈を取得中… ' : `${state.rows.length}件 `}
-        {state.missingIds.length > 0 && `未取得 ${state.missingIds.length}資料 `}
-        {state.partialIds.length > 0 && `一部未取得 ${state.partialIds.length}資料 `}
-        {state.conflictedIds.length > 0 && `複数の版 ${state.conflictedIds.length}資料 `}
-        {state.staleIds.length > 0 && `以前の結果 ${state.staleIds.length}資料`}
-      </p>
       {unavailableReason && <p role="status" className="text-muted-foreground">{unavailableReason}</p>}
       {(error || state.error || state.exportError) && <p role="alert" className="text-destructive">
         {error || (state.exportError === 'annotation-export-location-invalid' ? '出典として書き出せない位置の注釈があります。内容は保持しています。'
@@ -200,9 +213,9 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
             return <li key={row.key} ref={element => { if (element) rowRefs.current.set(row.key, element); else rowRefs.current.delete(row.key); }}
               tabIndex={0} onFocus={() => session.select(row.key)} className={`rounded-md border p-2 ${state.selectedKey === row.key ? 'border-primary bg-accent/30' : ''}`}>
               <p className="font-medium">{row.title} · {row.surface === 'original' ? '原文' : '訳文'} p.{row.pageIndex + 1} · {row.annotation.kind === 'sticky' ? '付箋' : 'ハイライト'}</p>
-              {row.annotation.metadata.label && <p>分類: {row.annotation.metadata.label}</p>}
-              <p className="text-muted-foreground">作成日時: {row.annotation.metadata.createdAt ?? '不明'}{stale ? ' · 以前の結果（再取得が必要）' : ''}</p>
-              {row.annotation.quote && <blockquote className="mt-1 whitespace-pre-wrap break-words border-l-2 pl-2 text-muted-foreground">{row.annotation.quote}</blockquote>}
+              {row.annotation.metadata.label && <p>ラベル: {row.annotation.metadata.label}</p>}
+              <p className="text-muted-foreground">作成日時: {formatCreatedAt(row.annotation.metadata.createdAt)}{stale ? ' · 以前の結果（再取得が必要）' : ''}</p>
+              {row.annotation.quote && <blockquote className="mt-1 line-clamp-3 whitespace-pre-wrap break-words border-l-2 pl-2 text-muted-foreground">{row.annotation.quote}</blockquote>}
               {row.annotation.text && <p className="mt-1 whitespace-pre-wrap break-words">{row.annotation.text}</p>}
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {conflicted && <label className="flex items-center gap-1">出典の版 <NativeSelect aria-label="出典の版" className={inputClass} value={chosen}
@@ -217,7 +230,7 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
       </div>
       {pendingExport && <p>開始時の{pendingExport.rows.length}件を保持しています。条件を変更しても再試行する内容は変わりません。</p>}
       <Button type="button" variant="outline" size="xs" className="w-full" disabled={!!unavailableReason || !!appendUnavailableReason || busy || !pendingExport && (state.loading || !state.rows.length || state.rows.some(row => state.staleIds.includes(row.documentId)))}
-        onClick={() => { void append(); }}>{pendingExport ? '同じ一覧の追記を再試行' : '絞込結果をノートへ追記'}</Button>
+        onClick={() => { void append(); }}>{pendingExport ? '同じ一覧の追加を再試行' : '絞り込み結果をノートへ追加'}</Button>
       <p className="text-muted-foreground">保存済みの注釈が対象です。未保存の編集や未取得の資料は含みません。</p>
       {appendUnavailableReason && <p role="status" className="text-muted-foreground">{appendUnavailableReason}</p>}
     </div>}

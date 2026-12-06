@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Copy, Eraser, Lasso, Lock, MoreHorizontal, MousePointer2, PenLine, RefreshCw,
-  RotateCw, Scan, Scissors, SquareDashed, Star, StickyNote, Trash2, Type, Unlock, ZoomIn, ZoomOut,
+  ChevronDown, Circle, Copy, Eraser, EyeOff, Highlighter, Lasso, Lock, Minus, MoreHorizontal, MoveUpRight, PenLine,
+  RotateCw, Scan, Scissors, Settings2, Square, SquareDashed, StickyNote, Trash2, Type, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -13,7 +13,7 @@ import { DocumentPdfImportControls } from './pdf/import/DocumentPdfImportControl
 import type { DocumentLibraryView } from './DocumentLibraryConnection';
 import { PageNavigatorView } from './PageNavigatorView';
 import { WritingHistoryButtons } from './WritingToolbar';
-import { DrawingKindSelect } from './DrawingKindSelect';
+import { SHAPE_KINDS, type InkTool } from '../ink/inkGeometry';
 import { CanonicalNotebookControls } from '../notebooks/CanonicalNotebookControls';
 import { NoteAppendDialog } from '../notes/append/NoteAppendDialog';
 import { CanonicalAnnotationEditor } from './annotations/CanonicalAnnotationEditor';
@@ -33,12 +33,45 @@ const WIDTH_LABELS: Record<number, string> = {
   0.04: '特太 (40)',
 };
 
-export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) {
+const SHAPES: readonly (readonly [InkTool, string, LucideIcon])[] = [
+  ['line', '直線', Minus], ['arrow', '矢印', MoveUpRight], ['rectangle', '四角', Square], ['ellipse', '丸', Circle],
+];
+const RANGES: readonly (readonly [InkTool, string, LucideIcon])[] = [['region', '範囲選択', SquareDashed], ['lasso', 'なげなわ', Lasso]];
+
+/** `aiControls`: the host's translation and summary entry (PC only), placed beside the display switch. */
+export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLibraryView; aiControls?: ReactNode }) {
   const lifecycleBusy = view.loading || view.state.inputActive || !view.editable;
   const busy = lifecycleBusy || view.editor.locked || !view.editor.visible;
   const selected = view.editor.selected.length > 0;
   const run = (command: () => void) => { view.editor.beforeCommand.current?.(); command(); };
-  const [writingBarOpen, setWritingBarOpen] = useState(true);
+  // Reading is the select tool: dragging selects text. Any other tool (or placing a sticky note) is writing,
+  // so the writing tools are on screen exactly while one of them is in use.
+  const writingBarOpen = view.editor.tool !== 'select' || view.annotation.mode !== 'ink';
+  const lastWritingTool = useRef<InkTool>(view.editor.lastPen);
+  if (view.editor.tool !== 'select' && view.editor.tool !== 'capture') lastWritingTool.current = view.editor.tool;
+  // Sticky notes and note selection borrow the select tool; finishing them goes back to the pen in use, not to reading.
+  // Only modes started from this toolbar return; a tap on a note while reading stays reading.
+  const returnToPen = useRef(false);
+  const beginAnnotationMode = (mode: 'sticky-place' | 'annotation-select' | 'ink') => {
+    returnToPen.current = mode !== 'ink' || returnToPen.current;
+    view.annotation.setMode(mode);
+  };
+  useEffect(() => {
+    if (!returnToPen.current || view.annotation.mode !== 'ink' || busy) return;
+    returnToPen.current = false;
+    if (view.editor.tool === 'select') run(() => view.editor.setTool(lastWritingTool.current));
+    // Waits for the note to be entered and saved (busy) before the pen comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.annotation.mode, busy]);
+  const toggleWritingBar = () => {
+    if (writingBarOpen) {
+      returnToPen.current = false;
+      run(() => view.editor.setTool('select'));
+      if (view.annotation.mode !== 'ink') view.annotation.setMode('ink');
+    } else if (!busy) {
+      run(() => view.editor.setTool(lastWritingTool.current));
+    }
+  };
   const [outputOpen, setOutputOpen] = useState(false);
   const notebookPdfTrigger = useRef<(() => void) | null>(null);
   const translationPdfTrigger = useRef<(() => void) | null>(null);
@@ -47,15 +80,46 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
   const currentColor = view.editor.selected[0]?.color ?? view.editor.color;
   const currentWidth = view.editor.selected[0]?.width ?? view.editor.width;
   const isDrawingOrText = ['pen', 'highlighter', 'line', 'arrow', 'rectangle', 'ellipse', 'text'].includes(view.editor.tool);
+  const inkTool = (tool: InkTool) => view.annotation.mode === 'ink' && view.editor.tool === tool;
+  const shape = SHAPES.find(([kind]) => kind === view.editor.tool) ?? SHAPES.find(([kind]) => kind === view.editor.lastShape) ?? SHAPES[2];
+  const range = RANGES.find(([kind]) => kind === view.editor.tool) ?? RANGES.find(([kind]) => kind === view.editor.lastRange) ?? RANGES[0];
+  const shapeActive = view.annotation.mode === 'ink' && SHAPE_KINDS.includes(view.editor.tool);
+  const annotationSelecting = view.annotation.mode === 'annotation-select' || view.annotation.mode === 'annotation-move';
+  const rangeActive = annotationSelecting || view.annotation.mode === 'ink' && RANGES.some(([kind]) => kind === view.editor.tool);
   const showStyleRow = writingBarOpen && (isDrawingOrText || selected);
   const showEraserRow = writingBarOpen && view.editor.tool === 'eraser';
   const showSelectionRow = writingBarOpen && (selected || view.editor.hasClipboard);
-  const showPdfSelectionRow = view.page?.background.kind === 'pdf' && view.pdfTextCommands.canBegin;
   const placementDisabled = view.loading || view.state.phase !== 'idle'
     || Object.values(view.state.surfaces).some(surface => surface.textDraft)
     || (view.state.inputActive && !view.annotation.canReposition());
   const buttonClass = 'inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
-
+  const pressedClass = 'bg-primary text-primary-foreground font-medium hover:bg-primary hover:text-primary-foreground';
+  const toolButton = (tool: InkTool, label: string, Icon: LucideIcon) => (
+    <button key={tool} type="button" aria-pressed={inkTool(tool)} aria-label={label} title={label} disabled={busy}
+      className={`${buttonClass} ${inkTool(tool) ? pressedClass : ''}`}
+      onClick={() => run(() => view.editor.setTool(tool))}>
+      <Icon className="size-3.5" /><span className="hidden xl:inline">{label}</span>
+    </button>
+  );
+  /** One button for a family of tools: it shows the one last used, and its menu picks another. */
+  const toolMenu = (name: string, active: boolean, [, label, Icon]: readonly [InkTool, string, LucideIcon],
+    choices: readonly (readonly [InkTool, string, LucideIcon])[], extra?: ReactNode) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={busy} aria-label={name} title={`${name}（${label}）`} aria-pressed={active}
+        className={`${buttonClass} ${active ? pressedClass : ''}`}>
+        <Icon className="size-3.5" /><span className="hidden xl:inline">{name}</span><ChevronDown className="size-3 opacity-60" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-max min-w-32">
+        {choices.map(([kind, choice, ChoiceIcon]) => (
+          <DropdownMenuItem key={kind} className={`gap-2 text-xs ${view.editor.tool === kind ? 'font-semibold' : ''}`}
+            onClick={() => run(() => view.editor.setTool(kind))}>
+            <ChoiceIcon className="size-3.5" />{choice}
+          </DropdownMenuItem>
+        ))}
+        {extra}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   return <>
     <div className="document-writing-toolbar ink-tools flex w-full flex-col border-b bg-background" role="toolbar"
       aria-label={view.kind === 'notebook' ? 'ノートの操作' : 'PDFの操作'}
@@ -82,6 +146,7 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
                 onClick={() => view.changeDisplay(mode)}>{label}</button>
             ))}
           </div>
+          {aiControls}
           <CanonicalPdfSearch {...view.pdfSearch} />
         </>}
 
@@ -93,18 +158,37 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
           {view.zoom > 0 && ![1, 1.25, 1.5, 2, 2.5, 3, 4].includes(view.zoom) && <option value={view.zoom}>{Math.round(view.zoom * 100)}%</option>}
         </NativeSelect>
 
-        <Button type="button" variant={writingBarOpen ? 'secondary' : 'ghost'} size="sm"
-          aria-pressed={writingBarOpen} aria-label="書き込みツール"
-          title={writingBarOpen ? '書き込みツールを隠す' : '書き込みツールを表示'}
-          onClick={() => setWritingBarOpen(value => !value)}>
+        <Button type="button" variant={writingBarOpen ? 'default' : 'outline'} size="sm"
+          aria-pressed={writingBarOpen} aria-label="書き込みツール" disabled={!writingBarOpen && busy}
+          title={writingBarOpen ? '書き込みを終えて読む（文章を選べます）' : '書き込む（ペン・図形・付箋など）'}
+          onClick={toggleWritingBar}>
           <PenLine className="size-3.5" /><span className="hidden md:inline">書き込み</span>
         </Button>
 
-        <div className="ml-auto flex items-center gap-1">
-          {view.status && <span role="status" className="px-1 text-xs text-muted-foreground whitespace-nowrap">{view.status}</span>}
-          <Button type="button" variant="ghost" size="sm" aria-label="同期" title="同期" disabled={view.syncDisabled} onClick={view.sync}>
-            <RefreshCw className="size-3.5" /><span className="hidden lg:inline">同期</span>
-          </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {view.editor.locked && (
+            <Button type="button" variant="outline" size="xs" disabled={lifecycleBusy}
+              onClick={() => { view.editor.setTool('select'); view.editor.setLocked(false); }}>
+              <Lock className="size-3" />ロック中（解除）
+            </Button>
+          )}
+          {!view.editor.visible && (
+            <Button type="button" variant="outline" size="xs" disabled={lifecycleBusy}
+              onClick={() => { view.editor.setTool('select'); view.editor.setVisible(true); }}>
+              <EyeOff className="size-3" />書き込み非表示中（表示する）
+            </Button>
+          )}
+          {view.referenceControls.pinned && (
+            <span className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-xs text-muted-foreground">
+              <span>固定表示中：{view.referenceControls.label}</span>
+              <button data-reference-command type="button" className="underline hover:text-foreground" onClick={view.referenceControls.clear}>固定表示を解除</button>
+            </span>
+          )}
+          {view.kind === 'pdf' && view.filterPending && (
+            <Button type="button" variant="outline" size="xs" disabled={navDisabled} onClick={() => view.retryFilter()}>
+              更新された対象 {view.filterCandidateCount}件へ移動
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger aria-label="リーダーのその他" title="表示・配置・書き出し"
               className="inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -112,36 +196,30 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-max min-w-52">
               <DropdownMenuItem disabled={lifecycleBusy} onClick={() => { view.editor.setTool('select'); view.editor.setLocked(!view.editor.locked); }}>
-                {view.editor.locked ? '編集ロックを解除' : '編集をロック'}
+                {view.editor.locked ? '書き込みのロックを解除' : '書き込みをロック（誤操作防止）'}
               </DropdownMenuItem>
               <DropdownMenuItem disabled={lifecycleBusy} onClick={() => { view.editor.setTool('select'); view.editor.setVisible(!view.editor.visible); }}>
                 {view.editor.visible ? '書き込みを非表示' : '書き込みを表示'}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={busy} onClick={() => view.annotation.setMode(view.annotation.mode === 'annotation-select' ? 'ink' : 'annotation-select')}>
-                {view.annotation.mode === 'annotation-select' ? '注釈の選択を終了' : '注釈を選択'}
-              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem disabled={placementDisabled} onClick={() => { void view.moveEditor(view.placement === 'center' ? 'right' : 'center'); }}>
-                {view.placement === 'center' ? '右側で編集' : '中央で編集'}
+                {view.placement === 'center' ? '右に並べて表示' : '中央に戻す'}
               </DropdownMenuItem>
               {view.referenceControls.pinned ? <>
-                <DropdownMenuItem data-reference-command onClick={view.referenceControls.pin}>現在のページに置き換える</DropdownMenuItem>
-                <DropdownMenuItem data-reference-command onClick={view.referenceControls.clear}>固定を解除</DropdownMenuItem>
+                <DropdownMenuItem data-reference-command onClick={view.referenceControls.pin}>固定表示を今のページに替える</DropdownMenuItem>
+                <DropdownMenuItem data-reference-command onClick={view.referenceControls.clear}>固定表示を解除</DropdownMenuItem>
               </> : (
-                <DropdownMenuItem data-reference-command onClick={view.referenceControls.pin}>このページを参照に固定</DropdownMenuItem>
+                <DropdownMenuItem data-reference-command onClick={view.referenceControls.pin}>このページを横に固定表示</DropdownMenuItem>
               )}
               {view.kind === 'pdf' && <>
                 <DropdownMenuCheckboxItem checked={view.translatedOnly} disabled={navDisabled}
                   onCheckedChange={checked => view.changeTranslatedOnly(!!checked)}>訳文があるページだけ</DropdownMenuCheckboxItem>
-                {view.filterPending && (
-                  <DropdownMenuItem disabled={navDisabled} onClick={() => view.retryFilter()}>更新されたページへ移動</DropdownMenuItem>
-                )}
               </>}
               <DropdownMenuSeparator />
               <DropdownMenuItem disabled={view.loading || view.state.inputActive} onClick={() => setOutputOpen(true)}>書き出し・切り抜き…</DropdownMenuItem>
               {view.kind === 'pdf' && view.notebookPdfImport && (
                 <DropdownMenuItem disabled={!view.notebookPdfImport.available || view.notebookPdfImport.state.phase !== 'idle'}
-                  onClick={() => notebookPdfTrigger.current?.()}>原文PDFの背景を差し替える…</DropdownMenuItem>
+                  onClick={() => notebookPdfTrigger.current?.()}>原文のPDFを差し替える…</DropdownMenuItem>
               )}
               {view.kind === 'pdf' && view.translationImport && (
                 <DropdownMenuItem disabled={!view.translationImport.available || view.translationImport.state.phase !== 'idle'}
@@ -155,36 +233,30 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
       {/* 2段目: コンパクト書き込みバー */}
       {writingBarOpen && (
         <div className="flex w-full flex-wrap items-center gap-1 border-t bg-muted/30 px-2 py-1 text-xs">
-          {([
-            ['select', '読む', MousePointer2],
-            ['pen', 'ペン', PenLine],
-            ['eraser', '消しゴム', Eraser],
-            ['text', '文字', Type],
-            ['region', '範囲選択', SquareDashed],
-            ['lasso', 'なげなわ', Lasso],
-          ] as const).map(([tool, label, Icon]) => (
-            <button key={tool} type="button"
-              aria-pressed={view.annotation.mode === 'ink' && view.editor.tool === tool}
-              aria-label={label} title={label} disabled={busy}
-              className={`${buttonClass} ${view.annotation.mode === 'ink' && view.editor.tool === tool ? 'bg-primary text-primary-foreground font-medium' : ''}`}
-              onClick={() => run(() => view.editor.setTool(tool))}>
-              <Icon className="size-3.5" /><span className="hidden sm:inline">{label}</span>
-            </button>
-          ))}
-          <DrawingKindSelect value={view.editor.tool} onChange={kind => run(() => view.editor.setTool(kind))} disabled={busy}
-            className="h-7 rounded border border-input bg-background px-1.5 text-xs" />
+          {toolButton('pen', 'ペン', PenLine)}
+          {toolButton('highlighter', '蛍光ペン', Highlighter)}
+          {toolMenu('図形', shapeActive, shape, SHAPES)}
+          {toolButton('text', '文字', Type)}
+          {toolButton('eraser', '消しゴム', Eraser)}
+          {toolMenu('書き込みを選ぶ', rangeActive, annotationSelecting ? ['region', '付箋・ハイライト', StickyNote] : range, RANGES, <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className={`gap-2 text-xs ${annotationSelecting ? 'font-semibold' : ''}`}
+              onClick={() => beginAnnotationMode(annotationSelecting ? 'ink' : 'annotation-select')}>
+              <StickyNote className="size-3.5" />{annotationSelecting ? '付箋・ハイライトの選択を終える' : '付箋・ハイライトを選ぶ'}
+            </DropdownMenuItem>
+          </>)}
           <button type="button" disabled={busy} aria-pressed={view.annotation.mode === 'sticky-place'}
             aria-label="付箋を貼る" title="付箋を貼る"
-            className={`${buttonClass} ${view.annotation.mode === 'sticky-place' ? 'bg-primary text-primary-foreground font-medium' : ''}`}
-            onClick={() => view.annotation.setMode(view.annotation.mode === 'sticky-place' ? 'ink' : 'sticky-place')}>
-            <StickyNote className="size-3.5" /><span className="hidden md:inline">付箋</span>
+            className={`${buttonClass} ${view.annotation.mode === 'sticky-place' ? pressedClass : ''}`}
+            onClick={() => beginAnnotationMode(view.annotation.mode === 'sticky-place' ? 'ink' : 'sticky-place')}>
+            <StickyNote className="size-3.5" /><span className="hidden xl:inline">付箋</span>
           </button>
           {view.noteAppend && (
             <button type="button" disabled={!view.noteAppend.canBegin} aria-pressed={view.editor.tool === 'capture'}
               aria-label="範囲を画像にする" title="範囲を画像にする"
-              className={`${buttonClass} ${view.editor.tool === 'capture' ? 'bg-primary text-primary-foreground font-medium' : ''}`}
+              className={`${buttonClass} ${view.editor.tool === 'capture' ? pressedClass : ''}`}
               onClick={view.noteAppend.startCapture}>
-              <Scan className="size-3.5" /><span className="hidden lg:inline">切り抜き</span>
+              <Scan className="size-3.5" /><span className="hidden xl:inline">切り抜き</span>
             </button>
           )}
           <span className="mx-1 h-4 border-l" />
@@ -192,84 +264,72 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
             canRedo={!view.loading && view.state.canRedo && !view.state.inputActive}
             onUndo={view.undo} onRedo={view.redo} className={buttonClass} />
 
-          {view.editor.locked && (
-            <Button type="button" variant="outline" size="xs" disabled={lifecycleBusy}
-              onClick={() => { view.editor.setTool('select'); view.editor.setLocked(false); }}>
-              <Lock className="size-3" />ロック中（解除）
-            </Button>
+          {/* 描画/文字スタイル（書き込みバーの同じ行に続ける） */}
+          {showStyleRow && (
+            <div className="inline-flex flex-wrap items-center gap-2" role="group" aria-label="書き込みの色と太さ">
+              <span className="mx-0.5 h-4 border-l" />
+              <div className="inline-flex items-center gap-1">
+                {INK_COLORS.map(([hex, name]) => (
+                  <button key={hex} type="button" disabled={busy} aria-label={`色: ${name}`} title={name}
+                    aria-pressed={currentColor.toLowerCase() === hex}
+                    style={{ backgroundColor: hex }}
+                    className={`size-5 rounded-full border transition-transform ${currentColor.toLowerCase() === hex ? 'scale-110 ring-2 ring-ring ring-offset-1' : 'border-border'}`}
+                    onClick={() => run(() => view.editor.style({ color: hex }))} />
+                ))}
+                <input type="color" aria-label="書き込みの色" title="カスタム色" disabled={busy} value={currentColor}
+                  className="size-6 cursor-pointer rounded border border-input bg-transparent p-0"
+                  onChange={event => run(() => view.editor.style({ color: event.target.value }))} />
+              </div>
+              <NativeSelect aria-label="線の太さ" className="h-7 w-auto text-xs" disabled={busy} value={currentWidth}
+                onChange={event => run(() => view.editor.style({ width: Number(event.target.value) }))}>
+                {[.0015, .003, .006, .015, .025, .04].map(value => <option key={value} value={value}>{WIDTH_LABELS[value] ?? value * 1000}</option>)}
+                {![.0015, .003, .006, .015, .025, .04].includes(currentWidth) && <option value={currentWidth}>現在の太さ</option>}
+              </NativeSelect>
+              {/* On a touch screen this is the first setting needed, so it sits in the bar; with a mouse it waits in the menu. */}
+              <span className="hidden pointer-coarse:inline-flex">
+                <label className="whitespace-nowrap">
+                  <input type="checkbox" aria-label="指で描く" disabled={busy} checked={view.editor.preferences.fingerDraw ?? false}
+                    onChange={event => view.editor.preferences.change({ fingerDraw: event.target.checked })} />指で描く
+                </label>
+              </span>
+              <DropdownMenu>
+                <DropdownMenuTrigger aria-label="ペンの設定" title="指で描く・お気に入りのペン"
+                  className={buttonClass}><Settings2 className="size-3.5" /></DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-max min-w-52">
+                  <DropdownMenuCheckboxItem checked={view.editor.preferences.fingerDraw ?? false} disabled={busy} className="pointer-coarse:hidden"
+                    onCheckedChange={checked => view.editor.preferences.change({ fingerDraw: !!checked })}>指で描く</DropdownMenuCheckboxItem>
+                  <DropdownMenuSeparator className="pointer-coarse:hidden" />
+                  <DropdownMenuItem disabled={busy || view.editor.preferences.presets.length >= 12}
+                    onClick={() => view.editor.preferences.change({ presets: [...view.editor.preferences.presets, { color: currentColor, width: currentWidth }] })}>
+                    現在のペンをお気に入りに追加
+                  </DropdownMenuItem>
+                  {view.editor.preferences.presets.map((preset, index) => (
+                    <DropdownMenuItem key={index} disabled={busy} className="gap-2" onClick={() => run(() => view.editor.style(preset))}>
+                      <span className="size-3 rounded-full border" style={{ backgroundColor: preset.color }} />
+                      お気に入り {index + 1}（{WIDTH_LABELS[preset.width] ?? preset.width * 1000}）
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           )}
-          {!view.editor.visible && (
-            <Button type="button" variant="outline" size="xs" disabled={lifecycleBusy}
-              onClick={() => { view.editor.setTool('select'); view.editor.setVisible(true); }}>
-              <Unlock className="size-3" />非表示中（表示）
-            </Button>
+          {/* 消しゴム設定（書き込みバーの同じ行に続ける） */}
+          {showEraserRow && (
+            <div className="inline-flex flex-wrap items-center gap-3" role="group" aria-label="消しゴムの設定">
+              <span className="mx-0.5 h-4 border-l" />
+              <label className="inline-flex items-center gap-1.5">大きさ
+                <NativeSelect aria-label="消しゴムの大きさ" className="h-7 w-20 text-xs" disabled={busy} value={view.editor.preferences.eraserRadius}
+                  onChange={event => view.editor.preferences.change({ eraserRadius: Number(event.target.value) })}>
+                  <option value={5}>小</option><option value={10}>中</option><option value={20}>大</option>
+                </NativeSelect>
+              </label>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={view.editor.preferences.partial}
+                onChange={event => view.editor.preferences.change({ partial: event.target.checked })} />部分消しゴム</label>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={view.editor.preferences.highlightOnly}
+                onChange={event => view.editor.preferences.change({ highlightOnly: event.target.checked })} />蛍光ペンの線だけ消す</label>
+            </div>
           )}
-          {view.referenceControls.pinned && (
-            <span className="ml-auto inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-xs text-muted-foreground">
-              <span>参照固定中：{view.referenceControls.label}</span>
-              <button data-reference-command type="button" className="underline hover:text-foreground" onClick={view.referenceControls.clear}>固定を解除</button>
-            </span>
-          )}
-          {view.kind === 'pdf' && view.filterPending && (
-            <Button type="button" variant="outline" size="xs" disabled={navDisabled} onClick={() => view.retryFilter()}>
-              更新された対象 {view.filterCandidateCount}件へ移動
-            </Button>
-          )}
-        </div>
-      )}
 
-      {/* コンテキスト行: 描画/文字スタイル */}
-      {showStyleRow && (
-        <div className="flex w-full flex-wrap items-center gap-2 border-t bg-muted/20 px-2.5 py-1 text-xs" role="group" aria-label="書き込みの色と太さ">
-          <div className="inline-flex items-center gap-1">
-            {INK_COLORS.map(([hex, name]) => (
-              <button key={hex} type="button" disabled={busy} aria-label={`色: ${name}`} title={name}
-                aria-pressed={currentColor.toLowerCase() === hex}
-                style={{ backgroundColor: hex }}
-                className={`size-5 rounded-full border transition-transform ${currentColor.toLowerCase() === hex ? 'scale-110 ring-2 ring-ring ring-offset-1' : 'border-border'}`}
-                onClick={() => run(() => view.editor.style({ color: hex }))} />
-            ))}
-            <input type="color" aria-label="書き込みの色" title="カスタム色" disabled={busy} value={currentColor}
-              className="size-6 cursor-pointer rounded border border-input bg-transparent p-0"
-              onChange={event => run(() => view.editor.style({ color: event.target.value }))} />
-          </div>
-          <NativeSelect aria-label="線の太さ" className="h-7 w-auto text-xs" disabled={busy} value={currentWidth}
-            onChange={event => run(() => view.editor.style({ width: Number(event.target.value) }))}>
-            {[.0015, .003, .006, .015, .025, .04].map(value => <option key={value} value={value}>{WIDTH_LABELS[value] ?? value * 1000}</option>)}
-            {![.0015, .003, .006, .015, .025, .04].includes(currentWidth) && <option value={currentWidth}>現在の太さ</option>}
-          </NativeSelect>
-          <label className="inline-flex items-center gap-1 whitespace-nowrap">
-            <input type="checkbox" aria-label="指で描く" disabled={busy} checked={view.editor.preferences.fingerDraw ?? false}
-              onChange={event => view.editor.preferences.change({ fingerDraw: event.target.checked })} />指で描く
-          </label>
-          <Button type="button" variant="ghost" size="xs" disabled={busy || view.editor.preferences.presets.length >= 12}
-            aria-label="現在のペンをお気に入りに追加" title="現在のペンをお気に入りに追加"
-            onClick={() => view.editor.preferences.change({ presets: [...view.editor.preferences.presets, { color: currentColor, width: currentWidth }] })}>
-            <Star className="size-3.5" /><span className="hidden sm:inline">お気に入り登録</span>
-          </Button>
-          {view.editor.preferences.presets.length > 0 && (
-            <NativeSelect aria-label="お気に入りのペン" className="h-7 w-auto text-xs" disabled={busy} value=""
-              onChange={event => { const preset = view.editor.preferences.presets[Number(event.target.value)]; if (preset) run(() => view.editor.style(preset)); }}>
-              <option value="" disabled>お気に入りから適用</option>
-              {view.editor.preferences.presets.map((preset, index) => <option key={index} value={index}>設定 {index + 1}（{preset.color}・{preset.width * 1000}）</option>)}
-            </NativeSelect>
-          )}
-        </div>
-      )}
-
-      {/* コンテキスト行: 消しゴム */}
-      {showEraserRow && (
-        <div className="flex w-full flex-wrap items-center gap-3 border-t bg-muted/20 px-2.5 py-1 text-xs">
-          <label className="inline-flex items-center gap-1.5">大きさ
-            <NativeSelect aria-label="消しゴムの大きさ" className="h-7 w-20 text-xs" disabled={busy} value={view.editor.preferences.eraserRadius}
-              onChange={event => view.editor.preferences.change({ eraserRadius: Number(event.target.value) })}>
-              <option value={5}>小</option><option value={10}>中</option><option value={20}>大</option>
-            </NativeSelect>
-          </label>
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={view.editor.preferences.partial}
-            onChange={event => view.editor.preferences.change({ partial: event.target.checked })} />部分消しゴム</label>
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={view.editor.preferences.highlightOnly}
-            onChange={event => view.editor.preferences.change({ highlightOnly: event.target.checked })} />蛍光ペンだけ消す</label>
         </div>
       )}
 
@@ -280,9 +340,17 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
             <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(view.editor.copy)}><Copy className="size-3" />コピー</Button>
             <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(view.editor.cut)}><Scissors className="size-3" />切り取り</Button>
             <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(view.editor.duplicate)}>複製</Button>
-            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(() => view.editor.transformSelected(1, Math.PI / 12))}><RotateCw className="size-3" />15度回転</Button>
-            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(() => view.editor.transformSelected(1.1))}><ZoomIn className="size-3" />書き込みを拡大</Button>
-            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => run(() => view.editor.transformSelected(1 / 1.1))}><ZoomOut className="size-3" />書き込みを縮小</Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger disabled={busy} aria-label="回転・拡大縮小"
+                className="inline-flex h-6 items-center gap-1 rounded-md border bg-background px-2 text-xs hover:bg-muted disabled:opacity-40">
+                <RotateCw className="size-3" />回転・拡大縮小<ChevronDown className="size-3 opacity-60" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-max">
+                <DropdownMenuItem className="gap-2 text-xs" onClick={() => run(() => view.editor.transformSelected(1, Math.PI / 12))}><RotateCw className="size-3.5" />15度回転</DropdownMenuItem>
+                <DropdownMenuItem className="gap-2 text-xs" onClick={() => run(() => view.editor.transformSelected(1.1))}><ZoomIn className="size-3.5" />書き込みを拡大</DropdownMenuItem>
+                <DropdownMenuItem className="gap-2 text-xs" onClick={() => run(() => view.editor.transformSelected(1 / 1.1))}><ZoomOut className="size-3.5" />書き込みを縮小</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button type="button" variant="destructive" size="xs" disabled={busy} onClick={() => run(view.editor.remove)}><Trash2 className="size-3" />削除</Button>
           </>}
           {view.editor.hasClipboard && (
@@ -302,20 +370,6 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
         </div>
       )}
 
-      {/* コンテキスト行: PDF本文選択中のみ */}
-      {showPdfSelectionRow && (
-        <div className="flex w-full flex-wrap items-center gap-1.5 border-t bg-accent/40 px-2.5 py-1 text-xs">
-          <Button type="button" variant="outline" size="xs" data-pdf-selection-command="copy"
-            onPointerDown={event => event.preventDefault()} onClick={view.pdfTextCommands.copy}>選択した文章をコピー</Button>
-          <Button type="button" variant="outline" size="xs" data-pdf-selection-command="highlight"
-            disabled={!view.editable || !view.annotation.available}
-            onPointerDown={event => event.preventDefault()} onClick={view.pdfTextCommands.highlight}>選択した文章をハイライト</Button>
-          {view.noteAppend && (
-            <Button type="button" variant="outline" size="xs" data-pdf-selection-command="quote" disabled={!view.noteAppend.canBegin}
-              onPointerDown={event => event.preventDefault()} onClick={view.noteAppend.quoteSelection}>選択した文章をノートへ追加</Button>
-          )}
-        </div>
-      )}
     </div>
 
     {view.notebookPdfImport && (
@@ -333,9 +387,9 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
       </div>
     )}
     {view.annotationCandidate && <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs">
-      <span>一覧で選択した注釈の場所を表示しています。</span>
-      <Button type="button" variant="outline" size="xs" onClick={view.annotationCandidate.edit}>この注釈を編集</Button>
-      <Button type="button" variant="ghost" size="xs" onClick={view.annotationCandidate.cancel}>注釈の編集候補を閉じる</Button>
+      <span>一覧で選んだ付箋・ハイライトの場所を表示しています。</span>
+      <Button type="button" variant="outline" size="xs" onClick={view.annotationCandidate.edit}>編集する</Button>
+      <Button type="button" variant="ghost" size="xs" onClick={view.annotationCandidate.cancel}>閉じる</Button>
     </div>}
     {view.editor.preferences.persistenceError && <div role="alert" className="border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
       {view.editor.preferences.persistenceError} <Button type="button" variant="link" size="xs" onClick={view.editor.preferences.retryPersistence}>書き込み設定の保存を再試行</Button>
@@ -355,7 +409,7 @@ export function DocumentWritingToolbar({ view }: { view: DocumentLibraryView }) 
         onClick={() => { if (view.state.selectedVersion) view.checkout(view.state.selectedVersion); }}>表示中の版を開く</Button>
     </div>}
     {view.error && <div role="alert" className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-      <span>{view.error}</span><Button type="button" variant="outline" size="xs" onClick={view.retry}>再試行</Button>
+      <span>{view.error}</span><Button type="button" variant="outline" size="xs" onClick={view.retry}>{view.errorDismissOnly ? '閉じる' : '再試行'}</Button>
     </div>}
 
     <Dialog open={outputOpen} onOpenChange={setOutputOpen}>

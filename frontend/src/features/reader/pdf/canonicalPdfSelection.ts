@@ -1,5 +1,5 @@
 import type { Page } from '../../../runtime/edits/contracts.ts';
-import { cleanPdfSelection } from '../../../lib/pdfSelection.ts';
+import { pdfRangeText } from '../../../lib/pdfSelection.ts';
 import { formatMarkdownCitationUri, type CitationTarget } from '../../../runtime/markdown/markdownCitations.ts';
 
 /** Only a range wholly inside this displayed PDF text layer can become a citation. */
@@ -12,7 +12,7 @@ export function selectCanonicalPdfText({ range, textLayer, page, target }: {
   try { formatMarkdownCitationUri(target); } catch { return null; }
   const box = textLayer.getBoundingClientRect(), first = Array.from(range.getClientRects()).find(rect => rect.width > 0 && rect.height > 0);
   if (!first || ![box.width, box.height, page.widthPt, page.heightPt].every(value => Number.isFinite(value) && value > 0)) return null;
-  const text = cleanPdfSelection(range.toString()); if (!text) return null;
+  const text = pdfRangeText(range); if (!text) return null;
   const x = Math.max(0, Math.min(1, (first.left - box.left) / box.width));
   const y = Math.max(0, Math.min(1, (first.top - box.top) / box.height));
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;

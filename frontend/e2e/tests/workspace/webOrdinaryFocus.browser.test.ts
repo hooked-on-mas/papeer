@@ -32,17 +32,17 @@ for (const engine of ['chromium', 'webkit'] as const) {
     let phase = 'create';
     try {
       const title = `Focus Markdown ${engine}`, body = 'Focus keeps the existing editor\n本文を保持する';
-      await page.getByRole('button', { name: '新規', exact: true }).click();
-      const createDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-      await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(title);
-      await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-      await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+      await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+      const createDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+      await createDialog.getByLabel('ノートの名前', { exact: true }).fill(title);
+      await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+      await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
       await createDialog.waitFor({ state: 'hidden' });
       const editor = page.getByRole('textbox', { name: 'Markdownノート', exact: true }); await editor.waitFor();
       const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
       await editor.fill(body); await editor.blur();
       const saved = await ordinaryMarkdownSaved(page, id, body, 1);
-      await page.getByRole('button', { name: '右側で編集', exact: true }).click();
+      await page.getByRole('button', { name: '右に並べて表示', exact: true }).click();
       await page.locator('[data-editor-placement="right"]').waitFor();
       const root = await page.locator('[data-reader-root]').elementHandle(), editorNode = await editor.elementHandle(); assert.ok(root && editorNode);
       phase = 'settings-modal-admission';
@@ -56,9 +56,9 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await settings.getByRole('button', { name: '表示設定を閉じる', exact: true }).click(); await settings.waitFor({ state: 'hidden' });
       phase = 'draft-refusal';
       await catalog(page, true);
-      await page.getByRole('button', { name: '新規', exact: true }).click();
-      const draftDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-      const draft = draftDialog.getByLabel('新しい資料の名前', { exact: true }); await draft.fill('keep this creation draft');
+      await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+      const draftDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+      const draft = draftDialog.getByLabel('ノートの名前', { exact: true }); await draft.fill('keep this creation draft');
       await page.locator('[data-workspace-focus] button[aria-controls~="workspace-chrome"]').evaluate(button => (button as HTMLButtonElement).click());
       await page.waitForFunction(text => [...document.querySelectorAll('[role="alert"]')].some(el => el.textContent?.includes(text)), refusal);
       assert.equal(await page.locator('[data-workspace-focus]').getAttribute('data-workspace-focus'), 'false');
@@ -87,7 +87,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await query.fill('');
       phase = 'chooser-hold-and-empty-selection';
       const choosing = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: 'PDFを取り込む', exact: true }).click();
+      await page.getByRole('button', { name: 'PDF取込', exact: true }).click();
       const chooser = await choosing;
       await page.getByRole('button', { name: '集中表示', exact: true }).click();
       assert.equal(await page.locator('[data-workspace-focus]').getAttribute('data-workspace-focus'), 'false');
@@ -122,7 +122,15 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const id = await createNotebook(page, `Focus paper ${engine}`); await catalog(page, false);
       let changes = 0;
       const sticky = async (text: string, x: number, y: number) => {
-        await page.getByRole('button', { name: '付箋を貼る', exact: true }).click();
+        // 付箋 is one of the writing tools; reading hides them.
+        const place = page.getByRole('button', { name: '付箋を貼る', exact: true });
+        // A notebook turns the pen on by itself just after opening, so settle before toggling.
+        const writing = page.getByRole('button', { name: '書き込みツール', exact: true });
+        for (let attempt = 0; attempt < 5 && !await place.isVisible(); attempt++) {
+          await page.waitForTimeout(500);
+          if (!await place.isVisible() && await writing.getAttribute('aria-pressed') !== 'true') await writing.click();
+        }
+        await place.click();
         await page.getByLabel('注釈の配置と選択', { exact: true }).click({ position: { x, y } });
         const annotation = page.getByRole('region', { name: '注釈を編集', exact: true });
         await annotation.getByRole('textbox', { name: '付箋のメモ', exact: true }).fill(text);
@@ -134,20 +142,21 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const annotations = page.getByRole('region', { name: '付箋・ハイライト一覧', exact: true });
       await annotations.getByRole('button', { name: /^付箋・ハイライト一覧/ }).click();
       await annotations.getByText('Focus annotation row 3', { exact: true }).waitFor();
-      await annotations.getByRole('button', { name: '絞込結果をノートへ追記', exact: true }).click();
+      await annotations.getByRole('button', { name: '絞り込み結果をノートへ追加', exact: true }).click();
       const append = page.getByRole('dialog', { name: '引用をノートへ追加', exact: true }); await append.waitFor();
       await page.locator('[data-workspace-focus] button[aria-controls~="workspace-chrome"]').evaluate(button => (button as HTMLButtonElement).click());
       assert.equal(await page.locator('[data-workspace-focus]').getAttribute('data-workspace-focus'), 'false');
       assert.equal(await append.isVisible(), true);
       await append.getByRole('button', { name: '追加を取り消す', exact: true }).click(); await append.waitFor({ state: 'hidden' });
-      const exportButton = annotations.getByRole('button', { name: '絞込結果をノートへ追記', exact: true });
+      const exportButton = annotations.getByRole('button', { name: '絞り込み結果をノートへ追加', exact: true });
       await exportButton.waitFor();
       await page.waitForFunction(() => {
         const buttons = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="付箋・ハイライト一覧"] button')];
-        return buttons.some(button => button.textContent === '絞込結果をノートへ追記' && !button.disabled);
+        return buttons.some(button => button.textContent === '絞り込み結果をノートへ追加' && !button.disabled);
       });
       phase = 'annotation-scroll-hidden-update';
       const results = annotations.getByLabel('注釈の検索結果', { exact: true });
+      await annotations.getByText('詳しい条件', { exact: true }).click();
       await annotations.getByLabel('順序', { exact: true }).selectOption('created-descending');
       await page.waitForFunction(() => document.querySelector('[aria-label="注釈の検索結果"] li p.whitespace-pre-wrap')?.textContent === 'Focus annotation row 3');
       await results.evaluate(element => { element.scrollTop = element.scrollHeight; element.dispatchEvent(new Event('scroll')); });
@@ -216,7 +225,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await catalog(page, false);
       await page.locator('[data-reader-surface="original"] [data-rendered="true"] canvas').first().waitFor();
       await page.getByRole('button', { name: 'リーダーのその他', exact: true }).click();
-      await page.getByRole('menuitem', { name: '右側で編集', exact: true }).click();
+      await page.getByRole('menuitem', { name: '右に並べて表示', exact: true }).click();
       const pdfRoot = await page.locator('[data-reader-root]').elementHandle(); assert.ok(pdfRoot);
       const pdfId = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(pdfId);
       const pdfBefore = await committed(page, pdfId);

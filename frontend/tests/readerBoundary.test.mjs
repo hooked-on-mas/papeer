@@ -7,7 +7,7 @@ const src = path.resolve(import.meta.dirname, '../src');
 
 test('shared reader controllers and editing sessions do not import a host or transport', () => {
   for (const file of ['navigation/readerCommands.ts', 'input/useReaderInput.ts', 'input/usePdfPointerInput.ts',
-    'input/touchSwipe.ts', '../ink/inkDraft.ts', 'DrawingKindSelect.tsx', 'useInkSurfaceEditor.ts']) {
+    'input/touchSwipe.ts', '../ink/inkDraft.ts', 'useInkSurfaceEditor.ts']) {
     assert.deepEqual(graphBoundaryViolations(path.join(src, 'features/reader', file), src, { layer: 'ui',
       forbiddenPaths: /^(api|store|web|adapters|migrations)\/|^features\/reader\/navigation\./ }), [], file);
   }

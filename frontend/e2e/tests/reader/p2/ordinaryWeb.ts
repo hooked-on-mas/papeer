@@ -60,10 +60,10 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
   };
   const page = await launch();
   const library = `P2 ordinary ${engine}`;
-  await page.getByRole('button', { name: 'この端末で使い始める', exact: true }).click();
+  await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill(library);
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByRole('button', { name: '確認しました', exact: true }).click();
+  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
   await page.getByRole('button', { name: library, exact: true }).click();
   await page.getByText('資料を選択してください。', { exact: true }).waitFor();
   /** `timings` (optional, measurement only) receives `libraryClickedAt` (epoch ms just before the Library button is clicked); `timeoutMs` raises the page's default wait (upper limit against a hang only). */
@@ -71,8 +71,13 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
     await context!.close(); context = undefined; currentPage = undefined;
     if (deviceScaleFactor !== undefined) scale = deviceScaleFactor;
     const reopened = await launch(timeoutMs);
+    // The start screen asks where the library is kept before listing this device's libraries.
+    const localOnly = reopened.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true });
+    const libraryButton = reopened.getByRole('button', { name: library, exact: true });
+    await localOnly.or(libraryButton).first().waitFor();
+    if (await localOnly.isVisible()) await localOnly.click();
     if (timings) timings.libraryClickedAt = Date.now();
-    await reopened.getByRole('button', { name: library, exact: true }).click();
+    await libraryButton.click();
     await reopened.getByText('資料を選択してください。', { exact: true }).or(reopened.locator('[data-content-document]:not([data-content-document=""])')).first().waitFor();
     const catalog = reopened.getByRole('button', { name: '資料一覧', exact: true });
     if (showCatalog && await catalog.getAttribute('aria-expanded') !== 'true') await catalog.click();
@@ -92,11 +97,11 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
 export async function createNotebook(page: Page, title: string) {
   const catalog = page.getByRole('button', { name: '資料一覧', exact: true });
   if (await catalog.getAttribute('aria-expanded') !== 'true') await catalog.click();
-  await page.getByRole('button', { name: '新規', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-  await dialog.getByLabel('新しい資料の名前', { exact: true }).fill(title);
-  await dialog.getByLabel('資料の種類', { exact: true }).selectOption('notebook');
-  await dialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+  await dialog.getByLabel('ノートの名前', { exact: true }).fill(title);
+  await dialog.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');
+  await dialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
   const id = await page.locator('[data-content-document]').getAttribute('data-content-document');

@@ -18,6 +18,9 @@ from papeer.layout.math_layout import MATH_TOKEN
 
 def global_glossary(root: Path) -> list[dict[str, str]]:
     """Migrate legacy dictionaries once, then use a single library-wide dictionary."""
+    # A folder that is not a Library (the AI cache) has no dictionary; connecting would create one.
+    if not (root / "library.sqlite3").is_file():
+        return []
     with closing(sqlite3.connect(root / "library.sqlite3", timeout=30)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS global_glossary (id INTEGER PRIMARY KEY CHECK(id=1), terms TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")

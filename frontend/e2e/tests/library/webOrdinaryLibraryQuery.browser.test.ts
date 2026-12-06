@@ -16,11 +16,11 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary metadata an
       if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
       const contentRoot = current.locator('[data-content-document]');
       const previous = await contentRoot.count() ? await contentRoot.getAttribute('data-content-document') : null;
-      await current.getByRole('button', { name: '新規', exact: true }).click();
-      const createDialog = current.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-      await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(title);
-      await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-      await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+      await current.getByRole('button', { name: 'ノート作成', exact: true }).click();
+      const createDialog = current.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+      await createDialog.getByLabel('ノートの名前', { exact: true }).fill(title);
+      await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+      await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
       await createDialog.waitFor({ state: 'hidden' });
       await current.getByRole('heading', { name: title, exact: true }).waitFor();
       await current.waitForFunction(previous => { const id = document.querySelector('[data-content-document]')?.getAttribute('data-content-document'); return !!id && id !== previous; }, previous);

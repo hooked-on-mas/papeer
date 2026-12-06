@@ -13,14 +13,16 @@ export function WorkspaceSidebar({ children, footer, onCollapse, collapseTitle =
   children: ReactNode; footer?: ReactNode; onCollapse: () => void; collapseTitle?: string; className?: string;
 }) {
   return <div className={cn("flex h-full min-h-0 flex-col bg-sidebar", className)} data-workspace-sidebar="">
-    <button type="button" className="h-11 flex items-center gap-2 px-3 border-b rounded-none font-semibold text-[0.9375rem] shrink-0 hover:bg-muted/50 transition-colors text-left"
-      onClick={onCollapse} title={collapseTitle} aria-label={collapseTitle}>
+    <div className="h-11 flex items-center gap-2 px-3 border-b font-semibold text-[0.9375rem] shrink-0">
       <span className="flex size-7 shrink-0 items-center justify-center">
         <img src={`${import.meta.env.BASE_URL}papeer.png`} alt="" className="size-7 object-contain" />
       </span>
       <span className="flex-1 truncate">Papeer</span>
-      <PanelLeftClose className="size-4 shrink-0 text-muted-foreground" />
-    </button>
+      <button type="button" className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        onClick={onCollapse} title={collapseTitle} aria-label={collapseTitle}>
+        <PanelLeftClose className="size-4" />
+      </button>
+    </div>
     <div className="flex-1 min-h-0 overflow-hidden">{children}</div>
     {footer}
   </div>;

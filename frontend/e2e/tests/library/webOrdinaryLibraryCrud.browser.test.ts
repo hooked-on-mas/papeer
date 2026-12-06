@@ -48,11 +48,11 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary library hie
   let phase = 'create-owner';
   let diagnosticCatalog: { namespace: string; libraryId: string; ownerId: string } | undefined;
   try {
-  await page.getByRole('button', { name: '新規', exact: true }).click();
-  let createDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-  await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(title);
-  await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-  await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  let createDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+  await createDialog.getByLabel('ノートの名前', { exact: true }).fill(title);
+  await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+  await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   await createDialog.waitFor({ state: 'hidden' });
   const editor = page.getByRole('textbox', { name: 'Markdownノート', exact: true }); await editor.waitFor();
   const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
@@ -88,7 +88,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary library hie
   t.diagnostic(JSON.stringify({ phase, folderId, childFolderId: childFolder.id, selected: await destination.inputValue(), cycleOption,
     playwrightDisabled: await descendant.isDisabled() }));
   assert.equal(cycleOption.disabled, true, 'a folder cannot move below its own descendant');
-  await form.getByRole('button', { name: 'フォルダー操作を取り消す', exact: true }).click();
+  await form.getByRole('button', { name: 'キャンセル', exact: true }).click();
   phase = 'move-rename-tags';
   await page.getByLabel(`「${title}」を選択`, { exact: true }).check();
   await page.getByRole('button', { name: '選択した資料を移動', exact: true }).click();
@@ -108,10 +108,10 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary library hie
   phase = 'owned-child';
   await page.getByLabel(`「${title} renamed」の操作`, { exact: true }).click();
   await page.getByRole('menuitem', { name: '付属ノートを作成', exact: true }).click();
-  createDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-  await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill('P4 owned child');
-  await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-  await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+  createDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+  await createDialog.getByLabel('ノートの名前', { exact: true }).fill('P4 owned child');
+  await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+  await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   await createDialog.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'P4 owned child', exact: true }).waitFor();
   await page.waitForFunction(original => { const current = document.querySelector('[data-content-document]')?.getAttribute('data-content-document'); return !!current && current !== original; }, id);

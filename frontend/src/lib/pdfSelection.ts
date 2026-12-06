@@ -16,6 +16,16 @@ export function cleanPdfSelection(text: string): string {
     .trim();
 }
 
+/**
+ * The cleaned text of a PDF text-layer range. Range.toString() drops the <br> PDF.js puts at each
+ * line end, which would glue the words on either side together.
+ */
+export function pdfRangeText(range: Range): string {
+  const walk = (node: Node): string => node.nodeType === 3 ? node.nodeValue ?? ""
+    : node.nodeName === "BR" ? "\n" : Array.from(node.childNodes, walk).join("");
+  return cleanPdfSelection(typeof range.cloneContents === "function" ? walk(range.cloneContents()) : range.toString());
+}
+
 /** Non-space characters in comparable form (NFKC undoes ligatures), each mapped to its span in `text`. */
 function comparable(text: string): { chars: string; starts: number[]; ends: number[] } {
   let chars = "";

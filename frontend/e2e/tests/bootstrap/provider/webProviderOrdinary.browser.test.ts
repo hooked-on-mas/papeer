@@ -38,10 +38,10 @@ for (const engine of ['chromium','webkit'] as const) test(`ordinary provider cho
   };
   const read = (page: typeof a) => page.evaluate(() => (window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.snapshot());
   await local.goto(url,{waitUntil:'domcontentloaded'});
-  await local.getByRole('button',{name:'この端末で使い始める',exact:true}).click();
+  await local.getByRole('button',{name:'同期せずこの端末だけで使う',exact:true}).click();
   await local.getByLabel('新しいライブラリの名前',{exact:true}).fill('Unchanged local Library');
   await local.getByRole('button',{name:'作成',exact:true}).click();
-  await local.getByRole('button',{name:'確認しました',exact:true}).click();
+  await local.getByRole('button',{name:'一覧に表示',exact:true}).click();
   await local.getByRole('button',{name:'Unchanged local Library',exact:true}).click();
   await until(async ()=>(await read(local)).phase==='ready');
   const localBefore = (await read(local)).active;
@@ -50,18 +50,21 @@ for (const engine of ['chromium','webkit'] as const) test(`ordinary provider cho
   assert.equal(await local.evaluate(()=>(window as unknown as {fixtureGesture?:boolean}).fixtureGesture),undefined);
   for (const page of [a,b]) {
     await page.goto(url,{waitUntil:'domcontentloaded'});
-    await page.getByRole('button',{name:'Google Driveを使う',exact:true}).click();
-    const connect = page.getByRole('button',{name:'Googleに接続',exact:true}); await connect.waitFor();
+    const expand = page.getByRole('button',{name:'Google Driveを使う',exact:true});
+    const connect = page.getByRole('button',{name:'Googleに接続',exact:true});
+    await expand.or(connect).first().waitFor();
+    if (await expand.isVisible()) await expand.click();
+    await connect.waitFor();
     await page.waitForFunction(() => !(document.querySelector('button')?.disabled) && !!(window as unknown as {providerOrdinary?:unknown}).providerOrdinary);
     await connect.click();
-    await page.getByLabel('新しいクラウドライブラリの名前').waitFor();
+    await page.getByLabel('新しいライブラリの名前').waitFor();
     assert.equal(await page.evaluate(()=>(window as unknown as {fixtureGesture:boolean}).fixtureGesture),true);
   }
-  await a.getByLabel('新しいクラウドライブラリの名前').fill('😀'.repeat(201));
-  await a.getByRole('button',{name:'クラウドライブラリを作成',exact:true}).click();
+  await a.getByLabel('新しいライブラリの名前').fill('😀'.repeat(201));
+  await a.getByRole('button',{name:'作成',exact:true}).click();
   assert.equal((await read(a)).provider!.request,null); assert.equal((await read(a)).provider!.pendingGuard,false);
-  await a.getByLabel('新しいクラウドライブラリの名前').fill('Same human cloud title');
-  await a.getByRole('button',{name:'クラウドライブラリを作成',exact:true}).click();
+  await a.getByLabel('新しいライブラリの名前').fill('Same human cloud title');
+  await a.getByRole('button',{name:'作成',exact:true}).click();
   await until(async ()=>(await read(a)).provider?.request?.status==='unknown');
   const unknown = (await read(a)).provider!.request!;
   assert.equal(drive.files.size,4); assert.equal(unknown.action,'create');
@@ -148,12 +151,13 @@ for (const engine of ['chromium','webkit'] as const) test(`ordinary provider cho
   assert.equal(drive.posts.length,postsBeforeDenial); // No next import receipt or outbound edit after observed denial.
   selectedDescriptor.ownedByMe = true;
   // Same account and exact retained scope restore the same editor/outbox; no replacement Library.
-  await a.getByRole('button',{name:'Googleに接続',exact:true}).click();
+  await a.getByRole('button',{name:'Googleに再接続',exact:true}).click();
   await until(async ()=>(await read(a)).phase==='ready');
   await a.evaluate(()=>(window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.sync());
   assert.equal(await a.evaluate(id=>(window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.body(id).then(s=>s?.content),note),'Retained ABC');
   await b.getByRole('button',{name:'ライブラリを切り替える',exact:true}).click();
-  await b.getByRole('button',{name:'この端末で使い始める',exact:true}).waitFor();
+  await b.getByRole('button',{name:'保存先を選び直す',exact:true}).click();
+  await b.getByRole('button',{name:'同期せずこの端末だけで使う',exact:true}).waitFor();
   assert.equal(await b.evaluate(async ()=>(await indexedDB.databases()).some(db=>db.name==='papeer-shared-edits')),false);
   assert.deepEqual((await read(local)).active,localBefore);
   assert.equal(await local.evaluate(async ()=>(await indexedDB.databases()).find(db=>db.name==='papeer-shared-edits')?.version),8);

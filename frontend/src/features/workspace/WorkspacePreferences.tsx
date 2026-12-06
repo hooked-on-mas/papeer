@@ -81,8 +81,8 @@ function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
           </NativeSelect>
         </label>
         <label className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
-          <span className="text-muted-foreground">右側の編集幅</span>
-          <NativeSelect aria-label="右側の編集幅" value={state.value.editorWidth} onChange={event => session.set({ editorWidth: Number(event.target.value) })}>
+          <span className="text-muted-foreground">右に並べたときの幅</span>
+          <NativeSelect aria-label="右に並べたときの幅" value={state.value.editorWidth} onChange={event => session.set({ editorWidth: Number(event.target.value) })}>
             {EDITOR_WIDTHS.map(width => <option key={width} value={width}>{width}%</option>)}
           </NativeSelect>
         </label>

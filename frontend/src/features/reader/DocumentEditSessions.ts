@@ -115,7 +115,8 @@ export class DocumentEditSessions {
     let session = this.appendSessions.get(sourceId);
     if (!session) {
       session = new NoteAppendSession({ repository: this.repository, getMarkdown: id => this.getMarkdown(id),
-        isActive: () => this.state.ready && this.state.active && !this.librarySession?.hasPendingResolution() });
+        isActive: () => this.state.ready && this.state.active && !this.librarySession?.hasPendingResolution(),
+        createNote: supportsLibrary(this.repository) ? (input, identity) => this.getLibrary().create(input, identity) : undefined });
       this.appendSessions.set(sourceId, session);
     }
     return session;

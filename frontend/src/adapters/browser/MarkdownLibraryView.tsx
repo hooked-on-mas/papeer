@@ -1,14 +1,16 @@
 import type { DocumentLibraryBinding } from '../../features/reader/DocumentLibraryBinding';
 import { MarkdownLibraryConnection, type MarkdownLibraryView } from '../../features/notes/markdown/MarkdownLibraryConnection';
-import { CanonicalMarkdownToolbar, CanonicalMarkdownView } from '../../features/notes/markdown/CanonicalMarkdownView';
-import { CanonicalReaderFrame } from '../../features/workspace/CanonicalReaderFrame';
+import { CanonicalMarkdownToolbar, CanonicalMarkdownView, EmbeddedMarkdownView } from '../../features/notes/markdown/CanonicalMarkdownView';
+import { CanonicalReaderFrame, ReaderSyncStatus } from '../../features/workspace/CanonicalReaderFrame';
 
 export function BrowserMarkdownLibraryView({ view }: { view: MarkdownLibraryView }) {
-  return <CanonicalReaderFrame title={view.title} rootRef={view.rootRef} toolbar={<CanonicalMarkdownToolbar view={view} />}>
+  return <CanonicalReaderFrame title={view.title} rootRef={view.rootRef}
+    status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />} toolbar={<CanonicalMarkdownToolbar view={view} />}>
     <CanonicalMarkdownView view={view} />
   </CanonicalReaderFrame>;
 }
 
-export function BrowserMarkdownLibrary({ binding }: { binding: DocumentLibraryBinding }) {
-  return <MarkdownLibraryConnection binding={binding} render={view => <BrowserMarkdownLibraryView view={view} />} />;
+export function BrowserMarkdownLibrary({ binding, embedded = false }: { binding: DocumentLibraryBinding; embedded?: boolean }) {
+  return <MarkdownLibraryConnection binding={binding} embedded={embedded}
+    render={view => embedded ? <EmbeddedMarkdownView view={view} /> : <BrowserMarkdownLibraryView view={view} />} />;
 }

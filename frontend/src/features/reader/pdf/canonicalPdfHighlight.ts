@@ -1,6 +1,6 @@
 import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { Point } from '../../../runtime/edits/contracts.ts';
-import { cleanPdfSelection } from '../../../lib/pdfSelection.ts';
+import { pdfRangeText } from '../../../lib/pdfSelection.ts';
 import { assertCanonicalPdfResource, type CanonicalPdfAsset, type CanonicalPdfResourceBinding } from './canonicalPdfResource.ts';
 
 export type PdfHighlightMatrix = readonly [number, number, number, number, number, number];
@@ -346,7 +346,7 @@ export function captureCanonicalPdfHighlight({ range, binding }: {
     if (range.collapsed || !layer.contains(range.startContainer) || !layer.contains(range.endContainer)
       || range.startContainer.ownerDocument !== layer.ownerDocument || range.endContainer.ownerDocument !== layer.ownerDocument)
       return refused('invalid-selection');
-    const quote = cleanPdfSelection(range.toString());
+    const quote = pdfRangeText(range);
     if (!quote) return refused('invalid-selection');
     const mapping = mapTextItems(layer, binding.textContent);
     if (!mapping) return refused('item-map-mismatch');
@@ -362,6 +362,8 @@ export function captureCanonicalPdfHighlight({ range, binding }: {
       const end = range.endContainer === entry.node ? range.endOffset : entry.node.length;
       if (start === end) continue;
       if (start < 0 || end > entry.node.length || start > end) return refused('invalid-selection');
+      // PDF.js puts spaces of no height between words and lines; they have nothing to paint.
+      if (!entry.node.data.trim()) continue;
       if (!supportedItem(entry.item, binding.textContent)) return refused('unsupported-transform');
       for (let element: HTMLElement | null = entry.element; element && element !== layer; element = element.parentElement) {
         if (!supportedCss(element, null)) return refused('unsupported-transform');

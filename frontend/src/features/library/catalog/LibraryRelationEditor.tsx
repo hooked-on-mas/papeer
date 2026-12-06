@@ -35,7 +35,7 @@ export function LibraryRelationEditor({ draft, items, busy, canApply, change, sa
       </label>
       {(!sourcesAvailable || !targetValid) && <p role="alert" className="text-xs text-destructive">関連付けの対象を確認してください。入力は保持しています。</p>}
       <div className="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="outline" disabled={busy} onClick={cancel}>関連操作を取り消す</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={cancel}>キャンセル</Button>
         <Button type="submit" disabled={!canApply || !valid}>関連を保存</Button>
       </div>
     </form>;
@@ -49,16 +49,16 @@ export function LibraryRelationEditor({ draft, items, busy, canApply, change, sa
     onSubmit={event => { event.preventDefault(); if (canApply && targetsAvailable) save(); }}>
     <p className="text-muted-foreground">削除対象: <span className="font-medium text-foreground">{targets.map(item => item.title).join('、') || `${draft.ids.length}件`}</span></p>
     {ownedNotes.length > 0 && <label className="block space-y-1.5">
-      <span className="text-xs font-medium text-muted-foreground">子ノートの扱い</span>
-      <NativeSelect aria-label="子ノートの扱い" value={draft.childNotes} disabled={busy}
+      <span className="text-xs font-medium text-muted-foreground">付属ノートの扱い</span>
+      <NativeSelect aria-label="付属ノートの扱い" value={draft.childNotes} disabled={busy}
         onChange={event => change(current => current.mode === 'delete' ? { ...current, childNotes: event.target.value as LibraryDeleteMode } : current)}>
-        <option value="detach">子ノートを残して関連を解除</option>
-        <option value="delete">内容も削除（子ノートも削除）</option>
+        <option value="detach">付属ノートは残す（独立したノートにする）</option>
+        <option value="delete">付属ノートも削除</option>
       </NativeSelect>
     </label>}
     {!targetsAvailable && <p role="alert" className="text-xs text-destructive">削除対象を確認してください。入力は保持しています。</p>}
     <div className="flex justify-end gap-2 pt-2">
-      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>削除を取り消す</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>キャンセル</Button>
       <Button type="submit" variant="destructive" disabled={!canApply || !targetsAvailable}>削除を確定</Button>
     </div>
   </form>;

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Page, Point } from '../../../runtime/edits/contracts';
 import type { CanonicalAnnotationFacade, EditableCanonicalAnnotation } from './CanonicalAnnotationEditor';
 import { CanonicalPageAnnotations } from './CanonicalPageAnnotations';
@@ -18,7 +18,7 @@ function contains(point: Point, polygon: readonly Point[]): boolean {
 }
 
 /** Annotation gestures take the existing page input admission before pointer capture or preview. */
-export function CanonicalAnnotationLayer({ page, annotation, ready }: { page: Page; annotation: CanonicalAnnotationFacade; ready: boolean }) {
+export function CanonicalAnnotationLayer({ page, annotation, ready, reading = false }: { page: Page; annotation: CanonicalAnnotationFacade; ready: boolean; reading?: boolean }) {
   const root = useRef<HTMLDivElement>(null), pointers = useRef(new Set<number>());
   const highlightHits = useRef<SVGSVGElement>(null);
   const gesture = useRef<{ pointerId: number; id: string; facade: CanonicalAnnotationFacade } | null>(null);
@@ -118,6 +118,29 @@ export function CanonicalAnnotationLayer({ page, annotation, ready }: { page: Pa
     event.stopPropagation(); const press = selectionPress.current; selectionPress.current = null;
     if (press) choose(press);
   };
+  // While reading, a tap on a highlight or note opens it. The layer itself takes no pointer, so that
+  // text can still be selected over a highlight; the click is heard on the page instead.
+  useEffect(() => {
+    const surface = reading && ready ? root.current?.closest('[data-canonical-page]') : null;
+    if (!surface) return;
+    // A drag that selects text can still end in a click; only a press that stayed put is a tap.
+    let pressed: { x: number; y: number } | null = null;
+    const press = (event: Event) => { if (event instanceof MouseEvent) pressed = { x: event.clientX, y: event.clientY }; };
+    const tap = (event: Event) => {
+      const state = current.current, bounds = root.current?.getBoundingClientRect();
+      if (!(event instanceof MouseEvent) || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)
+        || pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 6
+        || event.target.closest('a, button, input, [data-annotation-layer]') || window.getSelection()?.isCollapsed === false
+        || state.mode !== 'ink' || state.draft || !state.available || state.busy || !bounds?.width || !bounds.height) return;
+      const at = { x: (event.clientX - bounds.left) / bounds.width * page.widthPt, y: (event.clientY - bounds.top) / bounds.height * page.heightPt };
+      const hit = page.annotations.filter((value): value is EditableCanonicalAnnotation => value.kind !== 'ink').reverse()
+        .find(value => value.kind === 'highlight' ? value.quads.some(quad => contains(at, quad))
+          : Math.hypot((value.anchor.x - at.x) / page.widthPt * bounds.width, (value.anchor.y - at.y) / page.heightPt * bounds.height) <= 16);
+      if (hit) state.edit(hit);
+    };
+    surface.addEventListener('pointerdown', press, true); surface.addEventListener('click', tap);
+    return () => { surface.removeEventListener('pointerdown', press, true); surface.removeEventListener('click', tap); };
+  }, [reading, ready, page]);
   const draft = annotation.draft;
   const draftValue = draft && !draft.deleted ? draft.annotation : null;
   const at = preview ?? draftValue?.anchor;

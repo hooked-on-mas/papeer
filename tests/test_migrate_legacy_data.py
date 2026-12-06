@@ -395,3 +395,29 @@ def test_two_level_ownership_flattens_to_root_owner(tmp_path: Path):
     pdf_item = next(it for it in snap["items"] if it["kind"] == "pdf")
     owned_items = [it for it in snap["items"] if it.get("ownerId") is not None]
     assert all(it["ownerId"] == pdf_item["id"] for it in owned_items)
+
+
+def test_migrate_summary_article_with_figures_and_citations(tmp_path: Path):
+    src = _build_legacy_v8_dir(tmp_path / "legacy-src")
+    pdf_id = "11" * 16
+    other = "33" * 16
+    (src / "papers" / pdf_id / "article.md").write_text(
+        f"# 要約\n本文 [p.2](papeer://{pdf_id}/2) と他論文 [p.1](papeer://{other}/1)。\n\n![図](media/fig1.png)\n",
+        encoding="utf-8")
+    target_dir = tmp_path / "target-data"
+    target_dir.mkdir()
+
+    result = migrate_legacy_library(src, target_dir, title="研究ライブラリ", translations="none")
+    assert result.summaries_migrated == 1
+    assert result.warnings == []
+    rerun = migrate_legacy_library(src, target_dir, library_id=result.library_id, translations="none")
+    assert rerun.summaries_migrated == 0
+
+    with closing(sqlite3.connect(edit_storage_root(target_dir) / "content.sqlite3")) as db:
+        payloads = [row[0] for table in ("edit_batches", "edit_projections", "edit_publications")
+                    for row in db.execute(f"SELECT payload FROM {table}")]
+    text = "\n".join(payloads)
+    assert '"papeer.summary":"v1"' in text.replace(' ', '')
+    assert "papeer://citation/" in text and "surface=original" in text
+    assert f"papeer://{pdf_id}/" not in text and f"papeer://{other}/" not in text
+    assert "papeer://resource/" in text

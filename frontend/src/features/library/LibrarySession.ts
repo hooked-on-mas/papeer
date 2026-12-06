@@ -20,7 +20,9 @@ import { createCanonicalLibraryCorpus } from './query/canonicalLibraryCorpus.ts'
 import { assertLibraryEdit, inverseLibraryEdit, restoreLibraryHistory } from './libraryHistory.ts';
 import { reorderLibraryEntry, type LibraryTreeEntry, type LibraryTreePlacement } from './tree/canonicalLibraryReorder.ts';
 
-export type LibraryCreateInput = { kind: 'markdown' | 'notebook'; title: string; folderId?: string | null; ownerId?: string | null; templateContent?: string };
+export type LibraryCreateInput = { kind: 'markdown' | 'notebook'; title: string; folderId?: string | null; ownerId?: string | null; templateContent?: string;
+  /** A generated note's body and item metadata: only for a Markdown item owned by a document. */
+  content?: string; metadata?: Record<string, string> };
 export type LibraryCreateIdentity = { itemId: string; contentVersion: string; batchId: string };
 export type LibraryRepository = EditIntentRepository & Pick<ContentRepository, 'publish'> & Partial<Pick<ContentRepository, 'storeResource' | 'readResource'>>;
 export type LibraryAttachmentInput = { ownerId: string; name: string; mediaType: string } & ({ bytes: Uint8Array } | { read: () => Promise<Uint8Array> });
@@ -396,8 +398,11 @@ export class LibrarySession {
   create = async (input: LibraryCreateInput, suppliedIdentity?: LibraryCreateIdentity): Promise<boolean> => {
     const template = input.templateContent === undefined ? null : (() => { try { return validateTemplateInput(input.title, input.templateContent); } catch { return null; } })();
     if (input.templateContent !== undefined && (!template || input.kind !== 'markdown' || input.ownerId || input.folderId)) { this.update({ error: 'library-template-input' }); return false; }
-    const images = template ? analyzeMarkdownImages(template.content) : null;
-    if (images?.problems.length) { this.update({ error: 'library-template-images' }); return false; }
+    if ((input.content !== undefined || input.metadata !== undefined)
+      && (input.kind !== 'markdown' || !input.ownerId || input.templateContent !== undefined || suppliedIdentity)) { this.update({ error: 'library-create-input' }); return false; }
+    const body = template?.content ?? input.content;
+    const images = body === undefined ? null : analyzeMarkdownImages(body);
+    if (images?.problems.length) { this.update({ error: template ? 'library-template-images' : 'library-create-images' }); return false; }
     const identity = suppliedIdentity && { ...suppliedIdentity };
     if (identity && (!Object.values(identity).every(value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value))
       || new Set(Object.values(identity)).size !== 3)) { this.update({ error: 'library-create-identity' }); return false; }
@@ -455,10 +460,10 @@ export class LibrarySession {
       }
       const id = identity?.itemId ?? this.makeId(), version = identity?.contentVersion ?? this.makeId(), batchId = identity?.batchId ?? this.makeId();
       const item: LibraryItem = { id, kind, title, ownerId, folderId: ownerId ? null : folderId,
-        position, tags: [], read: false, metadata: template ? noteTemplateMetadata() : {} };
+        position, tags: [], read: false, metadata: template ? noteTemplateMetadata() : { ...input.metadata } };
       const publication: ContentPublication = { libraryBatch: { kind: 'library', id: batchId, libraryId: value.id, targetId: value.id,
         parents: [value.version], changes: [{ type: 'put-item', item }] },
-      content: kind === 'markdown' ? { kind: 'markdown', id, version, content: template?.content ?? '', appendIds: [], imageResources: images?.imageResources ?? [] }
+      content: kind === 'markdown' ? { kind: 'markdown', id, version, content: body ?? '', appendIds: [], imageResources: images?.imageResources ?? [] }
         : { kind: 'document', id, version, deletedPages: [], pages: [{ id: this.makeId(), backgroundRevision: this.makeId(), lifecycleVersion: this.makeId(), annotationVersion: this.makeId(),
           widthPt: 595.28, heightPt: 841.89, background: { kind: 'paper', spec: { template: 'blank', color: 'white' } }, annotations: [] }] } };
       this.install(publication); this.update({ pendingId: batchId, pendingKind: 'create' });

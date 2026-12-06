@@ -671,3 +671,17 @@ test('a later explicit catalog choice supersedes an earlier in-flight choice', a
   assert.equal(session.getSnapshot().selectedVersion, b.id);
   assert.equal(session.getSnapshot().folders[0]?.title, 'B');
 });
+
+test('a generated note is published with its body and metadata under its owner; other items cannot take them', async () => {
+  const { session, repository } = await setup();
+  assert.equal(await session.create({ kind: 'notebook', title: 'paper' }), true);
+  const ownerId = session.getSnapshot().createdId!;
+  const note = { kind: 'markdown' as const, title: 'サマリー', content: '# 要約', metadata: { 'papeer.summary': 'v1' } };
+  assert.equal(await session.create(note), false, 'only an owned note takes a body');
+  assert.equal(await session.create({ ...note, ownerId, templateContent: '# t' }), false);
+  assert.equal(await session.create({ ...note, ownerId }), true);
+  const id = session.getSnapshot().createdId!;
+  assert.deepEqual(session.getSnapshot().items.find(item => item.id === id)!.metadata, { 'papeer.summary': 'v1' });
+  const root = (await repository.read(id)).checkpoint.root;
+  assert.equal(root.kind === 'markdown' && root.content, '# 要約');
+});

@@ -16,6 +16,27 @@ class TranslateRequest(BaseModel):
     effort: str | None = None
 
 
+class AiTranslationStatus(TypedDict):
+    translated_pages: list[int]
+    pdf_sha256: str
+
+
+class AiSummaryStatus(TypedDict):
+    article_sha256: str
+
+
+class AiSourceStatus(TypedDict):
+    cached: bool
+    page_count: int | None
+    translation: AiTranslationStatus | None
+    summary: AiSummaryStatus | None
+
+
+class AiSummary(TypedDict):
+    content: str
+    article_sha256: str
+
+
 class ArticleRequest(BaseModel):
     pages: str | None = None
     full_document: bool = False

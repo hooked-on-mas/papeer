@@ -15,7 +15,7 @@ test('preferences survive new settings owner and are isolated by full scope with
   const restored = new DocumentInkSettings(scope, storage).getSnapshot();
   for (const key of ['color', 'width', 'highColor', 'highWidth', 'partial', 'eraserRadius', 'highlightOnly', 'fingerDraw', 'straight', 'presets'] as const)
     assert.deepEqual(restored[key], owner.getSnapshot()[key]);
-  assert.equal(restored.tool, 'pen'); assert.equal(restored.mode, 'ink'); assert.equal(restored.listOpen, false);
+  assert.equal(restored.tool, 'select'); assert.equal(restored.mode, 'ink'); assert.equal(restored.listOpen, false);
   assert.deepEqual(restored.clipboard.annotations, []);
   const saved = JSON.parse(values.get(inkPreferenceKey(scope))!);
   assert.deepEqual(Object.keys(saved).sort(), ['preferences', 'version']);

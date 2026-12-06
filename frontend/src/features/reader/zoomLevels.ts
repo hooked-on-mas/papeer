@@ -26,6 +26,14 @@ export function continuousZoom(actual: number, factor: number, minimum: number):
   return Math.max(lower, Math.min(4, actual * factor));
 }
 
+/**
+ * The zoom factor for one Ctrl+wheel event. A touchpad pinch sends many small deltas, which pass
+ * unchanged; a mouse notch sends 100 or more at once and would otherwise almost triple the size.
+ */
+export function wheelZoomFactor(deltaY: number): number {
+  return Math.exp(-Math.max(-20, Math.min(20, deltaY)) / 100);
+}
+
 /** The level `steps` away from the one nearest `zoom`. */
 export function stepZoom(zoom: number, steps: number): number {
   const index = zoom === ZOOM_FIT_PAGE ? 0 : ZOOM_LEVELS.reduce((best, value, i) =>

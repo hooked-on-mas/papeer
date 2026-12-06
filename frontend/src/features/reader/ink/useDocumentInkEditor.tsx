@@ -27,8 +27,9 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   const [owned, setOwned] = useState(false), [error, setError] = useState('');
   const leaseRef = useRef<object | null>(null), [ownerLease, setOwnerLease] = useState<object | null>(null);
   const lifetime = useRef({ active: false, generation: 0 }), annotationFlight = useRef(false);
+  const returnToInk = useRef(true);
   const annotationGesture = useRef<{ id: string; generation: number; draftId: string | null } | null>(null);
-  const [annotationBusy, setAnnotationBusy] = useState(false);
+  const [annotationBusy, setAnnotationBusy] = useState(false), [savingAtOnce, setSavingAtOnce] = useState<string | null>(null);
   const page = state.document && activeDocumentPages(state.document).find(value => value.id === pageId);
   const livePage = () => {
     const document = session.getSnapshot().document;
@@ -186,8 +187,30 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   const annotationDraft = surface?.annotationDraft;
   const available = currentOwner() && state.ready && state.phase === 'idle' && (annotationDraft
     ? session.canRepositionAnnotationDraft(pageId, token.current, annotationDraft.draftId) : session.canEditPage(pageId, token.current));
+  // Finishing an annotation goes back to the tool the reader was using, unless 注釈を選択 was chosen on purpose.
+  const beginAnnotationMode = () => {
+    returnToInk.current = settings.getSnapshot().mode !== 'annotation-select';
+    settings.setAnnotationMode('annotation-select');
+  };
+  const endAnnotationMode = () => { settings.setAnnotationMode(returnToInk.current ? 'ink' : 'annotation-select'); };
+  // Writes the draft; `kept` runs when it is still there afterwards, `saved` when it is gone.
+  const saveDraft = (id: string, saved: () => void, kept: () => void) => {
+    if (!currentOwner() || annotationFlight.current) { kept(); return; }
+    annotationFlight.current = true; setAnnotationBusy(true); setError('');
+    void session.commitAnnotationDraft(pageId, token.current, id, currentOwner).then(result => {
+      if (!liveOwner()) return;
+      if (result.status === 'refused') setError('注釈を保存できません。入力内容を保持しています。');
+      if (result.status !== 'refused' && !session.getSnapshot().surfaces[pageId]?.annotationDraft) saved(); else kept();
+    }).catch(() => { if (liveOwner()) { setError('注釈を保存できません。入力内容を保持しています。'); kept(); } })
+      .finally(() => {
+        annotationFlight.current = false;
+        if (lifetime.current.active && lifetime.current.generation === generation) setAnnotationBusy(false);
+      });
+  };
   const annotation: CanonicalAnnotationFacade = {
-    mode: preferences.mode, draft: surface?.annotationDraft ?? null, available, busy: annotationBusy,
+    mode: preferences.mode, available, busy: annotationBusy,
+    // A highlight being saved at once never shows the editor.
+    draft: annotationDraft && annotationDraft.draftId !== savingAtOnce ? annotationDraft : null,
     cancelAllowed: liveOwner() && !annotationFlight.current && !!annotationDraft,
     setMode(mode) {
       if (!currentOwner() || annotationFlight.current || annotationGesture.current) return false;
@@ -201,7 +224,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
       if (!currentOwner() || annotationFlight.current || !session.canNavigate()) return false;
       const id = session.beginAnnotationDraft(pageId, token.current, value.kind === 'highlight'
         ? { kind: 'edit-highlight', annotation: value } : { kind: 'edit-sticky', annotation: value });
-      if (id) settings.setAnnotationMode('annotation-select'); return !!id;
+      if (id) beginAnnotationMode(); return !!id;
     },
     canSelectText() {
       return liveOwner() && !annotationFlight.current && session.canNavigate() && session.canEditPage(pageId, token.current);
@@ -218,25 +241,19 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
         || !session.canEditPage(pageId, token.current) || livePage()?.page?.background.kind !== 'pdf'
         || mode.mode !== 'ink' || mode.tool !== 'select') return false;
       const id = session.beginAnnotationDraft(pageId, token.current, { kind: 'create-highlight', seed });
-      if (id) settings.setAnnotationMode('annotation-select'); return !!id;
+      if (!id) return false;
+      // Saved at once: a tap on it while reading opens colour, memo and delete. A failed save opens the editor.
+      setSavingAtOnce(id);
+      saveDraft(id, () => setSavingAtOnce(null), () => { setSavingAtOnce(null); beginAnnotationMode(); });
+      return true;
     },
     change(id, patch) { return currentOwner() && !annotationFlight.current && session.updateAnnotationDraft(pageId, token.current, id, patch); },
     cancel(id) {
       if (!liveOwner() || annotationFlight.current) return false;
       const canceled = session.cancelAnnotationDraft(pageId, token.current, id);
-      if (canceled) settings.setAnnotationMode('annotation-select'); return canceled;
+      if (canceled) endAnnotationMode(); return canceled;
     },
-    commit(id) {
-      if (!currentOwner() || annotationFlight.current) return;
-      annotationFlight.current = true; setAnnotationBusy(true); setError('');
-      void session.commitAnnotationDraft(pageId, token.current, id, currentOwner).then(result => {
-        if (liveOwner() && result.status === 'refused') setError('注釈を保存できません。入力内容を保持しています。');
-      }).catch(() => { if (liveOwner()) setError('注釈を保存できません。入力内容を保持しています。'); })
-        .finally(() => {
-          annotationFlight.current = false;
-          if (lifetime.current.active && lifetime.current.generation === generation) setAnnotationBusy(false);
-        });
-    },
+    commit(id) { saveDraft(id, endAnnotationMode, () => {}); },
     beginGesture() {
       if (!currentOwner() || annotationGesture.current || annotationFlight.current) return null;
       const draft = session.getSnapshot().surfaces[pageId]?.annotationDraft;
@@ -253,7 +270,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
       session.setInput(pageId, token.current, 'idle');
       if (!point) return false;
       const created = session.beginAnnotationDraft(pageId, token.current, { kind: 'create-sticky', anchor: point });
-      if (created) settings.setAnnotationMode('annotation-select'); return !!created;
+      if (created) beginAnnotationMode(); return !!created;
     },
     canReposition() {
       const draft = session.getSnapshot().surfaces[pageId]?.annotationDraft;

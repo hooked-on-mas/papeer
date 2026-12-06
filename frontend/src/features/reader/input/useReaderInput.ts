@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { READER_SCROLL_INTENT, readerShortcutCommand, type ReaderCommandPort } from "../navigation/readerCommands";
 import { createReaderWheelPager, horizontalEdges, keyTarget, onScreen, paneEdges, readerKeyAction, readerOwnsKey, type KeyPlace } from "../navigation/pageTurn";
-import { continuousZoom, pinchLevel, pinchStart } from "../zoomLevels";
+import { continuousZoom, pinchLevel, pinchStart, wheelZoomFactor } from "../zoomLevels";
 import { isImeKey } from "@/lib/imeKeys";
 import { routeReaderSelectionKey, type ReaderSelectionKeyPort } from './readerSelectionKeys';
 import type { CanonicalManagedInputBundle } from './canonicalManagedInput';
@@ -95,7 +95,7 @@ export function useReaderInput({ rootRef, panes, wheelTurns, resetKey, commands,
         e.preventDefault();
         if (gestureStart !== null) return; // The pinch's gesture events zoom already.
         if (state.actualZoom !== undefined && state.minimumZoom !== undefined && state.actualZoom > 0 && state.minimumZoom > 0) {
-          const value = continuousZoom(state.actualZoom, Math.exp(-dy / 100), state.minimumZoom);
+          const value = continuousZoom(state.actualZoom, wheelZoomFactor(dy), state.minimumZoom);
           if (value !== state.actualZoom) commandPort.dispatch({ type: 'zoom', value, anchor: { x: e.clientX, y: e.clientY } });
           return;
         }

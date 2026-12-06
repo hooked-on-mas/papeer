@@ -9,8 +9,8 @@ import { appendAllowsFocusChange } from '../../notes/append/appendAllowsFocusCha
 import { AnnotationAppendHandoff } from './AnnotationAppendHandoff';
 
 /** One scope-owned read model and one durable export request across all document switches. */
-export function AnnotationBrowserConnection({ binding, navigation }: {
-  binding: LibraryScopeBinding; navigation: ContentNavigationSession;
+export function AnnotationBrowserConnection({ binding, navigation, onItemOpen }: {
+  binding: LibraryScopeBinding; navigation: ContentNavigationSession; onItemOpen?(): void;
 }) {
   const browser = useMemo(() => binding.sessions.getAnnotationBrowser(), [binding.sessions]);
   const library = useMemo(() => binding.sessions.getLibrary(), [binding.sessions]);
@@ -55,7 +55,10 @@ export function AnnotationBrowserConnection({ binding, navigation }: {
     <AnnotationBrowserPanel session={browser} openLocation={location => {
       const current = library.getSnapshot();
       if (!current.ready || !current.selectedVersion) return Promise.resolve({ status: 'blocked' as const, reason: 'catalog-unavailable' });
-      return navigation.openAnnotation(location, current.heads.length > 1 ? current.selectedVersion : null);
+      return navigation.openAnnotation(location, current.heads.length > 1 ? current.selectedVersion : null).then(result => {
+        if (result.status !== 'blocked') onItemOpen?.();
+        return result;
+      });
     }}
       unavailableReason={!registry.ready || !registry.active ? '資料の準備ができていないため、注釈の移動と書き出しは利用できません。'
         : !catalog.ready || !catalog.selectedVersion ? '資料一覧を確認できません。以前の結果を保持しています。資料一覧の版を確認するか、一覧を更新してください。' : undefined}

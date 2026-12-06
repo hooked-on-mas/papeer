@@ -25,7 +25,7 @@ async function saved(page: Page, id: string, count: number) {
   for (;;) {
     const value = await committed(page, id);
     if (value.edits.length === count && !value.pendingIntents && value.edits.every(edit => edit.receipt.durable && edit.history)) {
-      await page.getByRole('status').filter({ hasText: /^端末保存済み/ }).first().waitFor(); return value;
+      await page.getByRole('status').filter({ hasText: /^保存済み/ }).first().waitFor(); return value;
     }
     assert.ok(Date.now() < until, `expected ${count} exact durable operations with history`); await delay(50);
   }

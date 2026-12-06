@@ -46,7 +46,7 @@ export function LibraryTagEditor({ draft, busy, canApply, targetsAvailable, appl
         }} />
     </label>}
     <div className="flex justify-end gap-2 pt-2">
-      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>タグ編集を取り消す</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>キャンセル</Button>
       <Button type="submit" disabled={busy || !canApply || !targetsAvailable || (draft.mode === 'remove' ? !removing.length : draft.mode === 'add' && !lines.length)}>タグを適用</Button>
     </div>
   </form>;

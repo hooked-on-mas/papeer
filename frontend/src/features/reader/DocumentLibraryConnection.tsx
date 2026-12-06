@@ -18,6 +18,7 @@ import type { ReaderCommandPort } from './navigation/readerCommands';
 import { useReaderInput } from './input/useReaderInput';
 import type { CanonicalManagedInputBundle } from './input/canonicalManagedInput';
 import { useWorkspaceEditor, useWorkspaceFocusGuard } from '../workspace/WorkspaceCommandContext';
+import { useLocalOnlyLibrary } from '../workspace/LocalOnlyLibrary';
 import { appendAllowsFocusChange } from '../notes/append/appendAllowsFocusChange';
 import { useContentNavigation } from './navigation/ContentNavigationContext';
 import { resolveCitationLocation } from './navigation/citationLocation';
@@ -58,6 +59,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const [pdfSearchHit, setPdfSearchHit] = useState<import('./pdf/pdfTextSearch').PdfSearchHit | null>(null);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
+  const localOnly = useLocalOnlyLibrary();
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const settings = binding.inkSettings;
   const reposition = useRef<() => boolean>(() => false);
@@ -145,6 +147,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     ? displayedPage(referenceResolution.page, referenceResolution.target.pool) : null;
   const selectedIndex = pages.findIndex(value => value.id === reading.pageId);
   const displayedIndex = Math.max(0, selectedIndex);
+  // A refused command is about the page it was tried on.
+  useEffect(() => { setCommandError(''); }, [displayedIndex]);
   const navigationIds = reader.navigationPageIds;
   const navigationIndex = navigationIds.indexOf(reading.pageId);
   const canRetryFilter = reading.filterPending && reading.filterCandidateCount > 0;
@@ -307,8 +311,17 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (synchronizing.current) return synchronizing.current;
     const generation = lifetime.current.generation;
     const alive = () => lifetime.current.active && lifetime.current.generation === generation && binding.sessions.getSnapshot().active;
+    const countPending = async () => {
+      try {
+        const pending = await binding.repository.pendingRecords();
+        if (alive()) setPendingCount(pending.filter(record => record.batch.targetId === binding.documentId || record.publication?.content?.id === binding.documentId).length);
+      } catch { if (alive()) setPendingCount(null); }
+    };
     const work = Promise.resolve().then(async () => {
     if (!alive() || binding.replication.getSnapshot().suspended) return;
+    // Counted before sending too: the status then says "not sent" while it is sending, not only afterwards.
+    await countPending();
+    if (!alive()) return;
     try {
       await binding.replication.flush();
       if (!alive()) return;
@@ -319,14 +332,14 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       if (session.canNavigate() && !navigation?.getSnapshot().citation?.annotation) await session.refresh();
     } catch { /* Replication retains its error and durable outbox for retry. */ }
     if (!alive()) return;
-    try {
-      const pending = await binding.repository.pendingRecords();
-      if (alive()) setPendingCount(pending.filter(record => record.batch.targetId === binding.documentId || record.publication?.content?.id === binding.documentId).length);
-    } catch { if (alive()) setPendingCount(null); }
+    await countPending();
     });
     synchronizing.current = work;
     return work.finally(() => { if (synchronizing.current === work) synchronizing.current = undefined; });
   }, [binding, session, initialized, settings, navigation]);
+  // A count taken before a change says nothing about it.
+  const settled = state.phase === 'idle';
+  useEffect(() => { setPendingCount(null); }, [settled, state.document?.version]);
   useEffect(() => {
     let mounted = true;
     const generation = lifetime.current.generation;
@@ -358,6 +371,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     })();
     return () => { mounted = false; };
   }, [binding, session, loadAttempt]);
+  useEffect(() => {
+    // Reading leaves the select tool on, which draws nothing; a notebook opens ready to write.
+    const current = settings.getSnapshot();
+    if (!initialized || kind !== 'notebook' || current.mode !== 'ink' || current.tool !== 'select') return;
+    settings.setTool(current.lastPen);
+    const chosen = settings.getVersion();
+    // Reading comes back on leaving unless another tool was picked in the notebook.
+    return () => { if (settings.getVersion() === chosen) settings.setTool('select'); };
+  }, [initialized, kind, settings]);
   useEffect(() => {
     if (!registry.ready || !state.ready || state.phase !== 'idle' || state.inputActive) return;
     void synchronize();
@@ -429,8 +451,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     void session.retry().then(synchronize).catch(() => setLoadError('保存を再試行できませんでした。内容は保持しています。'));
   };
   const status = !state.ready ? '読み込み中…' : state.phase === 'saving' ? '保存中…'
-    : state.phase !== 'idle' ? '未保存の変更があります' : deleted ? 'この資料は削除されています（閲覧のみ）' : replication.suspended ? '端末保存済み・同期停止中（未送信の変更は保持されます）' : replication.error ? '端末保存済み・送信を再試行できます'
-      : pendingCount === null || replication.running ? '端末保存済み・送信状態を確認中' : pendingCount ? '端末保存済み・未送信' : '送信済み';
+    : state.phase !== 'idle' ? '未保存の変更があります' : deleted ? 'この資料は削除されています（閲覧のみ）' : replication.suspended ? (localOnly ? '保存済み' : '保存済み（同期は停止中）') : replication.error ? '保存済み・同期できませんでした（「同期」で再試行）'
+      : pendingCount === null ? '保存済み・同期を確認中' : pendingCount ? (replication.running ? '保存済み・同期中…' : '保存済み・同期待ち') : '保存・同期済み';
   const runDocumentChange = async (build: (document: DocumentSnapshot, batchId: string) => PageChange[], selectId?: string, report = true) => {
     if (!initialized || deleted || kind !== 'notebook' || !lifetime.current.active) return { status: 'refused', reason: 'notebook-unavailable' } as const;
     setCommandError('');
@@ -463,7 +485,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       || !binding.sessions.getSnapshot().active || !binding.sessions.isScopeWritable() || !stillCurrent() || deletedRef.current || nativeGestureActive.current
       || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current) || !append.canLeave()) return false;
     if (!session.getSnapshot().ready || !session.canNavigate()) {
-      setCommandError('入力を確定またはキャンセルし、保存を確認してから編集面を移動してください。'); return false;
+      setCommandError('入力を確定またはキャンセルし、保存を確認してから表示位置を変更してください。'); return false;
     }
     if (!stillCurrent() || !binding.sessions.isScopeWritable()) return false;
     setCommandError(''); return reader.setPlacement(target);
@@ -526,7 +548,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   };
   const copyPdfSelection = () => {
     const selected = readActivePdfSelection();
-    if (!selected) { setCommandError('「読む」でPDFの文章を選択してください。'); return; }
+    if (!selected) { setCommandError('先に本文の文章を選択してください。'); return; }
     const generation = lifetime.current.generation;
     const alive = () => lifetime.current.active && lifetime.current.generation === generation && pdfSelections.current.get(selected.surface) === selected.registration;
     void selected.registration.controller.copySelection().then(copied => {
@@ -540,7 +562,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     const refusal = (reason: string, failed: boolean) => { if (failed) highlightEvidence.current.refusal = reason; return failed; };
     if (!selected || refusal('deleted', deletedRef.current) || refusal('annotation-guard', !selectionOwners.current[selected.surface].annotation.canCreateHighlight()) || refusal('append-guard', !append.canLeave())) {
       highlightEvidence.current.stage = 'pre-capture-refused'; if (!selected) highlightEvidence.current.refusal = 'selection';
-      setCommandError('入力と保存を確認し、「読む」でPDFの文章を選択してください。'); return;
+      setCommandError(selected ? '入力や保存が終わってから、もう一度操作してください。' : '先に本文の文章を選択してください。'); return;
     }
     highlightEvidence.current.stage = 'capture';
     const result = captureCanonicalPdfHighlight({ range: selected.range, binding: selected.binding });
@@ -640,7 +662,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       return pageIndex >= 0 ? `${surface}・p.${pageIndex + 1}` : surface;
     })(),
     pin: () => {
-      if (!referenceCommandAllowed()) { setCommandError('入力や保存、接触の終了後に操作してください。'); return false; }
+      if (!referenceCommandAllowed()) { setCommandError('入力や保存が終わり、ペンや指を離してから操作してください。'); return false; }
       const active = reader.getSnapshot(), current = reader.resolvePage(active.activeSurface);
       if (!current) { setCommandError('現在のページを固定できません。'); return false; }
       const result = reader.pinCurrentReference(referenceTarget(active.activeSurface, current));
@@ -648,7 +670,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       setCommandError(''); return true;
     },
     clear: () => {
-      if (!referenceCommandAllowed()) { setCommandError('入力や保存、接触の終了後に操作してください。'); return false; }
+      if (!referenceCommandAllowed()) { setCommandError('入力や保存が終わり、ペンや指を離してから操作してください。'); return false; }
       const result = reader.clearReference();
       if (result.status === 'blocked') { setCommandError('固定を解除できません。'); return false; }
       setCommandError(''); return true;
@@ -777,6 +799,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     error: loadError || assetError || commandError || ink.error || (reading.error === 'reader-background-changed'
       ? '背景が変わったため、以前の位置への移動を停止しました。'
       : reading.error ? '表示位置を保存できません。再試行してください。' : '') || (state.error ? '書き込みを保存できません。内容を保持しています。再試行してください。' : ''), status,
+    errorDismissOnly: !loadError && !assetError && !!commandError,
     page, asset: asset.asset, assetError: asset.error, retryAsset,
     pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, zoom, editor: ink.editor, state,
     editable: ink.ready && !deleted && binding.sessions.isScopeWritable(), translationImport, rootRef, paneRef, referencePaneRef, landing, reportViewport, changeZoom,
@@ -790,6 +813,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canNavigate() && append.canLeave(), includeInk,
       changeIncludeInk: setIncludeInk, quoteSelection, startCapture,
       submit: id => { void append.submit(id); }, retry: () => { void append.retry(); },
+      // The new note belongs to this document, so it appears under it and in its 付属 panel.
+      createAndSubmit: input => { void append.createAndSubmit({ title: input.title, ownerId: binding.documentId }); },
+      defaultNoteTitle: `${title.replace(/\.pdf$/i, '')} のメモ`, suggestedNoteId: append.lastDestinationId(), sourceId: binding.documentId,
       cancel: () => { if (append.cancel()) append.dismiss(); }, dismiss: () => { append.dismiss(); },
       openTarget: () => {
         const request = append.getSnapshot();

@@ -13,6 +13,7 @@ import { TagChip } from '../../../components/ui/TagChip';
 import type { WorkspaceSelectionSession } from '../../workspace/WorkspaceSelectionSession';
 import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
 import { FileChooserHold } from '../../workspace/FileChooserHold';
+import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import type { LibraryCreateInput } from '../LibrarySession';
@@ -44,11 +45,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   useEffect(() => { library.query.setCorpus(corpus); }, [library, corpus]);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
+  const localOnly = useLocalOnlyLibrary();
+  const showSuspended = replication.suspended && !localOnly;
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
   const [createDraft, setCreateDraft] = useState<{ title: string; kind: LibraryCreateInput['kind'] } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(() => display.query.scope !== 'metadata' || display.query.tag !== ''
     || display.query.read !== 'all' || display.query.sort !== 'position' || display.query.descending);
   const [opening, setOpening] = useState(false);
+  // 本文も検索 widens one search only; clearing the words goes back to the quick name search.
+  const widened = useRef(false);
   const [renaming, setRenaming] = useState<{ itemId: string; title: string; expectedTitle: string } | null>(null);
   const [checked, setChecked] = useState<string[]>([]), [tagDraft, setTagDraft] = useState<LibraryTagDraft | null>(null);
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
@@ -85,7 +90,6 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const finishFile = (token: object) => chooser.current.end(token);
   const itemById = useMemo(() => new Map(state.items.map(item => [item.id, item])), [state.items]);
   const deletedItemById = useMemo(() => new Map(state.deletedItems.map(item => [item.id, item])), [state.deletedItems]);
-  const deletedContentById = useMemo(() => new Map(state.deletedContent.map(entry => [entry.itemId, entry])), [state.deletedContent]);
   const folderById = useMemo(() => new Map(state.folders.map(folder => [folder.id, folder])), [state.folders]);
   const folderCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -247,6 +251,40 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     const saved = await library.importPdf({ name: file.name, folderId, read: async () => new Uint8Array(await file.arrayBuffer()) });
     const id = library.getSnapshot().createdId; if (saved && id) await open(id);
   };
+  const importDropped = useRef<(files: File[]) => void>(() => {});
+  importDropped.current = files => {
+    if (!canEdit || formOpen) return;
+    const folderId = selectedFolder?.id ?? null;
+    revealFolder(folderId);
+    void (async () => {
+      let last: string | null = null;
+      for (const file of files) {
+        if (!await library.importPdf({ name: file.name, folderId, read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
+        last = library.getSnapshot().createdId ?? last;
+      }
+      if (last) await open(last);
+    })();
+  };
+  // A PDF dropped anywhere on the window is imported. Without the handlers a browser leaves the app to show a dropped file.
+  useEffect(() => {
+    const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
+    const over = (event: DragEvent) => { if (carriesFiles(event)) event.preventDefault(); };
+    const take = (event: DragEvent) => {
+      const pdfs = [...event.dataTransfer?.files ?? []].filter(file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+      if (!pdfs.length) return;
+      // Ahead of the text editor, which would insert the file's bytes.
+      event.preventDefault(); event.stopPropagation();
+      importDropped.current(pdfs);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', take, true);
+    window.addEventListener('drop', over);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', take, true);
+      window.removeEventListener('drop', over);
+    };
+  }, []);
   const editTags = (mode: LibraryTagDraft['mode'], ids: string[]) => {
     const targets = state.items.filter(item => ids.includes(item.id));
     const existing = [...new Set(targets.flatMap(item => item.tags))], text = mode === 'replace' ? existing.join('\n') : '';
@@ -309,7 +347,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     [state.items, display.query.tag],
   );
 
-  const showCreatedBanner = !!state.createdId && state.createdId !== selected.documentId;
+  const setSearchText = (text: string) => {
+    const restore = !text && widened.current;
+    if (restore) widened.current = false;
+    void library.query.setQuery(restore ? { text, scope: 'metadata' } : { text });
+  };
+  // Once the new item has been opened, leaving it again does not bring the announcement back.
+  const [openedCreatedId, setOpenedCreatedId] = useState<string | null>(null);
+  if (state.createdId && state.createdId === selected.documentId && openedCreatedId !== state.createdId) setOpenedCreatedId(state.createdId);
+  const showCreatedBanner = !!state.createdId && state.createdId !== selected.documentId && state.createdId !== openedCreatedId;
   return <section aria-label="資料一覧" className="flex h-full min-h-0 flex-col" onKeyDown={event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey
       || (event.target as Element).closest('input:not([type="checkbox"]),textarea,select,[contenteditable="true"]')) return;
@@ -337,12 +383,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input type="search" aria-label="資料の検索語" placeholder="資料を検索…" maxLength={1000} value={display.query.text}
-            className="h-7 pl-7 pr-6 text-xs"
-            onChange={event => { void library.query.setQuery({ text: event.target.value }); }} />
+            className="h-7 pl-7 pr-6 text-xs [&::-webkit-search-cancel-button]:appearance-none"
+            onChange={event => { setSearchText(event.target.value); }} />
           {display.query.text && (
             <button type="button" aria-label="検索語をクリア"
               className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              onClick={() => { void library.query.setQuery({ text: '' }); }}>
+              onClick={() => { setSearchText(''); }}>
               <X className="size-3" />
             </button>
           )}
@@ -357,8 +403,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         <label className="col-span-2 space-y-1">
           <span className="text-muted-foreground">検索範囲</span>
           <NativeSelect aria-label="資料の検索範囲" className="h-7 text-xs" value={display.query.scope}
-            onChange={event => { void library.query.setQuery({ scope: event.target.value as LibraryQuery['scope'] }); }}>
-            <option value="metadata">名前・タグ・書誌情報</option><option value="content">保存済み本文</option><option value="all">情報と保存済み本文</option>
+            onChange={event => { widened.current = false; void library.query.setQuery({ scope: event.target.value as LibraryQuery['scope'] }); }}>
+            <option value="metadata">名前・タグ・書誌情報</option><option value="content">保存済み本文</option><option value="all">すべて（名前・タグ・本文）</option>
           </NativeSelect>
         </label>
         <label className="space-y-1">
@@ -380,7 +426,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           <span className="text-muted-foreground">並び順</span>
           <NativeSelect aria-label="資料の並び順" className="h-7 text-xs" value={display.query.sort}
             onChange={event => { void library.query.setQuery({ sort: event.target.value as LibraryQuery['sort'] }); }}>
-            <option value="position">保存した順序</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option>
+            <option value="position">手動の並び順</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option>
           </NativeSelect>
         </label>
         <div className="flex items-end justify-between gap-2 pb-1">
@@ -393,14 +439,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </div>}
     </div>
 
-    <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1 text-xs">
-      <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen}
+    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
+      <Button type="button" variant="outline" size="xs" aria-label="ノート作成" title="ノートを作成" disabled={!canEdit || formOpen}
         onClick={() => { setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>
-        <Plus className="size-3.5" />新規
+        <Plus className="size-3.5" />ノート
       </Button>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="PDFを取り込む" title="PDFを取り込む"
+      <Button type="button" variant="outline" size="xs" aria-label="PDF取込" title="PDFを取り込む"
         disabled={!canEdit || formOpen} onClick={() => chooseFile(pdfInput.current)}>
-        <FilePlus2 className="size-3.5" />
+        PDF取込
       </Button>
       <Button type="button" variant="ghost" size="icon-xs" aria-label="フォルダーを作成" title="フォルダーを作成"
         disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: selectedFolder?.id ?? null })}>
@@ -415,7 +461,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           disabled={!canEdit || formOpen || !state.canRedo} onClick={() => { void library.redo(); }}>
           <Redo2 className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="一覧を更新" title="一覧を更新"
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={localOnly ? '一覧を更新' : '同期'} title={localOnly ? '一覧を更新' : '同期して一覧を更新'}
           disabled={!enabled || state.busy} onClick={() => {
             const sync = replication.suspended ? Promise.resolve() : binding.replication.flush().catch(() => undefined);
             void sync.then(() => library.refresh()).then(() => library.query.retry());
@@ -434,7 +480,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
               setFocusedKey(canonicalItemKey(selected.documentId)); setFocusRequest(value => value + 1);
             }}>表示中の資料を一覧で表示</DropdownMenuItem>
             <DropdownMenuItem disabled={!enabled || state.busy || formOpen || !visibleIds.size} onClick={() => setChecked([...visibleIds])}>すべて選択</DropdownMenuItem>
-            <DropdownMenuItem disabled={formOpen} onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>未分類を選択</DropdownMenuItem>
+            <DropdownMenuItem disabled={formOpen} onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>フォルダーの選択を解除</DropdownMenuItem>
             {checkedIds.length > 0 && <DropdownMenuItem disabled={formOpen} onClick={() => setChecked([])}>選択を解除</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -444,7 +490,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     {selectedFolder && (
       <div className="flex shrink-0 items-center justify-between border-b bg-muted/40 px-2.5 py-1 text-[0.75rem] text-muted-foreground">
         <span className="truncate">選択中: {selectedFolder.title}</span>
-        <button type="button" className="shrink-0 rounded px-1 hover:bg-muted hover:text-foreground" onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>未分類へ</button>
+        <button type="button" className="shrink-0 rounded px-1 hover:bg-muted hover:text-foreground" onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>選択を解除</button>
       </div>
     )}
 
@@ -471,14 +517,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </div>
     )}
 
-    {((!state.ready && !state.error) || state.busy || replication.running || replication.suspended || (!!replication.error && !replication.suspended)
-      || state.error || display.preferenceError || display.loading || display.flat || display.query.scope !== 'metadata'
+    {/* A running sync is shown by the spinning refresh button only: it repeats every few seconds, and a line here would move the list each time. */}
+    {((!state.ready && !state.error) || state.busy || showSuspended || (!!replication.error && !replication.suspended)
+      || state.error || display.preferenceError || display.loading || display.flat || display.query.scope !== 'metadata' && display.query.text
       || display.missingIds.length > 0 || display.partialIds.length > 0 || display.unsupportedIds.length > 0 || display.error || state.pendingId
       || (state.attachment && !state.pendingId) || showCreatedBanner || state.heads.length > 1 || library.canDiscardRejectedResolution()) && (
       <div className="shrink-0 space-y-1.5 border-b px-2.5 py-1.5 text-xs">
         {(!state.ready && !state.error || state.busy) && <p role="status" className="text-muted-foreground">資料を確認しています…</p>}
-        {replication.running && <p role="status" className="text-muted-foreground">同期中…</p>}
-        {replication.suspended && <p role="status" className="text-muted-foreground">同期停止中（未送信の変更は保持されます）</p>}
+        {showSuspended && <p role="status" className="text-muted-foreground">同期停止中（未送信の変更は保持されます）</p>}
         {replication.error && !replication.suspended && <p role="alert" className="text-destructive">同期を確認できませんでした。一覧を更新して再試行できます。</p>}
         {state.error && <p role="alert" className="text-destructive">{state.pendingId
           ? state.pendingKind === 'create' ? '作成の完了を確認できません。同じ操作を再試行できます。' : '変更の完了を確認できません。同じ操作を再試行できます。'
@@ -507,9 +553,13 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         {display.preferenceError && <p role="alert" className="text-destructive">検索条件を保存または復元できません。条件を確認してください。 <Button type="button" variant="link" size="xs" onClick={() => { void library.query.retryPreference(); }}>検索条件を再試行</Button></p>}
         {display.loading && <p role="status" className="text-muted-foreground">保存済み本文を検索しています…</p>}
         {display.flat && !display.loading && <p role="status" className="text-muted-foreground">{display.ids.length}件の資料が一致</p>}
-        {display.query.scope !== 'metadata' && <p className="text-muted-foreground">保存済みのMarkdown・PDF原文／訳文・注釈を対象にします。競合する版を含みます。未保存の入力・OCR・画像の文字は含みません。</p>}
+        {display.query.scope === 'metadata' && display.query.text && !display.loading && <p className="text-muted-foreground">
+          名前・タグ・書誌情報を検索しています。<Button type="button" variant="link" size="xs" className="h-auto px-0"
+            onClick={() => { widened.current = true; void library.query.setQuery({ scope: 'all' }); }}>本文も検索</Button>
+        </p>}
+        {display.query.scope !== 'metadata' && display.query.text && <p className="text-muted-foreground">保存済みの本文と注釈を検索します（画像内の文字は対象外）。</p>}
         {(display.missingIds.length > 0 || display.partialIds.length > 0 || display.unsupportedIds.length > 0) && <p role="status" className="text-muted-foreground">
-          本文の未取得 {display.missingIds.length}件、一部のみ取得 {display.partialIds.length}件、未対応の添付 {display.unsupportedIds.length}件。取得できた範囲の結果です。
+          本文を読み込めていない資料 {display.missingIds.length}件、一部だけ読み込めた資料 {display.partialIds.length}件、検索できない添付 {display.unsupportedIds.length}件があります。読み込めた範囲の結果です。
         </p>}
         {display.error && <p role="alert" className="text-destructive">本文を取得できませんでした。一覧を更新して再試行できます。</p>}
         {showCreatedBanner && <p role="status" className="flex items-center justify-between gap-2 text-muted-foreground">
@@ -534,6 +584,20 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </div>
     )}
 
+    {state.ready && state.selectedVersion && !state.items.length && (
+      <div className="shrink-0 space-y-2 px-3 py-5 text-center text-xs">
+        <p className="text-muted-foreground">資料はまだありません。</p>
+        <div className="flex flex-col gap-1.5">
+          <Button type="button" size="sm" disabled={!canEdit || formOpen} onClick={() => chooseFile(pdfInput.current)}>
+            <FilePlus2 className="size-3.5" />最初のPDFを取り込む
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={!canEdit || formOpen}
+            onClick={() => { setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>
+            <Plus className="size-3.5" />最初のノートを作成
+          </Button>
+        </div>
+      </div>
+    )}
     <LibraryHierarchy rows={rows} focusedKey={focusedKey} focusRequest={focusRequest} selectedFolderId={selectedFolder?.id ?? null}
       focus={setFocusedKey}
       toggle={(key, open) => setOpenKeys(values => { const next = new Set(values); if (open) next.add(key); else next.delete(key); return next; })}
@@ -580,7 +644,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-max min-w-44">
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { setSelectedFolderId(row.id); setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>このフォルダーに資料を作成</DropdownMenuItem>
+                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { setSelectedFolderId(row.id); setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>このフォルダーにノートを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: row.id })}>子フォルダーを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
                   const folder = folderById.get(row.id);
@@ -590,7 +654,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                   const folder = folderById.get(row.id);
                   if (folder) setFolderDraft({ mode: 'move-folder', id: folder.id, title: folder.title, parentId: folder.parentId });
                 }}>フォルダーを移動</DropdownMenuItem>
-                {actions.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>移動・並べ替え</DropdownMenuItem>}
+                {actions.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => {
                   const folder = folderById.get(row.id);
@@ -629,7 +693,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           typeof item.metadata.year === 'string' && item.metadata.year ? `(${item.metadata.year})` : '',
           typeof item.metadata.venue === 'string' ? item.metadata.venue : '',
         ].filter(Boolean).join(' ') : '';
-        const flatLocation = display.flat ? (item.ownerId ? `親資料: ${itemById.get(item.ownerId)?.title ?? ''}`
+        const flatLocation = display.flat ? (item.ownerId ? `元の資料: ${itemById.get(item.ownerId)?.title ?? ''}`
           : item.folderId ? `フォルダー: ${folderById.get(item.folderId)?.title ?? ''}` : '未分類') : '';
         return <LibraryPaperRowView level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
           className={isCurrent && !isChecked ? 'bg-accent/50' : ''}
@@ -684,9 +748,9 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                   <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'move-items', ids: [item.id], title: '', parentId: item.folderId })}>フォルダーへ移動</DropdownMenuItem>
                 </>}
                 {item.ownerId !== null && (item.kind === 'markdown' || item.kind === 'notebook') && (
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { revealFolder(itemById.get(item.ownerId!)?.folderId ?? null); void library.detachNotes([item.id]); }}>独立させる</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { revealFolder(itemById.get(item.ownerId!)?.folderId ?? null); void library.detachNotes([item.id]); }}>独立したノートにする</DropdownMenuItem>
                 )}
-                {actions?.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>移動・並べ替え</DropdownMenuItem>}
+                {actions?.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => setRelationDraft({ mode: 'delete', ids: [item.id], childNotes: 'detach' })}>削除</DropdownMenuItem>
               </DropdownMenuContent>
@@ -694,27 +758,18 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           } />;
       }} />
 
-    {state.ready && state.selectedVersion && !state.items.length && (
-      <p className="px-3 py-4 text-center text-xs text-muted-foreground">資料はありません。上部の「新規」またはPDF取込から追加できます。</p>
-    )}
 
     {state.deletedItems.length > 0 && <details className="shrink-0 border-t bg-muted/20 px-2.5 py-1.5 text-xs">
       <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">削除した資料（{state.deletedItems.length}件）</summary>
       <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
         {state.deletedItems.map(deletedItem => {
           const deletion = state.deletions.find(record => record.itemIds.includes(deletedItem.id));
-          const contentState = deletedContentById.get(deletedItem.id);
           const ownerTitle = deletedItem.ownerId ? (itemById.get(deletedItem.ownerId)?.title ?? deletedItemById.get(deletedItem.ownerId)?.title) : undefined;
           const ownerStillDeletedElsewhere = !!deletedItem.ownerId && !itemById.has(deletedItem.ownerId)
             && !(deletion?.itemIds.includes(deletedItem.ownerId));
           return <li key={deletedItem.id} className="space-y-1 rounded border bg-background p-1.5">
             <div className="truncate font-medium">{deletedItem.title}</div>
-            {ownerTitle && <div className="text-muted-foreground">親資料: {ownerTitle}</div>}
-            {contentState && <div className="text-muted-foreground">{contentState.state === 'unobserved'
-              ? '未確認の編集あり'
-              : contentState.state === 'waiting'
-                ? '編集履歴を確認待ち'
-                : '削除時点の版を確認済み'}</div>}
+            {ownerTitle && <div className="text-muted-foreground">元の資料: {ownerTitle}</div>}
             <div className="flex flex-wrap gap-1">
               <Button type="button" variant="outline" size="xs" disabled={!enabled || opening || selected.busy || formOpen}
                 aria-label={`削除された「${deletedItem.title}」の内容を確認`}
@@ -738,12 +793,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
 
     <Dialog open={!!createDraft} onOpenChange={open => { if (!open && !state.busy) { setCreateDraft(null); setSelectedOwnerId(null); } }}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader><DialogTitle>新しい資料を作成</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>新しいノートを作成</DialogTitle></DialogHeader>
         {createDraft && <form className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void create(); }}>
           <p className="text-xs text-muted-foreground">作成先: <span className="font-medium text-foreground">{selectedOwner ? `${selectedOwner.title}（付属）` : selectedFolder?.title ?? '未分類'}</span></p>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">新しい資料の名前</span>
-            <Input aria-label="新しい資料の名前" autoFocus value={createDraft.title} disabled={state.busy || !!state.pendingId || !!state.attachment}
+            <span className="text-xs font-medium text-muted-foreground">ノートの名前</span>
+            <Input aria-label="ノートの名前" autoFocus value={createDraft.title} disabled={state.busy || !!state.pendingId || !!state.attachment}
               onChange={event => {
                 const nextTitle = event.target.value;
                 scopeFormHeld.current = formOpen || opening || !!nextTitle.trim();
@@ -751,15 +806,23 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
               }} />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">資料の種類</span>
-            <NativeSelect aria-label="資料の種類" value={createDraft.kind} disabled={state.busy || !!state.pendingId}
+            <span className="text-xs font-medium text-muted-foreground">ノートの種類</span>
+            <NativeSelect aria-label="ノートの種類" value={createDraft.kind} disabled={state.busy || !!state.pendingId}
               onChange={event => { const nextKind = event.target.value as LibraryCreateInput['kind']; setCreateDraft(current => current ? { ...current, kind: nextKind } : null); }}>
               <option value="markdown">Markdownノート</option><option value="notebook">手書きノート</option>
             </NativeSelect>
           </label>
+          {/* The sidebar's copy of this is behind the dialog and cannot be reached while it is open. */}
+          {state.pendingKind === 'create' && state.error && <div className="space-y-2">
+            <p role="alert" className="text-xs text-destructive">作成の完了を確認できません。同じ操作を再試行できます。</p>
+            <div className="flex flex-wrap gap-1.5">
+              <Button type="button" variant="outline" size="xs" disabled={!enabled || state.busy} onClick={() => { void retry(); }}>作成を再試行</Button>
+              <Button type="button" variant="ghost" size="xs" disabled={!enabled || state.busy} onClick={() => { void cancelCreate(); }}>作成を取り消す</Button>
+            </div>
+          </div>}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" disabled={state.busy} onClick={() => { setCreateDraft(null); setSelectedOwnerId(null); }}>キャンセル</Button>
-            <Button type="submit" disabled={!canEdit || formOpen || !createDraft.title.trim()}>資料を作成</Button>
+            <Button type="submit" disabled={!canEdit || formOpen || !createDraft.title.trim()}>ノートを作成</Button>
           </div>
         </form>}
       </DialogContent>
@@ -778,7 +841,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
               disabled={state.busy || !!state.pendingId} onChange={event => setRenaming({ ...renaming, title: event.target.value })} />
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={state.busy || !!state.pendingId} onClick={() => setRenaming(null)}>改名を取り消す</Button>
+            <Button type="button" variant="outline" disabled={state.busy || !!state.pendingId} onClick={() => setRenaming(null)}>キャンセル</Button>
             <Button type="submit" disabled={!canEdit || !renaming.title.trim()}>名前を保存</Button>
           </div>
         </form>}
@@ -797,7 +860,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
 
     <Dialog open={!!folderDraft} onOpenChange={open => { if (!open && !state.busy && !state.pendingId) setFolderDraft(null); }}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader><DialogTitle>フォルダーの操作</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{{ create: 'フォルダーを作成', rename: 'フォルダー名を変更', 'move-items': '資料を移動', 'move-folder': 'フォルダーを移動', remove: 'フォルダーを削除' }[folderDraft?.mode ?? 'create']}</DialogTitle></DialogHeader>
         {folderDraft && <LibraryFolderEditor draft={folderDraft} folders={state.folders} targetsAvailable={folderTargetsAvailable} busy={state.busy || !!state.pendingId} canApply={canEdit}
           change={update => setFolderDraft(current => current ? update(current) : null)} save={() => { void saveFolder(); }} cancel={() => setFolderDraft(null)} />}
       </DialogContent>

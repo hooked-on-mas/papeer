@@ -23,20 +23,27 @@ function useBlockWebviewZoom(): void {
   }, []);
 }
 
+const LAST_LOCAL = 'papeer.last-library-local';
+// Only a convenience: without storage the app just starts at the list.
+const lastLocal = {
+  read() { try { const value = window.localStorage.getItem(LAST_LOCAL); return value === '1' ? true : value === '0' ? false : null; } catch { return null; } },
+  write(local: boolean) { try { window.localStorage.setItem(LAST_LOCAL, local ? '1' : '0'); } catch { /* start at the list */ } },
+};
+
 export function DesktopBootstrapApp({ host }: { host: DesktopBootstrapHost }) {
   useBlockWebviewZoom();
   const closeState = useSyncExternalStore(host.close.subscribe, host.close.getSnapshot, host.close.getSnapshot);
   return <div className="h-dvh w-full">
     <Suspense fallback={<p role="status">編集画面を起動しています…</p>}>
-      <BootstrapConnection session={host.session}
+      <BootstrapConnection session={host.session} lastLocal={lastLocal}
         renderDocument={binding => <DesktopDocumentLibrary binding={binding} />}
-        renderMarkdown={binding => <DesktopMarkdownLibrary binding={binding} />} />
+        renderMarkdown={(binding, embedded) => <DesktopMarkdownLibrary binding={binding} embedded={embedded} />} />
     </Suspense>
-    {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-50 flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+    {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
       <span>入力を確定または取り消し、保存を確認してから終了してください。</span>
       <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
     </div>}
-    {closeState === 'failed' && <div role="alert" className="fixed bottom-2 left-2 z-50 flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+    {closeState === 'failed' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
       <span>終了を完了できませんでした。もう一度お試しください。</span>
       <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
     </div>}

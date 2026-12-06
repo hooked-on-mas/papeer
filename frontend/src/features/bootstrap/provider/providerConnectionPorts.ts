@@ -1,6 +1,9 @@
 import type { ProviderInstalledLibrary, ProviderOwnerFacade, RemoteLibraryHandle } from '../bootstrapPorts.ts';
 import type { ScopeLeaveResult } from '../../reader/DocumentEditSessions.ts';
 
+/** Shown when the account behind an open Google Drive library is lost; the start screen words it its own way. */
+export const PROVIDER_LOST_MESSAGE = 'Googleとの接続が切れました。前と同じGoogleアカウントで再接続してください。編集中の内容は保持しています。';
+
 export type ProviderConnectionPhase = 'idle' | 'preloading' | 'connect-ready' | 'connecting' | 'choosing'
   | 'preparing' | 'executing' | 'opening' | 'ready' | 'disconnecting' | 'unavailable' | 'closed';
 

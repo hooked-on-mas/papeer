@@ -27,7 +27,7 @@ from sidecar.lifecycle import instance
 from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
 from sidecar.lifecycle.job_types import event_schemas
-from sidecar.routes import notes, edits, canonical_bootstrap, provider_owner, ai_jobs, attachments, item_links, notebooks, drive, cloud_drive, ink, ocr, papers, reading, research, discovery, settings, storage, system
+from sidecar.routes import notes, edits, canonical_bootstrap, provider_owner, ai, ai_jobs, attachments, item_links, notebooks, drive, cloud_drive, ink, ocr, papers, reading, research, discovery, settings, storage, system
 from sidecar.canonical_host import AuthorityError
 from sidecar.migrations import preparation, routes as maintenance_routes
 from sidecar.edit_schema import add_edit_schemas
@@ -246,7 +246,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (notes, edits, canonical_bootstrap, provider_owner, system, settings, papers, attachments, html_documents, item_links, notebooks, ai_jobs, reading, ink, drive, cloud_drive, storage, ocr, research, discovery):
+for module in (notes, edits, canonical_bootstrap, provider_owner, system, settings, papers, attachments, html_documents, item_links, notebooks, ai_jobs, ai, reading, ink, drive, cloud_drive, storage, ocr, research, discovery):
     app.include_router(module.router)
 app.include_router(system.public)
 app.include_router(maintenance_routes.router)

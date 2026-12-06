@@ -6,7 +6,8 @@ import { EditGraph } from '../../../runtime/edits/editGraph';
 import type { MarkdownEditSession, MarkdownEditState, MarkdownImagePort } from './MarkdownEditSession';
 import type { MarkdownConflictPort } from './MarkdownConflictPanel';
 import { useNoteAutosave } from '../useNoteAutosave';
-import { useWorkspaceEditor, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
+import { useWorkspaceEditor, useWorkspaceFocusBlocker, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
+import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import { useContentNavigation } from '../../reader/navigation/ContentNavigationContext';
 import { useLibraryItemDeleted, useLibraryItemTitle } from '../../library/useLibraryItemTitle';
 
@@ -17,6 +18,8 @@ export type MarkdownLibraryView = {
   session: MarkdownEditSession; state: MarkdownEditState;
   rootRef: RefObject<HTMLDivElement | null>; owner: symbol; editable: boolean; scopeWriteHeld: boolean; deleted?: boolean;
   placement: ReaderPlacement; heads: string[];
+  /** Shown beside another document; it never owns the workspace navigation or placement. */
+  embedded: boolean;
   resources: Pick<MarkdownImagePort, 'scope' | 'readResource'>; canAppendImage: boolean;
   moveEditor(placement: ReaderPlacement): Promise<boolean>;
   editText(text: string): void; flush(): Promise<void>;
@@ -25,22 +28,23 @@ export type MarkdownLibraryView = {
 };
 
 /** The canonical body authority is shared by both hosts; the view supplies no writer or storage. */
-export function MarkdownLibraryConnection({ binding, render }: {
-  binding: DocumentLibraryBinding; render(view: MarkdownLibraryView): ReactNode;
+export function MarkdownLibraryConnection({ binding, render, embedded = false }: {
+  binding: DocumentLibraryBinding; render(view: MarkdownLibraryView): ReactNode; embedded?: boolean;
 }) {
   assertDocumentLibraryBinding(binding);
   const scope = binding.repository.scope;
   return <MarkdownLibraryState key={JSON.stringify([scope.accountId, scope.libraryId, scope.epoch, binding.documentId])}
-    binding={binding} render={render} />;
+    binding={binding} render={render} embedded={embedded} />;
 }
 
-function MarkdownLibraryState({ binding, render }: {
-  binding: DocumentLibraryBinding; render(view: MarkdownLibraryView): ReactNode;
+function MarkdownLibraryState({ binding, render, embedded }: {
+  binding: DocumentLibraryBinding; render(view: MarkdownLibraryView): ReactNode; embedded: boolean;
 }) {
   const session = useMemo(() => binding.sessions.getMarkdown(binding.documentId), [binding]);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
+  const localOnly = useLocalOnlyLibrary();
   const reader = useMemo(() => new ReaderPlacementSession({ scope: binding.repository.scope, documentId: binding.documentId,
     persistence: binding.readerState, canMove: () => binding.sessions.getSnapshot().active && session.canLeave() }), [binding, session]);
   const reading = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot);
@@ -73,7 +77,7 @@ function MarkdownLibraryState({ binding, render }: {
   }, [session]);
   useLayoutEffect(() => { if (!state.editorOwner) session.acquireEditor(owner.current); }, [session, state.editorOwner]);
   useLayoutEffect(() => {
-    if (!navigation) return;
+    if (!navigation || embedded) return;
     const canClose = () => {
       const current = session.getSnapshot();
       const readOnlyUnready = !current.ready && !current.dirty && !current.saving && !current.imagePending && !current.imageSaving;
@@ -82,31 +86,40 @@ function MarkdownLibraryState({ binding, render }: {
     return navigation.registerCurrent(binding.documentId, { canClose, prepareClose: async () => {
       reader.flush(); if (session.getSnapshot().ready) await session.flush(); return canClose();
     } });
-  }, [navigation, binding.documentId, reader, session]);
+  }, [navigation, binding.documentId, reader, session, embedded]);
 
   const synchronize = useCallback(() => {
     if (!initialized || !lifetime.current.active || !binding.sessions.getSnapshot().active || !session.canLeave() || binding.replication.getSnapshot().suspended) return Promise.resolve();
     if (synchronizing.current) return synchronizing.current;
     const generation = lifetime.current.generation;
     const alive = () => lifetime.current.active && lifetime.current.generation === generation && binding.sessions.getSnapshot().active;
+    const countPending = async () => {
+      try {
+        const records = await binding.repository.pendingRecords();
+        if (alive()) setPendingCount(records.filter(record => record.batch.targetId === binding.documentId
+          || record.publication?.content?.id === binding.documentId).length);
+      } catch { if (alive()) setPendingCount(null); }
+    };
     const work = Promise.resolve().then(async () => {
       if (!alive() || binding.replication.getSnapshot().suspended) return;
+      // Counted before sending too: the status then says "not sent" while it is sending, not only afterwards.
+      await countPending();
+      if (!alive()) return;
       try {
         await binding.replication.flush();
         if (!alive()) return;
         if (session.canLeave()) await session.refresh();
       } catch { /* Replication keeps the durable outbox and exposes its own retryable error. */ }
       if (!alive()) return;
-      try {
-        const records = await binding.repository.pendingRecords();
-        if (alive()) setPendingCount(records.filter(record => record.batch.targetId === binding.documentId
-          || record.publication?.content?.id === binding.documentId).length);
-      } catch { if (alive()) setPendingCount(null); }
+      await countPending();
     });
     synchronizing.current = work;
     return work.finally(() => { if (synchronizing.current === work) synchronizing.current = undefined; });
   }, [binding, session, initialized]);
 
+  // A count taken before a change says nothing about it.
+  const settled = !state.dirty && !state.saving;
+  useEffect(() => { setPendingCount(null); }, [settled, state.accepted?.version]);
   useEffect(() => {
     let mounted = true;
     const generation = lifetime.current.generation;
@@ -158,13 +171,16 @@ function MarkdownLibraryState({ binding, render }: {
     const generation = lifetime.current.generation;
     await session.flush();
     if (!stillCurrent() || !lifetime.current.active || generation !== lifetime.current.generation || templateOpen.current || !binding.sessions.isScopeWritable()) return false;
-    if (!session.canLeave()) { setCommandError('保存を確認してから編集面を移動してください。'); return false; }
+    if (!session.canLeave()) { setCommandError('保存を確認してから表示位置を変更してください。'); return false; }
     if (!stillCurrent() || templateOpen.current || !binding.sessions.isScopeWritable()) return false;
     setCommandError(''); return reader.setPlacement(target);
   };
-  const workspaceMoveEditor = useWorkspaceEditor({ id: binding.documentId, kind: 'markdown' }, moveEditor);
-  useWorkspaceFocusGuard('reader', () => lifetime.current.active && binding.sessions.getSnapshot().active
-    && !templateOpen.current && !session.getSnapshot().imagePending && !session.getSnapshot().imageSaving);
+  const workspaceMoveEditor = useWorkspaceEditor({ id: binding.documentId, kind: 'markdown' }, moveEditor, !embedded);
+  const canChangeLayout = () => lifetime.current.active && binding.sessions.getSnapshot().active
+    && !templateOpen.current && !session.getSnapshot().imagePending && !session.getSnapshot().imageSaving;
+  // The main view is the one reader; an embedded note only holds layout changes while it must.
+  useWorkspaceFocusGuard('reader', canChangeLayout, undefined, !embedded);
+  useWorkspaceFocusBlocker(() => !embedded || canChangeLayout());
   const run = async (action: (alive: () => boolean) => Promise<unknown>): Promise<void> => {
     if (!initialized || !lifetime.current.active || !binding.sessions.getSnapshot().active) return;
     const generation = lifetime.current.generation;
@@ -174,8 +190,8 @@ function MarkdownLibraryState({ binding, render }: {
   const status = !initialized ? '読み込み中…' : state.imageSaving ? '画像を保存中…' : state.imagePending ? '追加する画像を保持しています'
     : state.saving ? '保存中…' : state.dirty ? '未保存の変更があります'
     : !state.ready ? '表示する版を選択してください' : !state.durable ? '端末の保存状態を確認してください' : deleted ? 'この資料は削除されています（閲覧のみ）'
-      : replication.suspended ? '端末保存済み・同期停止中（未送信の変更は保持されます）' : replication.error ? '端末保存済み・送信を再試行できます'
-      : pendingCount === null || replication.running ? '端末保存済み・送信状態を確認中' : pendingCount ? '端末保存済み・未送信' : '送信済み';
+      : replication.suspended ? (localOnly ? '保存済み' : '保存済み（同期は停止中）') : replication.error ? '保存済み・同期できませんでした（「同期」で再試行）'
+      : pendingCount === null ? '保存済み・同期を確認中' : pendingCount ? (replication.running ? '保存済み・同期中…' : '保存済み・同期待ち') : '保存・同期済み';
   const selectionRequired = !state.ready && state.heads.length > 1 && state.error.includes('markdown-head-selection-required');
   const bodyError = (!state.error && !state.imageProblem) || selectionRequired ? '' : !state.ready || state.editingBlocked
     ? 'ノートや下書きの保存データを確認できません。内容は保持しています。'
@@ -203,7 +219,7 @@ function MarkdownLibraryState({ binding, render }: {
     loading: !initialized || !registry.ready, error: loadError || commandError || bodyError || preferenceError || syncError, status, syncDisabled: replication.suspended,
     editable: initialized && !deleted && registry.active && binding.sessions.isScopeWritable() && state.ready && !state.editingBlocked && state.editorOwner === owner.current,
     scopeWriteHeld: !binding.sessions.isScopeWritable(),
-    deleted, placement: reading.placement, heads: state.heads, moveEditor: workspaceMoveEditor,
+    deleted, placement: embedded ? 'center' : reading.placement, embedded, heads: state.heads, moveEditor: workspaceMoveEditor,
     resources: binding.repository, canAppendImage: !deleted && session.canAppendImage(),
     editText: text => { if (initialized && !deleted && lifetime.current.active && binding.sessions.isScopeWritable()) session.editText(text, owner.current); }, flush,
     appendImage: async file => { if (deleted || !binding.sessions.isScopeWritable()) return; await run(async () => {

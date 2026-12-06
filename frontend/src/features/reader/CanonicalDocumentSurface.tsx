@@ -8,6 +8,7 @@ import { CanonicalPageAnnotations } from './annotations/CanonicalPageAnnotations
 import { CanonicalAnnotationLayer } from './annotations/CanonicalAnnotationLayer';
 import { useCanonicalAnnotationReadiness } from './annotations/useCanonicalAnnotationReadiness';
 import { useCanonicalPdfTextSelection } from './pdf/useCanonicalPdfTextSelection';
+import { PdfSelectionMenu } from './pdf/PdfSelectionMenu';
 import { hasPdfPointerContact } from './input/usePdfPointerInput';
 import { canonicalJson } from '../../runtime/edits/editModel';
 
@@ -32,7 +33,12 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
     readerRootRef: view.pdfSelection.readerRootRef, pageLabel: `${view.activeSurface === 'translated' ? '訳文' : '原文'} ${view.pageIndex + 1}ページの本文`,
     available: () => current.current.pdfSelection.paneRef === current.current.paneRef && current.current.pdfSelection.available(),
     hasContact: () => hasPdfPointerContact(current.current.rootRef.current),
-    isToolbarTarget: element => !!current.current.rootRef.current?.contains(element) && !!element.closest('[data-pdf-selection-command]') });
+    isToolbarTarget: element => !!current.current.rootRef.current?.contains(element) && !!element.closest('[data-pdf-selection-command]'),
+    menu: (placement, hide) => <PdfSelectionMenu placement={placement} hide={hide} commands={{
+      copy: view.pdfTextCommands.copy,
+      highlight: view.editable && view.annotation.available ? view.pdfTextCommands.highlight : null,
+      quote: view.noteAppend?.canBegin ? view.noteAppend.quoteSelection : null,
+    }} /> });
   const registered = useMemo(() => ({ readSelection: selection.readSelection, copySelection: selection.copySelection,
     clearSelection: selection.clearSelection, selectionKeyPort: selection.selectionKeyPort, readKeyEvidence: selection.readKeyEvidence }),
   [selection.readSelection, selection.copySelection, selection.clearSelection, selection.selectionKeyPort, selection.readKeyEvidence]);
@@ -72,6 +78,6 @@ function CanonicalPdfAnnotations({ view, ratio, ready }: { view: DocumentLibrary
       <div key={index} data-pdf-search-hit="" className="pointer-events-none absolute bg-yellow-400/40" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }} />)}
     {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
     {ready && view.editable && <InkOverlay key={page.id} editor={view.editor} aspectRatio={ratio} onCapture={view.capture} gestureReadRef={view.inkGestureRef} />}
-    {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} />}
+    {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} reading={view.editor.tool === 'select'} />}
   </>;
 }

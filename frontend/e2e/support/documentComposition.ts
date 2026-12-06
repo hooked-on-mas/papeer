@@ -372,12 +372,16 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
     markStartup(hostOf(page),'connect.before');
     await page.getByRole('button',{name:'Google Drive\u3092\u4f7f\u3046',exact:true}).click();markStartup(hostOf(page),'connect.drive-button-clicked');
     const authButton=page.getByRole('button',{name:'Google\u306b\u63a5\u7d9a',exact:true});
-    const connectedSignal=creating
-      ? page.getByLabel('\u65b0\u3057\u3044\u30af\u30e9\u30a6\u30c9\u30e9\u30a4\u30d6\u30e9\u30ea\u306e\u540d\u524d')
-      : page.getByRole('button',{name:'Drive\u306e\u4e00\u89a7\u3092\u66f4\u65b0',exact:true});
+    // Once connected the Drive list shows its refresh button; creating may be folded into one row.
+    const connectedSignal=page.getByRole('button',{name:'Drive\u306e\u4e00\u89a7\u3092\u66f4\u65b0',exact:true});
     await authButton.or(connectedSignal).first().waitFor({timeout:25_000});
     if(await authButton.isVisible())await authButton.click();
-    if(creating){await page.getByLabel('\u65b0\u3057\u3044\u30af\u30e9\u30a6\u30c9\u30e9\u30a4\u30d6\u30e9\u30ea\u306e\u540d\u524d').fill('Composition '+engine);await page.getByRole('button',{name:'\u30af\u30e9\u30a6\u30c9\u30e9\u30a4\u30d6\u30e9\u30ea\u3092\u4f5c\u6210',exact:true}).click();}
+    if(creating){
+      const drive=page.getByRole('region',{name:'Google Drive\u306e\u30e9\u30a4\u30d6\u30e9\u30ea',exact:true});
+      const name=drive.getByLabel('\u65b0\u3057\u3044\u30e9\u30a4\u30d6\u30e9\u30ea\u306e\u540d\u524d',{exact:true});
+      const unfold=drive.getByRole('button',{name:'\u65b0\u3057\u3044\u30e9\u30a4\u30d6\u30e9\u30ea\u3092\u4f5c\u6210',exact:true});
+      await name.or(unfold).first().waitFor({timeout:25_000});if(await unfold.isVisible())await unfold.click();
+      await name.fill('Composition '+engine);await drive.getByRole('button',{name:'\u4f5c\u6210',exact:true}).click();}
     else{await page.getByRole('button',{name:'Drive\u306e\u4e00\u89a7\u3092\u66f4\u65b0',exact:true}).click();await page.getByRole('button',{name:'Composition '+engine,exact:true}).click();}
     markStartup(hostOf(page),'connect.bootstrap-wait-start');
     await page.waitForFunction(()=>(window as unknown as {compositionBootstrapStatus():{state:{phase:string}}}).compositionBootstrapStatus().state.phase==='ready');

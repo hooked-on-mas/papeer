@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { BookOpen, FolderPlus, Loader2, RefreshCw, WifiOff } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowLeft, Cloud, HardDrive, Loader2, RefreshCw, WifiOff } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { Input } from '../../components/ui/input';
+import { LocalOnlyLibraryProvider } from '../workspace/LocalOnlyLibrary';
 import { LibraryContentConnection } from '../reader/LibraryContentConnection';
 import type { DocumentLibraryBinding } from '../reader/DocumentLibraryBinding';
 import type { BootstrapSession } from './BootstrapSession';
+import { LibraryRows, NewLibraryForm } from './LibraryRows.tsx';
 import { ProviderConnectionPanel } from './provider/ProviderConnectionPanel.tsx';
 import type { ProviderConnectionState } from './provider/providerConnectionPorts.ts';
 import { ProviderOfflinePanel } from './provider/ProviderOfflinePanel.tsx';
@@ -13,12 +14,17 @@ import type { ProviderOfflineState } from './provider/providerOfflinePorts.ts';
 
 
 /** The host owns the session lifetime, including final close. */
-export function BootstrapConnection({ session, renderDocument, renderMarkdown, topNotice, chooserFooter }: {
+export function BootstrapConnection({ session, renderDocument, renderMarkdown, topNotice, chooserFooter, lastLocal }: {
   session: BootstrapSession;
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
-  renderMarkdown(binding: DocumentLibraryBinding): ReactNode;
+  renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
   topNotice?: ReactNode;
   chooserFooter?: ReactNode;
+  /**
+   * Whether the library last opened here was the local one (null: none yet). Given, a launch goes straight
+   * back into a lone local library, or starts on the Google Drive side after a Drive library.
+   */
+  lastLocal?: { read(): boolean | null; write(local: boolean): void };
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const provider = session.getProviderConnection();
@@ -29,11 +35,12 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   const subscribeOffline = useCallback((listener: () => void) => offline ? offline.subscribe(listener) : () => {}, [offline]);
   const readOffline = useCallback((): ProviderOfflineState | null => offline?.getSnapshot() ?? null, [offline]);
   const offlineState = useSyncExternalStore(subscribeOffline, readOffline, readOffline);
-  const newLibraryTitleId = useId();
-  const [title, setTitle] = useState('');
   const [leaveError, setLeaveError] = useState(false);
   const [reconnectRequested, setReconnectRequested] = useState(false);
   const [offlineDialogOpen, setOfflineDialogOpen] = useState(false);
+  // Where the user is looking for a library. null: follow what is already going on, else ask.
+  const [choice, setChoice] = useState<Place | null>(() => (lastLocal?.read() === false || session.getProviderConnection()?.hasSaved()) && session.getProviderConnection() ? 'drive' : null);
+  const [offlineRequested, setOfflineRequested] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
   const runtime = session.getRetainedRuntime();
   const offlineRuntime = !!runtime && session.getRuntimeProviderOffline();
@@ -45,6 +52,9 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
     window.addEventListener('offline', update);
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   }, []);
+  // Kept after the network returns, so that a passphrase being typed does not vanish.
+  // Without a network Google Drive cannot connect; the passphrase is the way in.
+  useEffect(() => { if (!online) { setOfflineRequested(true); setChoice(current => current === 'local' ? current : null); } }, [online]);
 
   useEffect(() => {
     const resume = () => { void session.resumePage(); };
@@ -71,22 +81,49 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
 
   const retry = () => { void session.resumePage(); };
   const providerBlocks = (!!providerState && (providerState.busy || providerState.pendingGuard)) || (!!offlineState && (offlineState.busy || offlineState.pendingGuard));
+  const opened = runtime && state.phase === 'ready' ? session.getRuntimeStorageKind() : null;
+  useEffect(() => { if (opened) lastLocal?.write(opened === 'local'); }, [opened, lastLocal]);
+  // Decided once, at the first list of a launch, so that going back to the list stays there.
+  const reopenDecided = useRef(false);
+  const providerConnected = !!providerState?.connected;
+  useEffect(() => {
+    if (!lastLocal || reopenDecided.current || providerBlocks || (state.phase !== 'choosing' && state.phase !== 'setup-required')) return;
+    reopenDecided.current = true;
+    const libraries = state.discovery?.libraries ?? [], only = libraries.length === 1 ? libraries[0] : null;
+    if (only?.status === 'available' && !runtime && !state.creation && !state.discovery?.creations.length
+      && !providerConnected && lastLocal.read() === true) {
+      // The listing is still finishing here, and the session ignores a request made meanwhile.
+      window.setTimeout(() => { void session.openLibrary(only.handle); });
+    }
+  }, [lastLocal, providerBlocks, providerConnected, runtime, session, state]);
   const retainedProviderRecovery = !!runtime && state.locked && session.getRuntimeStorageKind() === 'google-drive';
   const reconnectBlocked = !!providerState && (providerState.busy || providerState.pendingGuard) || !!offlineState?.busy || !!offlineState?.pendingGuard && !retainedProviderRecovery;
-  const create = (event: FormEvent) => { event.preventDefault(); if (!providerBlocks && title.trim()) void session.createLibrary(title); };
-  const leave = () => { setLeaveError(false); setOfflineDialogOpen(false); void session.returnToChooser().then(result => setLeaveError(result.status !== 'allowed')); };
+  const create = (title: string) => { if (!providerBlocks) void session.createLibrary(title); };
+  const leave = () => { setLeaveError(false); setOfflineDialogOpen(false); setChoice(session.getRuntimeStorageKind() === 'local' ? 'local' : 'drive'); void session.returnToChooser().then(result => setLeaveError(result.status !== 'allowed')); };
   const busy = state.phase === 'checking' || state.phase === 'opening' || state.phase === 'creating';
   const creation = state.creation;
   const otherCreations = state.discovery?.creations.filter(item => item.requestId !== creation?.requestId) ?? [];
+  const startLocal = () => { setChoice('local'); void session.provisionLocal(); };
   const storageKind = session.getRuntimeStorageKind();
   const canManageOffline = !!offline && !!offlineState && offlineState.phase !== 'unavailable' && storageKind === 'google-drive';
   const offlineDialogForced = !!offlineState && (offlineState.busy || offlineState.outcome === 'unknown' || offlineState.revocation === 'unknown');
   const offlineDialogVisible = !!runtime && !state.locked && state.phase === 'ready' && canManageOffline
     && (offlineDialogOpen || offlineDialogForced);
   const showChooserOffline = !!offline && !!offlineState && offlineState.phase !== 'unavailable';
-  const expandChooserOffline = !online || offlineState?.phase === 'unlocked' || (offlineState?.choices.length ?? 0) > 0
+  const offlineWanted = offlineRequested || offlineState?.phase === 'unlocked' || (offlineState?.choices.length ?? 0) > 0
     || !!offlineState?.offlineActive || !!offlineState?.busy || !!offlineState?.error
     || offlineState?.outcome === 'unknown' || offlineState?.revocation === 'unknown' || offlineRuntime;
+  const driveActive = providerConnected || !!providerState?.busy || !!providerState?.pendingGuard || !!providerState?.request;
+  const picking = state.phase === 'setup-required' || state.phase === 'choosing';
+  // Without Google Drive on this host there is nothing to choose between.
+  const place: Place = !provider ? 'local' : choice
+    ?? (showChooserOffline && offlineWanted ? 'offline' : driveActive ? 'drive' : creation || otherCreations.length > 0 ? 'local' : 'menu');
+  // Outside the chooser the passphrase helps only a library already opened offline.
+  const showOffline = showChooserOffline && (picking ? place === 'offline'
+    : !!offlineState?.offlineActive || offlineState?.phase === 'unlocked' || !!offlineState?.busy || !!offlineState?.error);
+  const driveRecovery = state.phase === 'recovery-required' && storageKind === 'google-drive' && !!provider && !!providerState && !providerConnected;
+  const goTo = (next: Place) => { setOfflineRequested(next === 'offline'); setChoice(next); };
+  const localCount = state.discovery?.libraries.length ?? 0;
   const storageLabel = offlineRuntime
     ? 'Google Drive（オフライン）'
     : storageKind === 'google-drive'
@@ -95,7 +132,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   const offlineButton = canManageOffline ? (
     <Button type="button" variant="ghost" size="xs" className="mt-1 w-full justify-start gap-1.5 text-muted-foreground"
       onClick={() => setOfflineDialogOpen(true)}>
-      <WifiOff className="size-3.5 shrink-0" />オフライン利用…
+      <WifiOff className="size-3.5 shrink-0" />オフライン利用の設定
     </Button>
   ) : undefined;
 
@@ -113,16 +150,18 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               {!reconnectRequested && <Button type="button" variant="outline" size="xs" disabled={providerBlocks} onClick={() => setReconnectRequested(true)}>Googleへ再接続</Button>}
-              {canManageOffline && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOfflineDialogOpen(true)}>オフライン設定</Button>}
+              {canManageOffline && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOfflineDialogOpen(true)}>オフライン利用の設定</Button>}
             </div>
           </div>
-          {reconnectRequested && <ProviderConnectionPanel controller={provider} state={providerState} initiallyExpanded disabled={!!offlineState?.busy || !!offlineState?.pendingGuard} />}
+          {reconnectRequested && <ProviderConnectionPanel controller={provider} state={providerState} disabled={!!offlineState?.busy || !!offlineState?.pendingGuard} />}
         </div>
       )}
-      <LibraryContentConnection key={JSON.stringify([runtime.proof.scope.accountId, runtime.proof.scope.libraryId, runtime.proof.scope.epoch])}
-        binding={runtime.binding} navigation={runtime.navigation}
-        librarySwitcher={{ name: session.getRuntimeTitle(), label: storageLabel, onSwitch: leave, error: leaveError, extra: offlineButton }}
-        renderDocument={renderDocument} renderMarkdown={renderMarkdown} />
+      <LocalOnlyLibraryProvider value={storageKind === 'local' && !offlineRuntime}>
+        <LibraryContentConnection key={JSON.stringify([runtime.proof.scope.accountId, runtime.proof.scope.libraryId, runtime.proof.scope.epoch])}
+          binding={runtime.binding} navigation={runtime.navigation}
+          librarySwitcher={{ name: session.getRuntimeTitle(), label: storageLabel, onSwitch: leave, error: leaveError, extra: offlineButton }}
+          renderDocument={renderDocument} renderMarkdown={renderMarkdown} />
+      </LocalOnlyLibraryProvider>
       {canManageOffline && offline && offlineState && (
         <Dialog open={offlineDialogVisible} onOpenChange={open => { if (!open && !offlineDialogForced) setOfflineDialogOpen(false); }}>
           <DialogContent className="max-w-md">
@@ -151,71 +190,109 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
           <p className="text-sm text-muted-foreground">保存先の状態を確認してライブラリを開きます。</p>
           <Button type="button" className="w-full" onClick={retry}>保存先を確認</Button>
         </div>}
-        {state.phase === 'setup-required' && <div className="space-y-4">
+        {picking && place === 'menu' && <div className="space-y-3">
+          <h1 className="text-base font-semibold">ライブラリの保存先を選ぶ</h1>
           <div className="space-y-1">
-            <h1 className="text-base font-semibold">ライブラリを準備</h1>
-            <p className="text-sm text-muted-foreground">この端末にライブラリを保存する準備が必要です。</p>
+            <PlaceButton label="Google Driveを使う" title="Google Drive" icon={<Cloud className="size-5 shrink-0 text-primary" />} recommended
+              description="iPad と PC で同じライブラリを同期します。" onClick={() => goTo('drive')} />
+            {/* Only a saved Google Drive library can be opened without a network, so the way in sits under it. */}
+            {showChooserOffline && <div className="flex justify-end">
+              <Button type="button" variant="link" size="xs" className="h-auto px-1 py-0.5 text-muted-foreground" onClick={() => goTo('offline')}>
+                <WifiOff className="size-3" />オフラインで開く
+              </Button>
+            </div>}
           </div>
-          <Button type="button" className="w-full" disabled={providerBlocks} onClick={() => { void session.provisionLocal(); }}>この端末で使い始める</Button>
-          {provider && providerState && <ProviderConnectionPanel controller={provider} state={providerState} />}
+          <PlaceButton label={LOCAL_START_LABEL} title="この端末だけ" icon={<HardDrive className="size-5 shrink-0 text-muted-foreground" />}
+            description={`同期せず、この端末の中に保存します。${localCount ? `（ライブラリ ${localCount} 件）` : ''}`}
+            disabled={providerBlocks} onClick={state.phase === 'setup-required' ? startLocal : () => goTo('local')} />
         </div>}
-        {state.phase === 'recovery-required' && <div className="space-y-3">
+        {picking && provider && place !== 'menu' && <Button type="button" variant="ghost" size="sm" className="-ml-2 -mt-1 text-muted-foreground"
+          disabled={providerBlocks || busy} onClick={() => goTo('menu')}>
+          <ArrowLeft className="size-4" />保存先を選び直す
+        </Button>}
+        {picking && place === 'drive' && provider && providerState && <div className="space-y-3">
+          <h1 className="flex items-center gap-2 text-base font-semibold"><Cloud className="size-4 text-primary" />Google Drive のライブラリ</h1>
+          {/* Before setup, `error` only says why this device has no local library yet. */}
+          {state.phase === 'choosing' && state.error && <p role="alert" className={ERROR_BOX}>操作を完了できませんでした。再確認してください。</p>}
+          {online || providerConnected || !!providerState.request ? <ProviderConnectionPanel controller={provider} state={providerState} bare
+            disabled={!!creation && ['preparing', 'unknown', 'pending'].includes(creation.stage)} /> : <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">通信できないため、Google に接続できません。</p>
+            {showChooserOffline && <Button type="button" variant="outline" className="w-full" onClick={() => goTo('offline')}>
+              <WifiOff className="size-4" />オフラインで開く
+            </Button>}
+          </div>}
+        </div>}
+        {picking && place === 'offline' && <div className="space-y-3">
+          <h1 className="flex items-center gap-2 text-base font-semibold"><WifiOff className="size-4 text-muted-foreground" />オフラインで開く</h1>
+          {showOffline && <ProviderOfflinePanel controller={offline} state={offlineState} chooser disabled={busy || !!providerState?.busy} />}
+        </div>}
+        {state.phase === 'setup-required' && place === 'local' && <div className="space-y-4">
+          <div className="space-y-1">
+            <h1 className="text-base font-semibold">ライブラリを開く</h1>
+            <p className="text-sm text-muted-foreground">この端末にライブラリを保存して使い始めます。</p>
+          </div>
+          <Button type="button" className="w-full" disabled={providerBlocks} onClick={startLocal}>{LOCAL_START_LABEL}</Button>
+        </div>}
+        {driveRecovery && provider && providerState ? <div className="space-y-3">
+          <h1 className="text-base font-semibold">Google への再接続が必要です</h1>
+          <p className="text-sm text-muted-foreground">Google Drive との接続が切れたため、開いていたライブラリを止めています。編集中の内容と未送信の変更はこの端末に残っています。前と同じ Google アカウントで再接続すると、続きから使えます。</p>
+          {(!offlineRuntime || reconnectRequested) && <ProviderConnectionPanel controller={provider} state={providerState} bare reconnect />}
+        </div> : state.phase === 'recovery-required' && <div className="space-y-3">
           <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">保存先を確認できません。接続と保存データを確認してください。{state.error && <span data-recovery-detail className="mt-1 block break-all text-xs opacity-80">（詳細: {state.error.slice(0, 160)}）</span>}</p>
           <Button type="button" variant="outline" className="w-full" onClick={retry}>再確認</Button>
-          {provider && providerState && session.getRuntimeStorageKind() === 'google-drive' && (!offlineRuntime || reconnectRequested) &&
-            <ProviderConnectionPanel controller={provider} state={providerState} initiallyExpanded />}
+          {provider && providerState && storageKind === 'google-drive' && (!offlineRuntime || reconnectRequested) &&
+            <ProviderConnectionPanel controller={provider} state={providerState} />}
         </div>}
         {state.phase === 'closed' && <p className="text-sm text-muted-foreground">ライブラリを閉じました。</p>}
-        {state.phase === 'choosing' && <div className="space-y-4">
+        {state.phase === 'choosing' && place === 'local' && <section aria-label="この端末のライブラリ" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-base font-semibold">ライブラリを選択</h1>
+            <h1 className="flex items-center gap-2 text-base font-semibold">{provider && <HardDrive className="size-4 text-muted-foreground" />}{provider ? 'この端末のライブラリ' : 'ライブラリ'}</h1>
             <Button type="button" variant="ghost" size="icon-sm" title="一覧を更新" aria-label="一覧を更新" disabled={providerBlocks} onClick={() => { void session.refresh(); }}>
               <RefreshCw className="size-4" />
             </Button>
           </div>
-          {state.error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-sm text-destructive">操作を完了できませんでした。再確認してください。</p>}
-          {state.discovery?.libraries.length ? (
-            <ul className="space-y-1.5">{state.discovery.libraries.map((library, index) => <li key={index}>
-              {library.status === 'available' ? (
-                <Button type="button" variant="outline" className="h-auto w-full justify-start gap-2.5 px-3 py-2.5 text-left font-medium"
-                  disabled={providerBlocks || (!!creation && ['unknown', 'pending', 'preparing'].includes(creation.stage))}
-                  onClick={() => { void session.openLibrary(library.handle); }}>
-                  <BookOpen className="size-4 shrink-0 text-primary" />
-                  <span className="truncate">{library.title}</span>
-                </Button>
-              ) : (
-                <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{library.title}（確認が必要です）</div>
-              )}
-            </li>)}</ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">ライブラリはまだありません。下から新しく作成してください。</p>
+          {provider && <p className="text-xs text-muted-foreground">この端末の中だけに保存します。他の端末とは同期されません。</p>}
+          {state.error && <p role="alert" className={ERROR_BOX}>操作を完了できませんでした。再確認してください。</p>}
+          {state.discovery?.libraries.length ? <LibraryRows label="この端末のライブラリ一覧" rows={state.discovery.libraries.map((library, index) => ({
+            key: index, title: library.title, note: library.status === 'available' ? undefined : '確認が必要です',
+            disabled: providerBlocks || (!!creation && ['unknown', 'pending', 'preparing'].includes(creation.stage)),
+            onOpen: () => { void session.openLibrary(library.handle); },
+          }))} /> : creation || otherCreations.length > 0 ? null : (
+            <p className="text-sm text-muted-foreground">ライブラリはまだありません。</p>
           )}
           {creation && <CreationResult title={creation.title} stage={creation.stage} requestId={creation.requestId} session={session} disabled={providerBlocks} />}
           {otherCreations.map(item => <CreationResult key={item.requestId} title={item.title}
             stage={item.outcome.status === 'not-found' ? 'unknown' : item.outcome.status} requestId={item.requestId} session={session} disabled={providerBlocks} />)}
-          {!creation && otherCreations.length === 0 && state.discovery?.canCreateLibrary && (
-            <form onSubmit={create} className="space-y-2 border-t pt-3">
-              <div className="space-y-1.5">
-                <label htmlFor={newLibraryTitleId} className="block text-xs font-medium text-muted-foreground">
-                  新しいライブラリの名前
-                </label>
-                <div className="flex gap-2">
-                  <Input id={newLibraryTitleId} value={title} onChange={event => setTitle(event.target.value)} placeholder="例: 研究メモ" disabled={providerBlocks} required />
-                  <Button type="submit" disabled={providerBlocks || !title.trim()}>
-                    <FolderPlus className="size-4" />作成
-                  </Button>
-                </div>
-              </div>
-            </form>
-          )}
-          {provider && providerState && <ProviderConnectionPanel controller={provider} state={providerState}
-            disabled={!!creation && ['preparing', 'unknown', 'pending'].includes(creation.stage)} />}
-        </div>}
-        {showChooserOffline && <ProviderOfflinePanel controller={offline} state={offlineState} collapsible initiallyExpanded={expandChooserOffline} disabled={busy || !!providerState?.busy} />}
+          {!creation && otherCreations.length === 0 && state.discovery?.canCreateLibrary &&
+            <NewLibraryForm open={!state.discovery.libraries.length} disabled={providerBlocks} onCreate={create} />}
+        </section>}
+        {!picking && showOffline && <ProviderOfflinePanel controller={offline} state={offlineState} chooser disabled={busy || !!providerState?.busy} />}
         {chooserFooter}
       </div>
     </section>}
   </main>;
+}
+
+type Place = 'menu' | 'drive' | 'local' | 'offline';
+
+const LOCAL_START_LABEL = '同期せずこの端末だけで使う';
+const ERROR_BOX = 'rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-sm text-destructive';
+
+function PlaceButton({ label, title, description, icon, recommended = false, disabled, onClick }: {
+  label: string; title: string; description: string; icon: ReactNode; recommended?: boolean; disabled?: boolean; onClick(): void;
+}) {
+  const descriptionId = useId();
+  return <Button type="button" variant="outline" aria-label={label} aria-describedby={descriptionId} disabled={disabled} onClick={onClick}
+    className={`h-auto w-full justify-start gap-3 whitespace-normal px-3 py-3 text-left ${recommended ? 'border-primary/40 bg-primary/5' : ''}`}>
+    {icon}
+    <span className="min-w-0 space-y-0.5">
+      <span className="flex items-center gap-2 font-medium">
+        {title}
+        {recommended && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">おすすめ</span>}
+      </span>
+      <span id={descriptionId} className="block text-xs font-normal text-muted-foreground">{description}</span>
+    </span>
+  </Button>;
 }
 
 function CreationResult({ title, stage, requestId, session, disabled = false }: {
@@ -223,9 +300,9 @@ function CreationResult({ title, stage, requestId, session, disabled = false }: 
 }) {
   const terminal = stage === 'accepted' || stage === 'rejected';
   return <div role="status" className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
-    <p>{title}: {stage === 'accepted' ? '作成しました。一覧を更新してください。' : stage === 'rejected' ? '作成できませんでした。' : '作成状況を確認してください。'}</p>
+    <p>{title}: {stage === 'accepted' ? '作成しました。' : stage === 'rejected' ? '作成できませんでした。' : '作成状況を確認してください。'}</p>
     {terminal ? (
-      <Button type="button" size="sm" disabled={disabled} onClick={() => { void session.recoverCreation(requestId).then(() => session.acknowledgeCreation(requestId)).then(() => session.refresh()); }}>確認しました</Button>
+      <Button type="button" size="sm" disabled={disabled} onClick={() => { void session.recoverCreation(requestId).then(() => session.acknowledgeCreation(requestId)).then(() => session.refresh()); }}>{stage === 'accepted' ? '一覧に表示' : '確認しました'}</Button>
     ) : (
       <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => { void session.recoverCreation(requestId); }}>作成状況を再確認</Button>
     )}

@@ -53,7 +53,7 @@ export function LibraryFolderEditor({ draft, folders, targetsAvailable = true, b
     {draft.mode === 'move-items' && <p className="text-sm text-muted-foreground">{draft.ids?.length ?? 0}件の資料を移動します。</p>}
     {!valid && <p role="alert" className="text-xs text-destructive">移動先や対象のフォルダー・資料を確認してください。入力は保持しています。</p>}
     <div className="flex justify-end gap-2 pt-2">
-      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>フォルダー操作を取り消す</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>キャンセル</Button>
       <Button type="submit" variant={draft.mode === 'remove' ? 'destructive' : 'default'} disabled={busy || !canApply || !valid || naming && !draft.title.trim()}>
         {naming ? 'フォルダーを保存' : moving ? '移動する' : '内容を残して削除'}
       </Button>

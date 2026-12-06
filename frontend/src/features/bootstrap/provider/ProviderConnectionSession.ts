@@ -2,6 +2,7 @@ import { pyStrip } from '../../../lib/pyWhitespace.ts';
 import { EDIT_LIMITS } from '../../../runtime/edits/contracts.ts';
 import type { ProviderGrant, ProviderOperationOutcome, ProviderOwnerFacade, ProviderRecoveryRequest, RemoteLibraryHandle } from '../bootstrapPorts.ts';
 import type { ScopeLeaveResult } from '../../reader/DocumentEditSessions.ts';
+import { PROVIDER_LOST_MESSAGE } from './providerConnectionPorts.ts';
 import type { ProviderConnectionBridge, ProviderConnectionController, ProviderConnectionPhase, ProviderConnectionState, ProviderRequestView } from './providerConnectionPorts.ts';
 
 type Frame = { signal: AbortSignal; alive(): boolean };
@@ -41,12 +42,14 @@ export class ProviderConnectionSession implements ProviderConnectionController {
   private wasLocked = false;
   private autoReconnectAttempted = false;
   private accountChoice = false;
+  private hadDrive = false;
   private view: View = { phase: 'idle', connected: false, choices: [], request: null, error: '' };
   private state!: ProviderConnectionState;
 
   constructor(bridge: ProviderConnectionBridge) {
     this.bridge = bridge;
     this.wasLocked = !!bridge.retained()?.locked;
+    this.hadDrive = bridge.retained()?.kind === 'google-drive';
     this.publish();
     this.unsubscribe = bridge.subscribe(() => {
       const retained = bridge.retained(), locked = !!retained?.locked;
@@ -54,6 +57,9 @@ export class ProviderConnectionSession implements ProviderConnectionController {
         this.providerLost();
       }
       this.wasLocked = locked;
+      const leftDrive = this.hadDrive && retained?.kind !== 'google-drive';
+      this.hadDrive = retained?.kind === 'google-drive';
+      if (leftDrive) this.afterLeave();
       this.publish();
     });
   }
@@ -82,6 +88,17 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     this.state = next;
     this.listeners.forEach(listener => listener());
   }
+  /**
+   * Back at the list after closing a Drive library: its finished request is history, and the list
+   * may predate the library itself (one just created). A request still settling stays shown.
+   */
+  private afterLeave(): void {
+    const fixed = this.fixed;
+    if (fixed && this.view.request?.status === 'accepted' && !this.backlog.some(request => request.requestId === fixed.requestId)) {
+      this.fixed = null; this.view = { ...this.view, request: null };
+    }
+    if (this.view.connected) queueMicrotask(() => { void this.refresh(); });
+  }
   private invalidate(): void { this.generation++; this.controller.abort(); this.controller = new AbortController(); }
   private providerLost = (): void => {
     if (this.closed || this.retiringGrant || (this.view.phase === 'connecting' && !this.grant)) return;
@@ -89,7 +106,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     this.invalidate(); this.grant = null;
     if (this.view.request && unsettled(this.view.request.status)) this.requestStatus('unknown');
     this.publish({ connected: false, choices: [], phase: this.configured ? 'connect-ready' : 'unavailable',
-      error: '編集前のGoogleアカウントで再接続してください。保存途中の内容は保持しています。' });
+      error: PROVIDER_LOST_MESSAGE });
   };
   private operate<T>(phase: ProviderConnectionPhase, body: (frame: Frame) => Promise<T>, fallback: T, duringClose = false): Promise<T> | null {
     if (this.closed || (this.closing && !duringClose) || this.flight || this.reserved) return null;

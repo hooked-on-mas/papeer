@@ -8,15 +8,16 @@ import { isListening, SIDECAR_PORT, waitFor } from '../lib/processes.ts';
 scenario('実際の終了要求は保存結果不明を保護し、再試行後に終了する', { seed: false, guardExit: false, timeout: 300_000 }, async (app, t) => {
   const { page } = app;
   t.diagnostic('phase: ordinary startup and isolated Library creation');
-  await page.getByRole('button', { name: 'この端末で使い始める', exact: true }).click();
+  await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill('P1 close library');
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByText('P1 close library: 作成しました。一覧を更新してください。', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '確認しました', exact: true }).click();
+  await page.getByText('P1 close library: 作成しました。', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
   await page.getByRole('button', { name: 'P1 close library', exact: true }).click();
-  await page.getByLabel('新しい資料の名前', { exact: true }).fill('P1 close notebook');
-  await page.getByLabel('資料の種類', { exact: true }).selectOption('notebook');
-  await page.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  await page.getByLabel('ノートの名前', { exact: true }).fill('P1 close notebook');
+  await page.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');
+  await page.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   const layer = page.getByLabel('ノート書き込みレイヤー', { exact: true });
   await layer.waitFor();
   const documentId = await page.locator('[data-content-document]').getAttribute('data-content-document');
@@ -75,7 +76,7 @@ scenario('実際の終了要求は保存結果不明を保護し、再試行後�
   assert.deepEqual(response.request().postDataJSON(), committed.request);
   const result = await response.json() as { status: string; receipt: BatchReceipt };
   assert.equal(result.status, 'durable'); assert.deepEqual(result.receipt, committed.receipt);
-  await page.getByRole('status').filter({ hasText: /端末保存済み/ }).first().waitFor();
+  await page.getByRole('status').filter({ hasText: /保存済み/ }).first().waitFor();
   assert.equal(await ink.count(), 1); assert.equal(await ink.first().getAttribute('data-ink-id'), inkId);
 
   t.diagnostic('phase: WM_CLOSE exits the real Tauri window and sidecar');

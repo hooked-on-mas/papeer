@@ -35,6 +35,8 @@ GLOSSARY_TERMS = 6
 # dictionaries and {"domain": ..., "terms": [...], "existing_domains": [...]} to split one.
 SELECT_MARKER = '"available_domains"'
 SPLIT_MARKER = '"existing_domains"'
+# papeer.core.service marks the evidence of a summary [documentid:pN] (the notes and the article requests).
+SUMMARY_MARKER = re.compile(r"\[[0-9a-f]{32}:p\d+\]")
 
 
 def glossary_answer(data: str) -> str:
@@ -57,6 +59,30 @@ def domains_answer(data: str) -> str:
     return json.dumps({"domains": []})
 
 
+def review_answer(data: str) -> str:
+    """A summary review (papeer.core.summary.review) that accepts the article as it is."""
+    request = json.loads(data)
+    if request.get("phase") != "acceptance_audit":
+        return '{"edits": []}'
+    unit = next(unit for unit in request["source_pages"] if unit["page"] in request["review_pages"])
+    return json.dumps({"edits": [], "checked_pages": request["review_pages"], "coverage": [{
+        "kind": "result", "page": unit["page"], "evidence_id": "", "evidence": unit["text"][:100],
+        "article_excerpt": request["article"][:100]}]}, ensure_ascii=False)
+
+
+def summary_answer(data: str) -> str:
+    """The evidence back as the article, each image used once (a repeated one fails the checks)."""
+    seen: set[str] = set()
+
+    def once(match: re.Match[str]) -> str:
+        if match[1] in seen:
+            return ""
+        seen.add(match[1])
+        return match[0]
+
+    return "# サマリー\n\n" + re.sub(r"!\[[^\]]*\]\((media/[^)]+)\)", once, data)
+
+
 def answer(messages: list[dict[str, Any]]) -> tuple[str, str]:
     """(kind, content) for a chat request: kind is "glossary", "domains", "translation" or "other"."""
     instruction, data = str(messages[0]["content"]), str(messages[-1]["content"])
@@ -66,6 +92,10 @@ def answer(messages: list[dict[str, Any]]) -> tuple[str, str]:
         if "Choose consistent Japanese renderings" in instruction:
             return "other", json.dumps({"domain": "制御理論", "terms": []})
         return "glossary", glossary_answer(data)
+    if '"source_pages"' in data and '"article"' in data:
+        return "other", review_answer(data)
+    if "Return JSON only, matching this schema" not in instruction and SUMMARY_MARKER.search(data):
+        return "other", summary_answer(data)
     kind = "translation" if '"blocks"' in data or '"texts"' in data else "other"
     return kind, stub_answer(instruction, data)
 

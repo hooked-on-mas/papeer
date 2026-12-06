@@ -71,12 +71,15 @@ export async function openWorld(t: TestContext, engine: Engine, prefix: string, 
       : await webkit.launchPersistentContext(profile, launchOptions);
     contexts.add(context); context.on('page', observePage);
     if (mode === 'online') await installBrowserDriveBoundary(context, view, client);
-    else await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
-    if (mode !== 'online') await context.route('**/*', async route => {
-      const request = new URL(route.request().url());
-      if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
-      else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }
-    });
+    else {
+      // A device without a network says so, and the start screen then skips straight to the passphrase.
+      await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
+      await context.route('**/*', async route => {
+        const request = new URL(route.request().url());
+        if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
+        else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }
+      });
+    }
     const page = context.pages()[0] ?? await context.newPage(); observePage(page); activePage = page; page.setDefaultTimeout(25_000);
     await page.goto(url + query, { waitUntil: 'domcontentloaded' }); return { context, page };
   };
@@ -198,12 +201,18 @@ export const offlinePanel = (page: Page) => page.getByRole('region', { name: '�
 export async function ensureOfflinePanelOpen(page: Page) {
   const input = offlinePanel(page).getByLabel('端末のパスフレーズ');
   if (await input.isVisible()) return;
-  const openDialog = page.getByRole('button', { name: 'オフライン利用…', exact: true });
+  const openDialog = page.getByRole('button', { name: 'オフライン利用の設定', exact: true });
   if (await openDialog.isVisible()) { await openDialog.click(); await input.waitFor(); return; }
-  const expand = offlinePanel(page).getByRole('button', { name: '端末で開く', exact: true });
-  await expand.or(input).first().waitFor({ timeout: 25_000 });
-  if (await expand.isVisible()) { await expand.click(); }
-  await input.waitFor();
+  // The start screen asks where to look first; the passphrase sits on the Google Drive side.
+  await showOfflinePanel(page);
+}
+export async function showOfflinePanel(page: Page) {
+  // The way in sits under Google Drive on the first screen; a device without a network starts there.
+  const input = offlinePanel(page).getByLabel('端末のパスフレーズ');
+  const link = page.getByRole('button', { name: 'オフラインで開く', exact: true });
+  await link.or(input).first().waitFor({ timeout: 25_000 });
+  if (!await input.isVisible()) await link.click();
+  await input.waitFor({ timeout: 25_000 });
 }
 /** Type the passphrase and press Enter; does not click any Library. */
 export async function submitSecret(page: Page, secret: string) {
@@ -235,18 +244,18 @@ export const passwordFieldsEmpty = (page: Page) => page.locator('input[type=pass
 /** Online as A: connect, create a Library, enroll this device (passphrase), create a Markdown note with `base` text and wait for its durable upload. */
 export async function createEnrolledLibrary(page: Page, library: string, note: string, base: string, secret = passphrase) {
   await connect(page);
-  await page.getByLabel('新しいクラウドライブラリの名前').fill(library);
-  await page.getByRole('button', { name: 'クラウドライブラリを作成', exact: true }).click();
-  await page.getByRole('button', { name: 'オフライン利用…', exact: true }).waitFor();
+  await page.getByLabel('新しいライブラリの名前').fill(library);
+  await page.getByRole('button', { name: '作成', exact: true }).click();
+  await page.getByRole('button', { name: 'オフライン利用の設定', exact: true }).waitFor();
   await submitSecret(page, secret);
   await offlinePanel(page).getByText('この端末での利用を許可しました。', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'オフライン利用の設定', exact: true }).waitFor({ state: 'hidden' });
-  await page.getByRole('button', { name: '新規', exact: true }).click();
-  const createDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-  await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(note);
-  await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-  await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  const createDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+  await createDialog.getByLabel('ノートの名前', { exact: true }).fill(note);
+  await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+  await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   await createDialog.waitFor({ state: 'hidden' });
   await page.getByRole('textbox', { name: 'Markdownノート', exact: true }).waitFor();
   const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);

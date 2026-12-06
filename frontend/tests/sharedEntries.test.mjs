@@ -41,7 +41,7 @@ test('new shared model/session paths have no transitive host packages, globals o
 });
 
 test('shared views may use DOM and approved UI packages but never host storage or transport', () => {
-  const roots = ['features/reader/DrawingKindSelect.tsx', 'features/reader/InkOverlay.tsx',
+  const roots = ['features/reader/pdf/PdfSelectionMenu.tsx', 'features/reader/InkOverlay.tsx',
     'features/library/annotations/AnnotationBrowserPanel.tsx', 'features/workspace/WorkspaceCommandContext.tsx',
     'features/workspace/related/RelatedContentPanel.tsx', 'features/workspace/CanonicalReaderFrame.tsx', 'app/startup.ts'];
   for (const root of roots) assert.deepEqual(graphBoundaryViolations(path.join(src, root), src, { layer: 'ui' }), []);

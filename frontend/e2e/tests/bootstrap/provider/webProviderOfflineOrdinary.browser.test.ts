@@ -9,6 +9,7 @@ import { createServer } from 'vite';
 import { chromium, webkit, type BrowserContext, type Page } from 'playwright-core';
 import type { StoredEdit } from '../../../../src/runtime/edits/repository.ts';
 import { createCompositionDrive, installBrowserDriveBoundary } from '../../../support/provider/fakeDrive.ts';
+import { showOfflinePanel } from '../../../support/provider/offlineOrdinary.ts';
 
 const frontend = path.resolve(import.meta.dirname, '../../../..');
 const secret = 'synthetic ordinary offline passphrase';
@@ -58,9 +59,7 @@ async function connect(page: Page) {
 async function unlock(page: Page, title: string) {
   const panel = page.getByRole('region', { name: '端末でのオフライン利用' });
   const input = panel.getByLabel('端末のパスフレーズ');
-  const expand = panel.getByRole('button', { name: '端末で開く', exact: true });
-  await expand.or(input).first().waitFor({ timeout: 25_000 });
-  if (await expand.isVisible() && !await input.isVisible()) await expand.click();
+  await showOfflinePanel(page);
   await input.fill(secret); await input.press('Enter');
   await panel.getByRole('button', { name: title, exact: true }).click();
   await page.getByText('Google Drive（オフライン）', { exact: true }).waitFor();
@@ -128,12 +127,15 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
     contexts.add(context);
     context.on('page', observePage);
     if (online) await installBrowserDriveBoundary(context, drive, client);
-    else await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
-    if (!online) await context.route('**/*', async route => {
-      const request = new URL(route.request().url());
-      if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
-      else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }
-    });
+    else {
+      // A device without a network says so, and the start screen then skips straight to the passphrase.
+      await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
+      await context.route('**/*', async route => {
+        const request = new URL(route.request().url());
+        if (request.origin === origin || request.protocol === 'data:' || request.protocol === 'blob:') await route.continue();
+        else { outside.push(`${request.protocol}//${request.host}${request.pathname}`); await route.abort(); }
+      });
+    }
     const page = context.pages()[0] ?? await context.newPage(); observePage(page); activePage = page; page.setDefaultTimeout(25_000);
     await page.goto(url, { waitUntil: 'domcontentloaded' }); return { context, page };
   };
@@ -143,20 +145,20 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
   try {
     let a = await launch(profileA, true, 'offline-a');
     await connect(a.page);
-    await a.page.getByLabel('新しいクラウドライブラリの名前').fill(library);
-    await a.page.getByRole('button', { name: 'クラウドライブラリを作成', exact: true }).click();
-    await a.page.getByRole('button', { name: 'オフライン利用…', exact: true }).click();
+    await a.page.getByLabel('新しいライブラリの名前').fill(library);
+    await a.page.getByRole('button', { name: '作成', exact: true }).click();
+    await a.page.getByRole('button', { name: 'オフライン利用の設定', exact: true }).click();
     const panel = a.page.getByRole('region', { name: '端末でのオフライン利用' });
     await panel.getByText('この設定はアプリで開くときの確認に使います。資料自体は暗号化されません。', { exact: true }).waitFor();
     await panel.getByLabel('端末のパスフレーズ').fill(secret); await panel.getByLabel('端末のパスフレーズ').press('Enter');
     await panel.getByText('この端末での利用を許可しました。', { exact: true }).waitFor();
     await a.page.keyboard.press('Escape');
     await a.page.getByRole('dialog', { name: 'オフライン利用の設定', exact: true }).waitFor({ state: 'hidden' });
-    await a.page.getByRole('button', { name: '新規', exact: true }).click();
-    const createDialog = a.page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-    await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(note);
-    await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-    await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+    await a.page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+    const createDialog = a.page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+    await createDialog.getByLabel('ノートの名前', { exact: true }).fill(note);
+    await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+    await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
     await createDialog.waitFor({ state: 'hidden' });
     const editor = a.page.getByRole('textbox', { name: 'Markdownノート', exact: true }); await editor.waitFor();
     const id = await a.page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
@@ -165,7 +167,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
     phase = 'peer-join'; const b = await launch(profileB, true, 'offline-b'); await connect(b.page);
     await b.page.getByRole('button', { name: 'Driveの一覧を更新', exact: true }).click();
     await b.page.getByRole('button', { name: library, exact: true }).click();
-    await b.page.getByRole('button', { name: 'オフライン利用…', exact: true }).waitFor();
+    await b.page.getByRole('button', { name: 'オフライン利用の設定', exact: true }).waitFor();
     await openNote(b.page, note);
     const peerB = await peer(b.page);
     await until(() => visibleText(b.page), value => value === 'online initial', 'peer initial content');
@@ -183,8 +185,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
     assert.deepEqual(outside, []); await close(a.context);
     phase = 'fresh-online-reconnect'; a = await launch(profileA, true, 'offline-a-reconnect'); await unlock(a.page, library);
     await openNote(a.page, note); assert.equal(await visibleText(a.page), 'offline durable edit');
-    await a.page.getByRole('toolbar', { name: 'Markdownノートの操作', exact: true }).getByRole('status')
-      .filter({ hasText: /^端末保存済み・同期停止中（未送信の変更は保持されます）$/ }).waitFor({ timeout: 25_000 });
+    await a.page.getByRole('status')
+      .filter({ hasText: /^保存済み（同期は停止中）$/ }).waitFor({ timeout: 25_000 });
     await a.page.getByRole('button', { name: 'Googleへ再接続', exact: true }).click();
     await a.page.getByRole('textbox', { name: 'Markdownノート', exact: true }).focus();
     await connect(a.page);
@@ -193,7 +195,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
     await until(() => visibleText(b.page), value => value === 'offline durable edit', 'peer content');
     assert.equal((await records(b.page, id)).filter(row => row.batch.id === edit.batch.id).length, 1);
     phase = 'online-permission-revocation';
-    await a.page.getByRole('button', { name: 'オフライン利用…', exact: true }).click();
+    await a.page.getByRole('button', { name: 'オフライン利用の設定', exact: true }).click();
     const livePanel = a.page.getByRole('region', { name: '端末でのオフライン利用' });
     await livePanel.getByLabel('端末のパスフレーズ').fill(secret);
     await livePanel.getByRole('button', { name: 'このライブラリの端末利用の許可を取り消す', exact: true }).click();

@@ -55,6 +55,8 @@ export type DocumentLibraryView = {
   changeDisplay(mode: 'original' | 'translated' | 'split'): boolean;
   activateSurface(surface: 'original' | 'translated', origin?: SurfaceActivationOrigin): boolean; changeTranslatedOnly(value: boolean): boolean;
   documentId: string; title: string; loading: boolean; error: string; status: string;
+  /** The error is a refused command: there is nothing to retry. */
+  errorDismissOnly?: boolean;
   kind: 'pdf' | 'notebook'; placement: 'center' | 'right'; moveEditor(placement: 'center' | 'right'): Promise<boolean>;
   notebookPdfImport: DocumentPdfImportController | null;
   notebook: null | {
@@ -93,5 +95,6 @@ export type DocumentLibraryView = {
     changeIncludeInk(value: boolean): void;
     quoteSelection(): void; startCapture(): void; submit(noteId: string): void; retry(): void;
     cancel(): void; dismiss(): void; openTarget(): void;
+    createAndSubmit(input: { title: string }): void; defaultNoteTitle: string; suggestedNoteId: string | null; sourceId: string;
   };
 };

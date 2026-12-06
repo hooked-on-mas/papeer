@@ -2,7 +2,7 @@
 import type { ContentRepository } from '../../../runtime/edits/ports';
 import { pdfjs, pdfRenderingOptions } from './pdfRendering';
 import { assertCanonicalPdfDocument, assertCanonicalPdfPage, canonicalPdfResourceBinding, readCanonicalPdfResource } from './canonicalPdfResource';
-import { PDF_SEARCH_PAGE_LIMIT, type PdfSearchPage } from './pdfTextSearch';
+import { PDF_SEARCH_PAGE_LIMIT, type PdfSearchAnchor, type PdfSearchPage } from './pdfTextSearch';
 
 export const PDF_SEARCH_RESOURCE_LIMIT = 128 * 1024 * 1024;
 
@@ -11,6 +11,13 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
   signal: AbortSignal): AsyncGenerator<PdfSearchPage> {
   let loading: ReturnType<typeof pdfjs.getDocument> | null = null;
   let key = '', metadata: Awaited<ReturnType<typeof readCanonicalPdfResource>>['metadata'] | null = null;
+  // Estimates where a word sits inside its line, the way PDF.js lays out its text layer.
+  const measure = typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('2d');
+  const placeIn = (text: string, family: string) => measure ? (offset: number) => {
+    measure.font = `100px ${family}`;
+    const whole = measure.measureText(text).width;
+    return whole > 0 ? measure.measureText(text.slice(0, offset)).width / whole : offset / text.length;
+  } : undefined;
   const abort = () => { if (loading) void loading.destroy().catch(() => {}); };
   signal.addEventListener('abort', abort, { once: true });
   try {
@@ -35,7 +42,7 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
         try {
           assertCanonicalPdfPage(binding, physical);
           const content = await physical.getTextContent(); signal.throwIfAborted();
-          const parts: string[] = [], anchors: { start: number; end: number; x: number; y: number; width: number; height: number }[] = []; let length = 0;
+          const parts: string[] = [], anchors: PdfSearchAnchor[] = []; let length = 0;
           const viewport = physical.getViewport({ scale: 1 });
           for (const item of content.items) {
             if (!('str' in item)) continue;
@@ -49,7 +56,9 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
             if (rect.every(Number.isFinite) && viewport.height > 0 && viewport.width > 0) {
               const x = Math.max(0, Math.min(1, Math.min(x1, x2) / viewport.width)), y = Math.max(0, Math.min(1, Math.min(y1, y2) / viewport.height));
               const right = Math.max(0, Math.min(1, Math.max(x1, x2) / viewport.width)), bottom = Math.max(0, Math.min(1, Math.max(y1, y2) / viewport.height));
-              if (right > x && bottom > y) anchors.push({ start, end: start + item.str.length, x, y, width: right - x, height: bottom - y });
+              const upright = viewport.rotation === 0 && item.transform[1] === 0 && item.transform[2] === 0 && item.transform[0] > 0;
+              if (right > x && bottom > y) anchors.push({ start, end: start + item.str.length, x, y, width: right - x, height: bottom - y,
+                at: upright ? placeIn(item.str, content.styles?.[item.fontName]?.fontFamily ?? 'sans-serif') : null });
             }
             parts.push(item.str, item.hasEOL ? '\n' : ' ');
           }

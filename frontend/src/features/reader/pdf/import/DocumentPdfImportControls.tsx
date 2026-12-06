@@ -18,13 +18,13 @@ export function DocumentPdfImportControls({ controller, notebook = true, openPic
   if (openPickerRef) openPickerRef.current = () => { inputRef.current?.click(); };
   const { state } = controller, busy = state.phase === 'reading' || state.phase === 'submitting';
   const message = /page-limit/.test(state.error) ? 'ノートは500ページまでです。追加するPDFページを減らしてください。'
-    : /highlight/.test(state.error) ? '本文ハイライトがあるページは背景を置き換えられません。先にハイライトを確認してください。'
+    : /highlight/.test(state.error) ? '本文ハイライトがあるページは差し替えられません。先にハイライトを確認してください。'
     : /overflow/.test(state.error) ? '書き込みや付箋が新しいPDFページからはみ出すため置き換えません。'
     : /size/.test(state.error) ? '空でない128 MiB以下のPDFを選んでください。'
     : /stale/.test(state.error) ? '文書が更新されました。取込を取り消し、ページを選び直してください。'
     : 'PDFを準備または保存できません。入力と保存状態を確認してください。';
   const visible = showTrigger || state.phase !== 'idle' || !!state.error;
-  return <section data-document-import-command aria-label={notebook ? 'ノートにPDFを取り込む' : '原文PDFの背景を差し替える'}
+  return <section data-document-import-command aria-label={notebook ? 'ノートにPDFを取り込む' : '原文のPDFを差し替える'}
     className={visible ? 'flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs' : 'hidden'}>
     <input ref={attach} type="file" accept="application/pdf,.pdf" className="hidden"
       aria-label={notebook ? 'ノートに取り込むPDF' : '差し替える原文PDF'}
@@ -52,7 +52,7 @@ export function DocumentPdfImportControls({ controller, notebook = true, openPic
             <option value="insert">現在のページの後に追加</option><option value="insert-all">全ページを後に追加</option><option value="replace">現在のページの背景を置き換える</option>
           </NativeSelect>
         </label>}
-        {mode === 'replace' && <p className="text-muted-foreground">ページIDと収まる書き込み・付箋を保持します。元の本文ハイライトがある場合や、書き込みがはみ出す場合は置き換えません。</p>}
+        {mode === 'replace' && <p className="text-muted-foreground">書き込みと付箋はそのまま残ります。本文ハイライトがあるページや、書き込みがページからはみ出す場合は差し替えません。</p>}
         <Button type="button" size="xs" disabled={busy || !controller.available} onClick={() => { void controller.submit(mode, physical); }}>PDFページを適用</Button>
       </>}
       {state.phase === 'reading' && <span role="status" className="text-muted-foreground">PDFを確認しています…</span>}

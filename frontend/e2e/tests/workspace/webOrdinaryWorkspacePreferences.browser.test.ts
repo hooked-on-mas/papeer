@@ -7,18 +7,18 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary scoped disp
   const app = await ordinaryWeb(t, engine), page = app.page, title = `P4 display ${engine}`;
   let phase = 'create', current = page;
   try {
-    await page.getByRole('button', { name: '新規', exact: true }).click();
-    const createDialog = page.getByRole('dialog', { name: '新しい資料を作成', exact: true });
-    await createDialog.getByLabel('新しい資料の名前', { exact: true }).fill(title);
-    await createDialog.getByLabel('資料の種類', { exact: true }).selectOption('markdown');
-    await createDialog.getByRole('button', { name: '資料を作成', exact: true }).click();
+    await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+    const createDialog = page.getByRole('dialog', { name: '新しいノートを作成', exact: true });
+    await createDialog.getByLabel('ノートの名前', { exact: true }).fill(title);
+    await createDialog.getByLabel('ノートの種類', { exact: true }).selectOption('markdown');
+    await createDialog.getByRole('button', { name: 'ノートを作成', exact: true }).click();
     await createDialog.waitFor({ state: 'hidden' });
     await page.getByRole('heading', { name: title, exact: true }).waitFor();
     const editor = page.getByRole('textbox', { name: 'Markdownノート', exact: true }); await editor.waitFor();
     const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
     await editor.fill('表示設定で本文を変更しない\n'); await editor.blur();
     const saved = await ordinaryMarkdownSaved(page, id, '表示設定で本文を変更しない\n', 1);
-    await page.getByRole('button', { name: '右側で編集', exact: true }).click();
+    await page.getByRole('button', { name: '右に並べて表示', exact: true }).click();
     await page.locator('[data-editor-placement="right"]').waitFor();
     phase = 'display';
     await page.getByRole('button', { name: '表示設定', exact: true }).click();
@@ -26,7 +26,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary scoped disp
     await settings.getByLabel('配色', { exact: true }).selectOption('dark');
     await settings.getByLabel('文字の大きさ', { exact: true }).selectOption('1.25');
     await settings.getByLabel('サイドバーの幅', { exact: true }).selectOption('320');
-    await settings.getByLabel('右側の編集幅', { exact: true }).selectOption('60');
+    await settings.getByLabel('右に並べたときの幅', { exact: true }).selectOption('60');
     await settings.getByRole('button', { name: '表示設定を閉じる', exact: true }).click(); await settings.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && document.documentElement.style.fontSize === '125%');
     const workspace = await page.locator('[data-editor-placement="right"]').boundingBox();
@@ -53,7 +53,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary scoped disp
     assert.equal(await restoredSettings.getByLabel('配色', { exact: true }).inputValue(), 'dark');
     assert.equal(await restoredSettings.getByLabel('文字の大きさ', { exact: true }).inputValue(), '1.25');
     assert.equal(await restoredSettings.getByLabel('サイドバーの幅', { exact: true }).inputValue(), '320');
-    assert.equal(await restoredSettings.getByLabel('右側の編集幅', { exact: true }).inputValue(), '60');
+    assert.equal(await restoredSettings.getByLabel('右に並べたときの幅', { exact: true }).inputValue(), '60');
     t.diagnostic(JSON.stringify({ engine, documentId: id, theme: 'dark', uiScale: 1.25, catalogOpenAndClosedRestored: true, contentEdits: 1, coldRestarts: 2 }));
   } catch (error) { console.error(JSON.stringify({ phase, error: String(error), body: await current.locator('body').innerText().catch(String) })); throw error; }
 });

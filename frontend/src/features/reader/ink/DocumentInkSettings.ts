@@ -28,7 +28,8 @@ export class DocumentInkSettings {
       }
     } catch { this.state = { ...this.state, persistenceError: '書き込み設定を読み込めませんでした。初期設定で表示しています。' }; }
   }
-  private state: State = { tool: 'pen', mode: 'ink', lastPen: 'pen', lastShape: 'rectangle', lastRange: 'region', version: 0, listOpen: false,
+  // Reading first: a drag selects text rather than drawing. A notebook switches to the pen by itself.
+  private state: State = { tool: 'select', mode: 'ink', lastPen: 'pen', lastShape: 'rectangle', lastRange: 'region', version: 0, listOpen: false,
     color: '#dc2626', width: .003, highColor: '#facc15', highWidth: .025, straight: true, partial: false,
     eraserRadius: 10, highlightOnly: false, fingerDraw: false, presets: [], clipboard: { annotations: [], sourceWidthPt: 1 }, persistenceError: null };
   private listeners = new Set<() => void>();

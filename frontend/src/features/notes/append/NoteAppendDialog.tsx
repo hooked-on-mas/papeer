@@ -8,6 +8,9 @@ export type NoteAppendActions = {
   state: NoteAppendState; canCancel: boolean;
   submit(noteId: string): void; retry(): void; cancel(): void; dismiss(): void; openTarget(): void;
   createAndSubmit?(input: { title: string }): void;
+  defaultNoteTitle?: string; suggestedNoteId?: string | null;
+  /** The source paper; its only attached note is preselected. */
+  sourceId?: string;
 };
 
 /** Both hosts use the same destination selection and retained request actions. */
@@ -16,14 +19,17 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
   const [selected, setSelected] = useState('');
   const [title, setTitle] = useState('');
   const picker = useRef<HTMLSelectElement>(null);
-  useEffect(() => { setSelected(''); setTitle(''); }, [state.request?.id]);
+  useEffect(() => { setSelected(''); setTitle(append.defaultNoteTitle ?? ''); }, [state.request?.id, append.defaultNoteTitle]);
   useEffect(() => { if (state.phase === 'choosing') picker.current?.focus(); }, [state.request?.id, state.phase]);
   if (!state.request) return state.error ? <div role="alert" className="flex flex-wrap items-center gap-2 border-t bg-destructive/10 p-2.5 text-xs text-destructive">
     <span>保存された追記を読み込めません。元のデータを保持しています。</span>
     <Button type="button" variant="outline" size="xs" disabled={state.busy} onClick={append.retry}>追記の復旧を再試行</Button>
   </div> : null;
   if (state.phase === 'idle' || state.phase === 'canceled') return null;
-  const destination = state.destinationId ?? selected;
+  const attached = append.sourceId ? state.candidates.filter(note => note.ownerId === append.sourceId) : [];
+  const suggested = state.candidates.some(note => note.id === append.suggestedNoteId) ? append.suggestedNoteId!
+    : attached.length === 1 ? attached[0].id : '';
+  const destination = state.destinationId ?? (selected || suggested);
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
     <div role="dialog" aria-label="引用をノートへ追加" className="w-full max-w-md space-y-3 rounded-lg border bg-background p-4 text-sm shadow-lg">
       <div className="font-semibold">引用をノートへ追加</div>
@@ -48,12 +54,12 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
             {state.candidates.map(note => <option key={note.id} value={note.id}>{note.title}</option>)}
           </NativeSelect>
         </label>
-        {!state.busy && !state.candidates.length && <p className="text-xs text-muted-foreground">追加先のMarkdownノートがありません。</p>}
+        {!state.busy && !state.candidates.length && <p className="text-xs text-muted-foreground">追加先のMarkdownノートがありません。{append.createAndSubmit && '下で新しく作れます。'}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" disabled={state.busy || !destination || !!state.destinationId}
             onClick={() => append.submit(destination)}>ノートへ追加</Button>
         </div>
-        {append.createAndSubmit && state.request.input.kind === 'annotations' && <div className="space-y-2 border-t pt-3">
+        {append.createAndSubmit && <div className="space-y-2 border-t pt-3">
           <label className="block space-y-1">
             <span className="text-xs text-muted-foreground">新しいノートの名前</span>
             <Input aria-label="新しいノートの名前" value={state.creation?.input.title ?? title}

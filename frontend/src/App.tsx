@@ -14,5 +14,5 @@ export default function App({ documentLibrary, libraryScope }: { documentLibrary
   if (!documentLibrary && !libraryScope) throw new Error('library-composition-required');
   return <LibraryContentConnection binding={libraryScope?.binding ?? documentLibrary!} navigation={libraryScope?.navigation}
     renderDocument={binding => <DesktopDocumentLibrary binding={binding} />}
-    renderMarkdown={binding => <DesktopMarkdownLibrary binding={binding} />} />;
+    renderMarkdown={(binding, embedded) => <DesktopMarkdownLibrary binding={binding} embedded={embedded} />} />;
 }

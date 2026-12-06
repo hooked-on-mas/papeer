@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ListTree } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ListTree, PanelLeftClose } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu';
 import type { Page } from '../../../runtime/edits/contracts';
 import type { ContentRepository } from '../../../runtime/edits/ports';
 import { pdfjs, pdfRenderingOptions } from './pdfRendering';
@@ -9,9 +8,20 @@ import { canonicalPdfResourceBinding, readCanonicalPdfResource, assertCanonicalP
 import { loadOutline, type OutlineEntry, type PdfDocumentLike } from '../pdfLinks';
 import type { PdfSearchHit } from './pdfTextSearch';
 
+const OUTLINE_OPEN_KEY = 'papeer.reader.outlineOpen';
+const initiallyOpen = () => {
+  try { const saved = window.localStorage.getItem(OUTLINE_OPEN_KEY); if (saved !== null) return saved === '1'; } catch { /* storage unavailable */ }
+  return typeof window !== 'undefined' && window.innerWidth >= 1200;
+};
+
+/** The PDF's outline in a column left of the pages; it folds to a narrow strip and remembers which. */
 export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate }: { pages: readonly Page[]; currentPageId: string;
   resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean }) {
-  const [open, setOpen] = useState(false), [attempt, retry] = useState(0);
+  const [open, setOpenState] = useState(initiallyOpen), [attempt, retry] = useState(0);
+  const setOpen = (value: boolean) => {
+    setOpenState(value);
+    try { window.localStorage.setItem(OUTLINE_OPEN_KEY, value ? '1' : '0'); } catch { /* the choice lasts this session */ }
+  };
   const [entries, setEntries] = useState<OutlineEntry[] | null>(null), [status, setStatus] = useState('');
   const current = pages.find(page => page.id === currentPageId);
   const key = current?.background.kind === 'pdf' ? `${current.background.resourceId}:${current.background.sourceRevision}` : '';
@@ -19,7 +29,7 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
     const controller = new AbortController(); setEntries(null);
     if (!open || !current || current.background.kind !== 'pdf') { setStatus(''); return () => controller.abort(); }
     setStatus('目次を読み込み中…');
-    const hide = () => { controller.abort(); setOpen(false); }; window.addEventListener('pagehide', hide);
+    const hide = () => { controller.abort(); }; window.addEventListener('pagehide', hide);
     void (async () => {
       const binding = canonicalPdfResourceBinding(resources.scope, current);
       const resource = await readCanonicalPdfResource(binding, resources); controller.signal.throwIfAborted();
@@ -40,13 +50,24 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
     // The resource key identifies the document; moving within it does not reload the outline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, key, resources, attempt]);
-  return <DropdownMenu open={open} onOpenChange={setOpen}>
-    <DropdownMenuTrigger aria-label="目次" title="PDFの目次"
-      className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-      <ListTree className="size-3.5" /><span className="hidden lg:inline">目次</span>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="start" className="max-h-[min(60vh,var(--available-height))] w-80 max-w-[calc(100vw-2rem)]">
-      {status && <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+  const currentPdfPage = current?.background.kind === 'pdf' ? current.background.pdfPage : undefined;
+  // The section being read: the last heading that starts at or before this page.
+  let reading = -1;
+  entries?.forEach((entry, index) => { if (entry.page !== undefined && currentPdfPage !== undefined && entry.page <= currentPdfPage) reading = index; });
+  const readingRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { readingRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [reading]);
+  if (!open) return <div className="flex h-full w-8 shrink-0 flex-col items-center border-r bg-background py-1">
+    <Button type="button" variant="ghost" size="icon-sm" aria-label="目次を開く" title="目次を開く" aria-expanded={false}
+      onClick={() => setOpen(true)}><ListTree className="size-4" /></Button>
+  </div>;
+  return <nav aria-label="目次" className="flex h-full w-60 shrink-0 flex-col border-r bg-background text-xs">
+    <div className="flex h-8 shrink-0 items-center gap-1 border-b px-2">
+      <ListTree className="size-3.5 text-muted-foreground" /><span className="flex-1 font-medium">目次</span>
+      <Button type="button" variant="ghost" size="icon-xs" aria-label="目次を閉じる" title="目次を閉じる" aria-expanded
+        onClick={() => setOpen(false)}><PanelLeftClose className="size-3.5" /></Button>
+    </div>
+    <div className="min-h-0 flex-1 overflow-y-auto py-1">
+      {status && <div className="flex flex-col items-start gap-2 px-3 py-2 text-muted-foreground">
         <span role="status">{status}</span>
         {status === '目次を取得できませんでした' && <Button type="button" variant="outline" size="xs" onClick={() => retry(value => value + 1)}>再試行</Button>}
       </div>}
@@ -54,14 +75,15 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
         const target = entry.page === undefined ? undefined : pages.find(page => page.background.kind === 'pdf'
           && current?.background.kind === 'pdf' && page.background.resourceId === current.background.resourceId
           && page.background.sourceRevision === current.background.sourceRevision && page.background.pdfPage === entry.page);
-        return <DropdownMenuItem key={index} disabled={!target}
-          style={{ paddingLeft: `${8 + Math.min(entry.depth, 6) * 14}px` }}
-          className="gap-2 text-xs"
+        return <button key={index} type="button" disabled={!target} ref={index === reading ? readingRef : undefined}
+          aria-current={index === reading ? 'location' : undefined}
+          style={{ paddingLeft: `${10 + Math.min(entry.depth, 6) * 12}px` }}
+          className={`flex w-full items-start gap-2 py-1 pr-2 text-left hover:bg-muted disabled:opacity-40 ${index === reading ? 'bg-primary/10 font-medium text-foreground' : 'text-muted-foreground'}`}
           onClick={() => { if (target) navigate({ pageId: target.id, backgroundRevision: target.backgroundRevision, start: 0, end: 0, y: entry.anchor_y }); }}>
-          <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-          {entry.page !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground">p.{entry.page}</span>}
-        </DropdownMenuItem>;
+          <span className="min-w-0 flex-1 break-words">{entry.title}</span>
+          {entry.page !== undefined && <span className="shrink-0 tabular-nums opacity-70">{entry.page}</span>}
+        </button>;
       })}
-    </DropdownMenuContent>
-  </DropdownMenu>;
+    </div>
+  </nav>;
 }

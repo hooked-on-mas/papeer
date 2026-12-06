@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  clampZoom, continuousZoom, fitWidthFor, MIN_FIT_WIDTH, pageWidthFor, scrollsSideways, pinchLevel, pinchStart, stepZoom, ZOOM_FIT_PAGE, ZOOM_LEVELS, ZOOM_PRESETS, zoomLabel,
+  clampZoom, continuousZoom, fitWidthFor, MIN_FIT_WIDTH, pageWidthFor, scrollsSideways, pinchLevel, pinchStart, stepZoom, wheelZoomFactor, ZOOM_FIT_PAGE, ZOOM_LEVELS, ZOOM_PRESETS, zoomLabel,
 } from "../src/features/reader/zoomLevels.ts";
 
 test("「ページ全体」 sits below 「幅に合わせる」 in the zoom steps", () => {
@@ -47,6 +47,12 @@ test('canonical continuous zoom respects a new fit minimum after a page or viewp
   assert.equal(continuousZoom(.1, 1.02, .6), .6);
   assert.equal(continuousZoom(.6, .5, .2), .3);
   assert.equal(continuousZoom(.025, 1.1, .02), .027500000000000004);
+});
+
+test('one mouse notch zooms a step, small pinch deltas pass unchanged', () => {
+  assert.equal(wheelZoomFactor(5), Math.exp(-5 / 100));
+  assert.ok(wheelZoomFactor(-100) > 1.1 && wheelZoomFactor(-100) < 1.3);
+  assert.ok(Math.abs(wheelZoomFactor(100) * wheelZoomFactor(-100) - 1) < 1e-12);
 });
 
 test("pinching goes between 「ページ全体」 and the presets", () => {

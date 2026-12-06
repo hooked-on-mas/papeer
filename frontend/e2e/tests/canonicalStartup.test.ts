@@ -24,7 +24,7 @@ async function durableCommit(page: Page, documentId: string, action: () => Promi
   assert.equal(body.receipt.durable, true);
   assert.equal(body.receipt.id, sent.batch.id);
   assert.equal(body.receipt.targetId, documentId);
-  await page.getByRole('status').filter({ hasText: /端末保存済み/ }).first().waitFor();
+  await page.getByRole('status').filter({ hasText: /保存済み/ }).first().waitFor();
   return sent;
 }
 
@@ -41,16 +41,17 @@ async function draw(page: Page, y: number) {
 scenario('通常起動から手書き保存・Undo・再起動', { seed: false, timeout: 300_000 }, async (initial, t) => {
   let app = initial, page = app.page;
   t.diagnostic('phase: isolated ordinary entry and local setup');
-  await page.getByRole('button', { name: 'この端末で使い始める', exact: true }).click();
+  await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill(libraryName);
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByText(`${libraryName}: 作成しました。一覧を更新してください。`, { exact: true }).waitFor();
-  await page.getByRole('button', { name: '確認しました', exact: true }).click();
+  await page.getByText(`${libraryName}: 作成しました。`, { exact: true }).waitFor();
+  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
   await page.getByRole('button', { name: libraryName, exact: true }).click();
   t.diagnostic('phase: create and open blank notebook');
-  await page.getByLabel('新しい資料の名前', { exact: true }).fill(noteName);
-  await page.getByLabel('資料の種類', { exact: true }).selectOption('notebook');
-  await page.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  await page.getByLabel('ノートの名前', { exact: true }).fill(noteName);
+  await page.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');
+  await page.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   await page.getByLabel('ノート書き込みレイヤー', { exact: true }).waitFor();
   const documentId = await page.locator('[data-content-document]').getAttribute('data-content-document');
   assert.ok(documentId); assert.match(documentId, /^[0-9a-f]{8}-[0-9a-f-]{27}$/);
@@ -79,8 +80,10 @@ scenario('通常起動から手書き保存・Undo・再起動', { seed: false, 
   assert.equal(await ink.first().evaluate(element => element.innerHTML), firstSvg);
 
   t.diagnostic('phase: controlled restart with same isolated data and WebView profile');
+  // The restart kills the process; give WebView2 time to write which library was open.
+  await page.waitForTimeout(6000);
   app = await app.restart(); page = app.page;
-  await page.getByRole('button', { name: libraryName, exact: true }).click();
+  // The local library last opened comes back without a stop at the list.
   await page.getByRole('button', { name: noteName, exact: true }).click();
   await page.getByLabel('ノート書き込みレイヤー', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-content-document]').getAttribute('data-content-document'), documentId);

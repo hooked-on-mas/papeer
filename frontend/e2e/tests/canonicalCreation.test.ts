@@ -8,7 +8,7 @@ import { isListening, SIDECAR_PORT, waitFor } from '../lib/processes.ts';
 scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求を回復して終了する', { seed: false, guardExit: false, timeout: 300_000 }, async (app, t) => {
   const { page } = app;
   t.diagnostic('phase: ordinary empty startup and local setup');
-  await page.getByRole('button', { name: 'この端末で使い始める', exact: true }).click();
+  await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill('P1 creation recovery');
 
   // The real sidecar accepts this exact initialization; only its WebView response is lost.
@@ -46,17 +46,18 @@ scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求�
   assert.equal((queryReply.request().postDataJSON() as { requestId: string }).requestId, requestId);
   const outcome = await queryReply.json() as { status: string; receipt?: { requestId: string } };
   assert.equal(outcome.status, 'accepted'); assert.equal(outcome.receipt?.requestId, requestId);
-  await page.getByText('P1 creation recovery: 作成しました。一覧を更新してください。', { exact: true }).waitFor();
+  await page.getByText('P1 creation recovery: 作成しました。', { exact: true }).waitFor();
   const ack = page.waitForResponse(response => new URL(response.url()).pathname === '/api/edits/bootstrap/initialization/acknowledge' && response.request().method() === 'POST');
-  await page.getByRole('button', { name: '確認しました', exact: true }).click();
+  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
   const ackReply = await ack; assert.equal(ackReply.status(), 200);
   assert.equal((ackReply.request().postDataJSON() as { requestId: string }).requestId, requestId);
   await page.getByRole('button', { name: 'P1 creation recovery', exact: true }).waitFor();
 
   t.diagnostic('phase: open recovered Library and lose blank-notebook publication reply');
   await page.getByRole('button', { name: 'P1 creation recovery', exact: true }).click();
-  await page.getByLabel('新しい資料の名前', { exact: true }).fill('P1 recovered notebook');
-  await page.getByLabel('資料の種類', { exact: true }).selectOption('notebook');
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
+  await page.getByLabel('ノートの名前', { exact: true }).fill('P1 recovered notebook');
+  await page.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');
   type PublicationRequest = PublicationWriteRequest & { scope: EditScope };
   let resolvePublication!: (value: { request: PublicationRequest; receipt: BatchReceipt; documentId: string }) => void;
   let rejectPublication!: (reason: unknown) => void;
@@ -76,13 +77,13 @@ scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求�
     finally { await route.abort('failed'); }
   };
   await page.route('**/api/edits/publish', losePublication, { times: 1 });
-  await page.getByRole('button', { name: '資料を作成', exact: true }).click();
+  await page.getByRole('button', { name: 'ノートを作成', exact: true }).click();
   const publication = await publicationLost;
   await page.getByRole('alert').filter({ hasText: '作成の完了を確認できません。同じ操作を再試行できます。' }).waitFor();
   await page.getByRole('button', { name: '作成を再試行', exact: true }).waitFor();
 
   t.diagnostic('phase: WM_CLOSE refuses unknown notebook publication');
-  const closeAlert = page.getByRole('alert').filter({ hasText: '入力を確定または取り消し、保存を確認してから終了してください。' });
+  const closeAlert = page.locator('[role="alert"]').filter({ hasText: '入力を確定または取り消し、保存を確認してから終了してください。' });
   // Observe the actual window event without adding another close handler. The
   // onCloseRequested convenience wrapper would destroy the window unless its
   // own event were prevented, so use the side-effect-free event listener.
@@ -115,7 +116,6 @@ scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求�
   assert.equal(retriedResult.status, 'durable'); assert.deepEqual(retriedResult.receipt, publication.receipt);
   await page.getByLabel('ノート書き込みレイヤー', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-content-document]').getAttribute('data-content-document'), publication.documentId);
-  await page.getByRole('button', { name: '資料一覧', exact: true }).click();
   assert.equal(await page.getByRole('button', { name: 'P1 recovered notebook', exact: true }).count(), 1);
 
   t.diagnostic('phase: real Tauri and sidecar exit after durable recovery');

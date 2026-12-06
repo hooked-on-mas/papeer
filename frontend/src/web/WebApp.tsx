@@ -12,7 +12,7 @@ import './style.css';
 const BrowserDocumentLibrary = lazy(() => import('../adapters/browser/DocumentLibraryView').then(module => ({ default: module.BrowserDocumentLibrary })));
 const BrowserMarkdownLibrary = lazy(() => import('../adapters/browser/MarkdownLibraryView').then(module => ({ default: module.BrowserMarkdownLibrary })));
 const renderDocument = (binding: DocumentLibraryBinding) => <BrowserDocumentLibrary binding={binding} />;
-const renderMarkdown = (binding: DocumentLibraryBinding) => <BrowserMarkdownLibrary binding={binding} />;
+const renderMarkdown = (binding: DocumentLibraryBinding, embedded?: boolean) => <BrowserMarkdownLibrary binding={binding} embedded={embedded} />;
 
 function WebBootstrapRoot({ session }: { session: BootstrapSession }) {
   const canReload = useCallback(() => {

@@ -4,6 +4,7 @@ import { ReaderWorkspace } from './ReaderWorkspace';
 import { SurfaceGestureGate } from './input/surfaceGestureGate';
 import { hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining } from './input/usePdfPointerInput';
 import { DocumentReferenceSurface } from './reference/DocumentReferenceSurface';
+import { CanonicalPdfOutline } from './pdf/CanonicalPdfOutline';
 
 /** One editor is placed in either column. A reference borrows only its read model. */
 export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibraryView; renderSurface(view: DocumentLibraryView): ReactNode }) {
@@ -45,13 +46,18 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
     };
   }, []);
   const displayed = view.display === 'split' ? ['original', 'translated'] as const : [view.display];
-  const editor = <div className="grid h-full min-h-0 min-w-0" data-document-display={view.display}
+  const panes = <div className="grid h-full min-h-0 min-w-0 flex-1" data-document-display={view.display}
     style={{ gridTemplateColumns: view.display === 'split' ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)' }}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}
     onKeyDownCapture={() => { suppressClick.current = false; }}>
     {displayed.map(surface => <DocumentSurface key={surface} view={view} surface={surface} renderSurface={renderSurface}
       gate={gate} suppressClick={suppressClick} />)}
   </div>;
+  const editor = view.kind === 'pdf' ? <div className="flex h-full min-h-0 min-w-0">
+    <CanonicalPdfOutline pages={view.pdfSearch.pages} currentPageId={view.pdfSearch.currentPageId} resources={view.pdfSearch.resources}
+      navigate={hit => { view.pdfSearch.clear(); return view.pdfSearch.navigate(hit); }} />
+    {panes}
+  </div> : panes;
   return <ReaderWorkspace placement={view.placement} editor={editor} reference={<section data-reader-reference tabIndex={0}
     aria-label="参照ページ" className="h-full min-h-0 min-w-0">{view.reference.status === 'ready'
       ? <DocumentReferenceSurface view={view.reference.view} /> : <div role="status">{view.reference.reason}</div>}</section>} />;
@@ -107,16 +113,21 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
         }
       }
     }}>
-    {view.display === 'split' && <span className="pointer-events-none absolute right-2 top-1 z-20 rounded bg-background/90 px-2 text-xs">
-      {label}{pane.active ? '（編集中）' : '（選択して編集）'}
+    {/* In 左右, the side that pens and notes go to is marked; tapping the other side moves them there. */}
+    {view.display === 'split' && <span title={pane.active ? `書き込みは${label}に入ります` : `押すと${label}に書き込めます`}
+      className={`pointer-events-none absolute right-2 top-1 z-20 rounded px-2 text-xs ${pane.active ? 'bg-primary text-primary-foreground' : 'bg-background/90 text-muted-foreground'}`}>
+      {label}
     </span>}
     {pane.status === 'ready' ? renderSurface(resolved) : <UnavailableSurface surface={surface} status={pane.status} />}
   </section>;
 }
 
 function UnavailableSurface({ surface, status }: { surface: 'original' | 'translated'; status: 'missing' | 'ambiguous' }) {
-  return <div role="status" className="flex h-full items-center justify-center p-4 text-center">
-    {status === 'ambiguous' ? '対応する訳文が複数あるため、このページは表示できません。'
-      : surface === 'translated' ? 'このページの訳文はまだありません。' : '表示するページがありません。'}
+  return <div role="status" className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center">
+    <span>{status === 'ambiguous' ? '対応する訳文が複数あるため、このページは表示できません。'
+      : surface === 'translated' ? 'このページの訳文はまだありません。' : '表示するページがありません。'}</span>
+    {status === 'missing' && surface === 'translated' && <span className="text-xs text-muted-foreground">
+      PC版の「翻訳・要約」で作るか、右上の「…」→「訳文PDFを取り込む」で追加できます。
+    </span>}
   </div>;
 }

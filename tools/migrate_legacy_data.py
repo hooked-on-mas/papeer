@@ -775,6 +775,32 @@ def _rewrite_markdown_media(
     return rewritten, refs
 
 
+SUMMARY_METADATA_KEY = "papeer.summary"
+SUMMARY_METADATA_VALUE = "v1"
+LEGACY_PAGE_CITATION_RE = re.compile(r"\[(p\.?\s*\d+)\]\(papeer://([0-9a-f]{32})/(\d+)\)")
+
+
+def _rewrite_summary_citations(article: str, library_id: str, paper_id: str, original_sha: str, warnings: list[str]) -> str:
+    """[p.N](papeer://<legacy id>/N) -> canonical citation URI of the migrated original page.
+
+    Ids are deterministic (see _build_pdf_pages), so the target need not be read back. Citations of
+    another paper are left as plain text: that paper's PDF hash is not known here.
+    """
+    document_id = stable_id(library_id, "pdf-document", [paper_id])
+    revision = stable_id(library_id, "pdf-revision", [paper_id, original_sha])
+
+    def replace(match: re.Match[str]) -> str:
+        label, owner, page = match.group(1), match.group(2), match.group(3)
+        text = label.replace(".", "&#46;")
+        if owner != paper_id:
+            return text
+        page_id = stable_id(library_id, "pdf-original-page", [paper_id, page])
+        return (f"[{text}](papeer://citation/{library_id}/{document_id}/{page_id}"
+                f"?backgroundRevision={revision}&surface=original)")
+
+    return LEGACY_PAGE_CITATION_RE.sub(replace, article)
+
+
 @dataclass
 class MigrationSummary:
     target_db: str
@@ -787,6 +813,7 @@ class MigrationSummary:
     notebooks_migrated: int = 0
     markdown_migrated: int = 0
     attachments_migrated: int = 0
+    summaries_migrated: int = 0
     links_migrated: int = 0
     ink_strokes_migrated: int = 0
     bookmarks_migrated: int = 0
@@ -1299,6 +1326,56 @@ def migrate_legacy_library(
                     queue_batch(pub["libraryBatch"], pub)
                     existing_item_ids.add(note_item_id)
                     summary.markdown_migrated += 1
+
+        # AI summary (article.md + media/*.png) of a PDF: a read-only-by-convention Markdown child
+        # marked papeer.summary, so it syncs to the iPad like any note.
+        article_path = paper_dir / "article.md"
+        if kind == "pdf" and article_path.is_file() and root_owner_by_legacy.get(pid):
+            summary_item_id = stable_id(target_lib_id, "summary-markdown", [pid])
+            if summary_item_id in existing_item_ids:
+                summary.skipped_already_present += 1
+            else:
+                article = article_path.read_text(encoding="utf-8", errors="replace")
+                orig_path = paper_dir / "original.pdf"
+                if article.strip() and orig_path.is_file():
+                    article = _rewrite_summary_citations(
+                        article, target_lib_id, pid, sha256_hex(orig_path.read_bytes()), summary.warnings)
+                    rewritten, img_refs = _rewrite_markdown_media(article, paper_dir, target_lib_id, pid, repo, summary.warnings)
+                    md_rev = stable_id(target_lib_id, "summary-markdown-revision", [pid, sha256_hex(rewritten.encode("utf-8"))])
+                    pub = {
+                        "libraryBatch": {
+                            "kind": "library",
+                            "id": stable_id(target_lib_id, "publish-summary", [pid]),
+                            "libraryId": target_lib_id,
+                            "targetId": target_lib_id,
+                            "parents": [head],
+                            "changes": [{
+                                "type": "put-item",
+                                "item": {
+                                    "id": summary_item_id,
+                                    "kind": "markdown",
+                                    "title": "サマリー",
+                                    "ownerId": root_owner_by_legacy[pid],
+                                    "folderId": None,
+                                    "position": 0,
+                                    "tags": [],
+                                    "read": False,
+                                    "metadata": {SUMMARY_METADATA_KEY: SUMMARY_METADATA_VALUE, "legacySummaryOf": pid},
+                                },
+                            }],
+                        },
+                        "content": {
+                            "kind": "markdown",
+                            "id": summary_item_id,
+                            "version": md_rev,
+                            "content": rewritten,
+                            "appendIds": [],
+                            "imageResources": img_refs,
+                        },
+                    }
+                    queue_batch(pub["libraryBatch"], pub)
+                    existing_item_ids.add(summary_item_id)
+                    summary.summaries_migrated += 1
 
     # 3. Attachments (md -> editable canonical Markdown child; html -> canonical attachment resource)
     for idx, att in enumerate(attachments):

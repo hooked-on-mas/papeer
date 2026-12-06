@@ -48,7 +48,7 @@ export async function durable(page: Page, documentId: string, ids: string[], cou
     const actual = [...document.querySelectorAll('[data-ink-id]')].map(element => element.getAttribute('data-ink-id')).sort();
     return JSON.stringify(actual) === JSON.stringify([...expected].sort());
   }, ids);
-  await page.getByRole('status').filter({ hasText: /^端末保存済み/ }).waitFor();
+  await page.getByRole('status').filter({ hasText: /^保存済み/ }).waitFor();
   const deadline = Date.now() + 30_000;
   let observation = await committed(page, documentId);
   while (observation.edits.length !== count || observation.pendingIntents !== 0 || observation.edits.some(edit => !edit.receipt.durable)) {

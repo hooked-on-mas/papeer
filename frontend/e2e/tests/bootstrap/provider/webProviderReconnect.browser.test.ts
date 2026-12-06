@@ -51,8 +51,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`reload and relaunch 
   // A first visit stays closed and asks Google nothing.
   await button('Google Driveを使う').click();
   await button('Googleに接続').click();
-  await page.getByLabel('新しいクラウドライブラリの名前').fill('Reading shelf');
-  await button('クラウドライブラリを作成').click();
+  await page.getByLabel('新しいライブラリの名前').fill('Reading shelf');
+  await button('作成').click();
   await phase('ready');
   const opened = await scope(); assert.ok(opened);
   assert.equal(await name(), 'Reading shelf');
@@ -111,10 +111,13 @@ for (const engine of ['chromium', 'webkit'] as const) test(`reload and relaunch 
   await phase('ready');
   assert.ok((await stored()).last);
   await closeTab();
-  await button('この端末で使い始める').click();
+  await button('保存先を選び直す').click();
+  await button('同期せずこの端末だけで使う').click();
   await page.getByLabel('新しいライブラリの名前', { exact: true }).fill('Device shelf');
   await button('作成').click();
-  await button('確認しました').click();
+  const acknowledge = button('一覧に表示');
+  await acknowledge.or(button('Device shelf')).first().waitFor();
+  if (await acknowledge.isVisible()) await acknowledge.click();
   await button('Device shelf').click();
   await phase('ready');
   assert.equal(await name(), 'Device shelf');

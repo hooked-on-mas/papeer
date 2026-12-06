@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanPdfSelection, paragraphOfSelection, quoteForNote, restoreFormulas } from "../src/lib/pdfSelection.ts";
+import { cleanPdfSelection, paragraphOfSelection, pdfRangeText, quoteForNote, restoreFormulas } from "../src/lib/pdfSelection.ts";
 
 const PAGE = [
   "上記の情報をもとに、y > 1.7 の場合に不安全領域における応答の確率を境界づけることを目指す。関数および目的の不安全領域を図2に示す。",
@@ -65,4 +65,12 @@ test("A selection that does not single out a paragraph finds none", () => {
   assert.equal(paragraphOfSelection("焦点", PAGE), -1);
   assert.equal(paragraphOfSelection("Fig. 3. Focal elements from the induced DS structure", PAGE), -1);
   assert.equal(paragraphOfSelection("焦点要素", [PAGE[2], PAGE[2]]), -1);
+});
+
+test("a text-layer range keeps line ends that Range.toString() drops", () => {
+  const text = (value) => ({ nodeType: 3, nodeName: "#text", nodeValue: value, childNodes: [] });
+  const element = (nodeName, ...childNodes) => ({ nodeType: 1, nodeName, childNodes });
+  const fragment = element("#fragment", element("SPAN", text("the state")), element("BR"),
+    element("SPAN", element("SPAN", text("of con-")), element("BR")), element("SPAN", text("tractors")));
+  assert.equal(pdfRangeText({ cloneContents: () => fragment }), "the state of contractors");
 });

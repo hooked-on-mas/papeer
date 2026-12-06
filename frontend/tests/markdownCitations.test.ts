@@ -58,3 +58,17 @@ test('appending a quote preserves every existing body byte including Markdown ha
     assert.equal(appendMarkdownQuote(content, 'quote', target), `${content}\n\n${markdownQuote('quote', target)}\n`);
   }
 });
+
+test('quoted prose stays readable in the source while line-start syntax stays literal', () => {
+  assert.equal(markdownQuote('The con-tractors (R&D) modelled it: x > 0, see [3, 4].', target, 'p.1').split('\n')[0],
+    '> The con-tractors (R&D) modelled it: x > 0, see [3, 4].');
+  for (const line of ['# a', '> a', '- a', '+ a', '1. a', '2) a', '---', '===', ':-', '[1]: https://example.com', '[1](javascript:bad)', '&amp;']) {
+    const tree = unified().use(remarkParse).use(remarkGfm).use(remarkMath).parse(normalizeMarkdown(markdownQuote(`head\n${line}`, target), { dropRules: true }));
+    const quote = tree.children[0] as { type: string; children: { type: string; children: { type: string; value?: string; url?: string }[] }[] };
+    assert.equal(quote.type, 'blockquote', line);
+    assert.deepEqual(quote.children.map(node => node.type), ['paragraph'], line);
+    const text = quote.children[0].children.map(node => node.value ?? '').join('');
+    if (!line.includes('https:')) assert.equal(text, `head\n${line}`, line);
+    assert.ok(quote.children[0].children.every(node => !node.url?.startsWith('javascript:')), line);
+  }
+});

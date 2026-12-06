@@ -47,8 +47,16 @@ export function formatMarkdownCitationUri(target: CitationTarget): string {
 }
 
 // Literal text survives MarkdownContent's normalization, including its math delimiter repair.
+// Only characters that can start Markdown syntax are encoded, so quoted prose stays readable in the source editor.
+const NUMERIC_REFERENCE = /(\[\d[\d, –—-]*\](?![(:\[]))/;
+const INLINE_SYNTAX = /&(?=#?[a-z0-9]+;)|[\`*{}\[\]_<|$~@]/gi;
+const entity = (value: string) => `&#${value.charCodeAt(0)};`;
 function escapeText(text: string): string {
-  return text.replace(/[&\\`*{}\[\]()#+.!_<>|$~=:@-]/g, value => `&#${value.charCodeAt(0)};`);
+  // Split keeps numeric references such as [12] or [3, 4] (odd indexes) as written.
+  const inline = text.split(NUMERIC_REFERENCE).map((part, index) => index % 2 ? part : part.replace(INLINE_SYNTAX, entity)).join('');
+  // Headings, quotes, lists, rules and table delimiter rows only count at the start of a line.
+  return inline.replace(/^(\s*)([#>+=:-])/, (_match, space: string, value: string) => space + entity(value))
+    .replace(/^(\s*\d{1,9})([.)])/, (_match, head: string, value: string) => head + entity(value));
 }
 export function markdownCitationLink(target: CitationTarget, label = '出典'): string {
   return `[${escapeText(label.replace(/[\r\n]+/g, ' '))}](${formatMarkdownCitationUri(target)})`;

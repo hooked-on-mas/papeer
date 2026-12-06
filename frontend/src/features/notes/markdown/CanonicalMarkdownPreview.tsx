@@ -44,7 +44,8 @@ export function CanonicalMarkdownPreview({ content, imageResources, resources }:
   const [imagesEnabled, setImagesEnabled] = useState(true);
   const display = useMemo(() => ({ imageResources, resources, imagesEnabled }), [imageResources, resources, imagesEnabled]);
   return <ImageDisplayContext.Provider value={display}>
-    <div className="summary-prose min-w-0 break-words p-3"><label><input type="checkbox" aria-label="画像を読み込む" checked={imagesEnabled} onChange={event => setImagesEnabled(event.target.checked)} />画像を読み込む</label><MarkdownContent content={content}
+    <div className="summary-prose min-w-0 break-words p-3">{/* Offered only when there can be an image; both the inline and the reference form start with "![". */}
+      {content.includes('![') && <label><input type="checkbox" aria-label="画像を読み込む" checked={imagesEnabled} onChange={event => setImagesEnabled(event.target.checked)} />画像を読み込む</label>}<MarkdownContent content={content}
       urlTransform={previewUrlTransform} components={previewComponents} /></div>
   </ImageDisplayContext.Provider>;
 }

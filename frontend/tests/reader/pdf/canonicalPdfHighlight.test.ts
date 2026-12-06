@@ -267,3 +267,17 @@ test('common intermediate rotation, skew and reflection wrappers are refused eve
     assert.equal(canonicalPdfHighlightCaptureProblem(capture, input.binding), 'unsupported-transform');
   }
 });
+
+test('a zero-height space inside the selection is skipped instead of refusing the highlight', () => {
+  const input = fixture();
+  const space = new FakeElement(input.document, 'SPAN'); space.attributes.role = 'presentation'; space.dir = 'ltr';
+  const node = new FakeText(input.document, ' '); space.append(node);
+  input.layer.childNodes = []; input.layer.append(input.span, space, input.end);
+  input.binding.textContent.items.push({ str: ' ', dir: 'ltr', transform: [10, 0, 0, 10, 150, 590], width: .2, height: 0,
+    fontName: 'test', hasEOL: false });
+  const range = { collapsed: false, startContainer: input.node, endContainer: node, startOffset: 1, endOffset: 1,
+    toString: () => 'ello ', intersectsNode: () => true } as unknown as Range;
+  const result = captureCanonicalPdfHighlight({ ...input, range });
+  assert.equal(result.status, 'ready');
+  if (result.status === 'ready') assert.equal(result.capture.quads.length, 1);
+});

@@ -17,7 +17,7 @@ export function AnnotationTextEditor({ value, onChange, onSave, onCancel, label,
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && (allowEmpty || value.trim())) { e.preventDefault(); onSave(); }
     }}>
     {controls && <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2 text-xs">{controls}</div>}
-    <textarea autoFocus aria-label={label} wrap="soft" className="block w-full min-w-0 max-w-full h-24 resize-y bg-background border rounded p-2 text-sm"
+    <textarea autoFocus aria-label={label} wrap="soft" className={`block w-full min-w-0 max-w-full ${embedded ? "h-14" : "h-24"} resize-y bg-background border rounded p-2 text-sm`}
       placeholder="メモを入力…" maxLength={maxLength} value={value} disabled={blocked} onChange={e => onChange(e.target.value)} />
     {error && <p role="alert" className="text-xs text-destructive my-1 [overflow-wrap:anywhere]">{error}</p>}
     <div className="flex flex-wrap gap-2 justify-end text-xs mt-1">

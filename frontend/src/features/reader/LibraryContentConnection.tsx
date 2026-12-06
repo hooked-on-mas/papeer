@@ -15,6 +15,7 @@ import { WorkspaceSelectionSession } from '../workspace/WorkspaceSelectionSessio
 import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../workspace/WorkspaceSession';
 import { WorkspacePreferencesProvider, WorkspaceSettings, useWorkspacePreferences } from '../workspace/WorkspacePreferences';
 import { RelatedContentPanel } from '../workspace/related/RelatedContentPanel';
+import { SummaryTabs } from '../workspace/related/SummaryTabs';
 
 const emptySubscribe = () => () => {};
 
@@ -26,7 +27,7 @@ export function LibraryContentConnection(props: {
   navigation?: ContentNavigationSession;
   librarySwitcher?: LibrarySwitcherProps;
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
-  renderMarkdown(binding: DocumentLibraryBinding): ReactNode;
+  renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
 }) {
   assertLibraryScopeBinding(props.binding);
   props.navigation?.assertScope(props.binding.repository.scope);
@@ -40,7 +41,7 @@ function NavigableLibraryContent(props: {
   navigation?: ContentNavigationSession;
   librarySwitcher?: LibrarySwitcherProps;
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
-  renderMarkdown(binding: DocumentLibraryBinding): ReactNode;
+  renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
 }) {
   const base = props.binding;
   // The injected target is a mount-time value; later selection belongs to navigation.
@@ -127,7 +128,7 @@ function WorkspaceShell({
   setPanelError(value: boolean): void;
   librarySwitcher?: LibrarySwitcherProps;
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
-  renderMarkdown(binding: DocumentLibraryBinding): ReactNode;
+  renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
 }) {
   const workspace = useWorkspacePreferences();
   const [fallbackOpen, setFallbackOpen] = useState(true);
@@ -176,6 +177,9 @@ function WorkspaceShell({
     window.addEventListener('pointercancel', end);
   };
 
+  const [noteShown, setNoteShown] = useState(false);
+  const renderNote = useCallback((note: DocumentLibraryBinding) => renderMarkdown(note, true), [renderMarkdown]);
+
   const sidebarHidden = focused || !catalogOpen;
   const sidebarFooter = librarySwitcher ? (
     <div className="shrink-0 border-t bg-muted/30 px-3 py-2 text-xs">
@@ -208,7 +212,8 @@ function WorkspaceShell({
               <LibraryCatalogPanel binding={base} navigation={navigation} selection={selection}
                 onItemOpen={narrow ? () => setCatalogOpen(false) : undefined} />
             </div>
-            <AnnotationBrowserConnection binding={base} navigation={navigation} />
+            <AnnotationBrowserConnection binding={base} navigation={navigation}
+              onItemOpen={narrow ? () => setCatalogOpen(false) : undefined} />
           </div>
         </WorkspaceSidebar>
       </aside>
@@ -255,7 +260,7 @@ function WorkspaceShell({
                     setPanelError(false);
                     if (hidingFocus) panelButton.current?.focus();
                   }}>
-                  <PanelRight className="size-4" /><span className="hidden lg:inline">付属</span>
+                  <PanelRight className="size-4" /><span className="hidden lg:inline">ノート・添付</span>
                 </Button>
                 {panelError && <p role="alert" className="pointer-events-none absolute right-0 top-full z-50 w-max max-w-[min(90vw,32rem)] rounded border bg-background p-2 text-xs shadow-md">操作を完了または取り消してから付属ノート・添付を切り替えてください。</p>}
               </div>
@@ -283,13 +288,16 @@ function WorkspaceShell({
           </div>
         </WorkspaceHeader>
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-            {binding ? <LibraryContentState key={binding.documentId} binding={binding} renderDocument={renderDocument} renderMarkdown={renderMarkdown} /> : <EmptyContent />}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {!focused && <SummaryTabs binding={base} navigation={navigation} />}
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+              {binding ? <LibraryContentState key={binding.documentId} binding={binding} renderDocument={renderDocument} renderMarkdown={renderMarkdown} /> : <EmptyContent />}
+            </div>
           </div>
           <aside ref={panelRef} id="workspace-related-panel"
-            className={focused || !panelOpen ? 'hidden' : 'w-[min(20rem,35%)] min-w-0 shrink-0'}
+            className={focused || !panelOpen ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,35%)]'} min-w-0 shrink-0`}
             hidden={focused || !panelOpen} inert={focused || !panelOpen}>
-            <RelatedContentPanel binding={base} navigation={navigation} />
+            <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow} onNoteShown={setNoteShown} />
           </aside>
         </div>
       </div>
@@ -307,7 +315,7 @@ function EmptyContent() {
 function LibraryContentState({ binding, renderDocument, renderMarkdown }: {
   binding: DocumentLibraryBinding;
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
-  renderMarkdown(binding: DocumentLibraryBinding): ReactNode;
+  renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
 }) {
   const [kind, setKind] = useState<'document' | 'markdown' | 'attachment' | null>(null);
   // One logical read-only loader spans kind resolution and the Suspense chunk fallback.

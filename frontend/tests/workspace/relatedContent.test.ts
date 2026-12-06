@@ -7,7 +7,17 @@ const make = (): LibrarySnapshot => ({ kind:'library', id:'library', version:'ve
 test('related projection uses exact live owner and child identities for owner or child selection', () => {
  const catalog=make();const owner=projectRelatedContent(catalog,'owner');assert.equal(owner.status,'ready');
  if(owner.status==='ready')assert.deepEqual(owner.items.map(x=>[x.id,x.kind]),[['note','markdown'],['ink','notebook'],['file','attachment']]);
+ if(owner.status==='ready')assert.deepEqual(owner.owner,{id:'owner',kind:'pdf',title:'owner'});
  assert.deepEqual(projectRelatedContent(catalog,'note'),owner);assert.deepEqual(projectRelatedContent(catalog,'missing'),{status:'unavailable'});
+});
+test('the newest live summary is offered beside the owner', () => {
+ const catalog=make();
+ const summary=(id: string, position: number): LibraryItem => ({...item(id,'markdown','owner'), position, metadata:{'papeer.summary':'v1'}});
+ catalog.items.push(summary('new',9),summary('old',2));
+ const ready=projectRelatedContent(catalog,'owner');assert.equal(ready.status,'ready');if(ready.status!=='ready')return;
+ assert.equal(ready.summaryId,'new');assert.deepEqual(ready.items.filter(x=>x.summary).map(x=>x.id),['new','old']);
+ catalog.deletions=[{id:'deletion',active:true,itemIds:['new'],observed:[]}];
+ const after=projectRelatedContent(catalog,'owner');assert.equal(after.status==='ready'&&after.summaryId,'old');
 });
 test('deleted targets, duplicate identities and deleted owner never become panel targets', () => {
  const catalog=make();catalog.deletions=[{id:'deletion',active:true,itemIds:['file'],observedVersions:{},timestamp:1} as unknown as LibrarySnapshot['deletions'][number]];
