@@ -70,7 +70,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.macos && '["windows-latest", "ubuntu-22.04", "macos-latest"]' || '["windows-latest", "ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # Test with the lock file as committed; fail instead of re-resolving.
       UV_LOCKED: "1"

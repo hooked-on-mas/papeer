@@ -11,7 +11,7 @@
     "Rust: run cargo tree --locked --offline --target x86_64-pc-windows-msvc (and --edges normal; --depth 1 for the direct dependencies), then read package.license of the exact cached Cargo.toml through cargo metadata --offline. Other-platform entries in Cargo.lock are excluded.",
     "A production or normal-graph reachability flag means dependency graph inclusion, not proof that code survives tree shaking or appears in the released binary. Inspect final build artifacts separately before publication.",
     "License strings are kept as declared upstream, rather than silently normalized to a different SPDX expression. Unknown means this audit did not verify a license for that locked version.",
-    "Unknown licenses: 67 JavaScript rows (10 production, 57 development), 0 of them relevant to Windows 11 x64; 14 Python rows, 6 of them reachable on Windows 11 x64; 0 Rust rows."
+    "Unknown licenses: 67 JavaScript rows (10 production, 57 development), 0 of them relevant to Windows 11 x64; 8 Python rows, 0 of them reachable on Windows 11 x64; 0 Rust rows."
   ],
   "sourceFiles": [
     {
@@ -31,7 +31,7 @@
     "python": {
       "rows": 58,
       "directRows": 22,
-      "unknownLicenseRows": 14,
+      "unknownLicenseRows": 8,
       "scopeCounts": {
         "build": 7,
         "runtime": 32,
@@ -93,9 +93,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "MIT",
+        "licenseEvidence": ".venv/Lib/site-packages/altgraph-0.17.5.dist-info/METADATA",
+        "installedOnAuditMachine": true
       },
       {
         "name": "annotated-doc",
@@ -345,9 +345,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "MIT",
+        "licenseEvidence": ".venv/Lib/site-packages/pefile-2024.8.26.dist-info/METADATA",
+        "installedOnAuditMachine": true
       },
       {
         "name": "pillow",
@@ -435,9 +435,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "licenseEvidence": ".venv/Lib/site-packages/pyinstaller-6.22.3.dist-info/METADATA",
+        "installedOnAuditMachine": true
       },
       {
         "name": "pyinstaller-hooks-contrib",
@@ -447,9 +447,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "GPL-2.0-or-later (standard hooks); Apache-2.0 (runtime hooks)",
+        "licenseEvidence": ".venv/Lib/site-packages/pyinstaller_hooks_contrib-2026.7.dist-info/licenses/LICENSE",
+        "installedOnAuditMachine": true
       },
       {
         "name": "pymupdf",
@@ -589,9 +589,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "BSD-3-Clause",
+        "licenseEvidence": ".venv/Lib/site-packages/pywin32_ctypes-0.2.3.dist-info/METADATA",
+        "installedOnAuditMachine": true
       },
       {
         "name": "pyyaml",
@@ -630,9 +630,9 @@
         "scopes": [
           "build"
         ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
+        "license": "MIT",
+        "licenseEvidence": ".venv/Lib/site-packages/setuptools-84.2.1.dist-info/METADATA",
+        "installedOnAuditMachine": true
       },
       {
         "name": "starlette",
