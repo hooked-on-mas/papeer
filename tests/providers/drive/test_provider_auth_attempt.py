@@ -17,6 +17,7 @@ from papeer.core.providers.drive.verifier import create_google_drive_provider_ho
 def authorization(monkeypatch, tmp_path):
     monkeypatch.setattr(auth, 'desktop_oauth', lambda: DesktopOAuth('synthetic.apps.googleusercontent.com'))
     monkeypatch.setattr(auth, 'setup_status', lambda: {'configured': True, 'setup_error': None})
+    monkeypatch.setattr(auth, '_supported', lambda: True)  # DPAPI itself is replaced below; the platform guard is not under test.
     monkeypatch.setattr(auth, '_attempt', None)
     monkeypatch.setattr(auth, '_error', None)
     monkeypatch.setattr(auth, '_error_code', None)

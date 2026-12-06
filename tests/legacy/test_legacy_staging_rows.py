@@ -495,6 +495,10 @@ def test_cancel_stops_the_extraction_at_every_point_and_never_returns_a_partial_
         else:
             assert result['rows'] == whole['rows']
             outcomes.add('complete')
+    # A token that never asks to stop: the number of polls can differ between runs (it did on Linux CI), so the
+    # last count above may still cancel; the complete case does not depend on it.
+    assert extract(synthetic, captured, cancel=CancelAfter(10 ** 9))['rows'] == whole['rows']
+    outcomes.add('complete')
     assert outcomes == {'cancelled', 'complete'}
     assert not [path for path in tmp_path.rglob('.analysis-*')]
 

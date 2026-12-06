@@ -96,6 +96,11 @@ def _path():
     return device_directory() / "google-drive-credentials.dpapi"
 
 
+def _supported() -> bool:
+    """The desktop sign-in keeps its credentials with Windows DPAPI; tests replace this and `_protect`."""
+    return sys.platform == "win32"
+
+
 def _protect(data: bytes, *, decrypt: bool = False) -> bytes:
     if sys.platform != "win32":
         raise ValueError("Google Drive APIへの接続は現在Windows版に対応しています。")
@@ -433,7 +438,7 @@ def reopen() -> dict:
 def _connect_attempt(capture: Callable[[object], bool] | None = None) -> tuple[dict, object]:
     """Open the system browser; finish asynchronously so the sidecar can continue answering."""
     global _attempt, _error, _error_code
-    if sys.platform != "win32":
+    if not _supported():
         raise ValueError("Google Drive APIへの接続は現在Windows版に対応しています。")
     config = desktop_oauth()
     if not config.configured:

@@ -249,6 +249,7 @@ def test_real_auth_module_sets_completion_marker_only_after_valid_code_save(monk
     from urllib.request import ProxyHandler, build_opener
     from papeer.core.cloud_drive_config import DesktopOAuth
     monkeypatch.setattr(auth, 'desktop_oauth', lambda: DesktopOAuth('synthetic.apps.googleusercontent.com'))
+    monkeypatch.setattr(auth, '_supported', lambda: True)  # The credential save is faked below; the platform guard is not under test.
     monkeypatch.setattr(auth, 'setup_status', lambda: {'configured': True, 'setup_error': None})
     monkeypatch.setattr(auth, '_attempt', None)
     monkeypatch.setattr(auth, '_error', None)
