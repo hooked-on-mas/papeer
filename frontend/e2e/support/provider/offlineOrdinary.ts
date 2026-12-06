@@ -210,6 +210,10 @@ export async function showOfflinePanel(page: Page) {
   // The way in sits under Google Drive on the first screen; a device without a network starts there.
   const input = offlinePanel(page).getByLabel('端末のパスフレーズ');
   const link = page.getByRole('button', { name: 'オフラインで開く', exact: true });
+  // A remembered Google Drive library starts on the Drive side; the way in is one step back.
+  const back = page.getByRole('button', { name: '保存先を選び直す', exact: true });
+  await link.or(input).or(back).first().waitFor({ timeout: 25_000 });
+  if (!await input.isVisible() && !await link.isVisible()) await back.click();
   await link.or(input).first().waitFor({ timeout: 25_000 });
   if (!await input.isVisible()) await link.click();
   await input.waitFor({ timeout: 25_000 });
