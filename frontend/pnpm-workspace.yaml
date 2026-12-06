@@ -4,8 +4,11 @@ overrides:
   # Remove this once chevrotain requires lodash-es 4.18.1 or later (README「依存ライブラリ」).
   lodash-es: "^4.18.1"
   # Security fixes for transitive dependencies; direct KaTeX alone does not update Mermaid/rehype.
-  dompurify: "^3.4.17"
+  dompurify: "^3.5.0"
   katex: "^0.18.7"
   source-map-js: "^1.2.2"
   # eslint-plugin-react-hooks 7.1.1 pulls zod 3.25.x, which has GHSA-mrhx-c7xc-m3w5.
   zod: "^4.6.6"
+  # eslint pulls cross-spawn 7.0.6 and several packages pull minimatch 11.0.9; both have advisories.
+  cross-spawn: "^7.1.1"
+  "minimatch@^11": "^11.0.10"
