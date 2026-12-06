@@ -160,7 +160,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
           {provider && providerState && <ProviderConnectionPanel controller={provider} state={providerState} />}
         </div>}
         {state.phase === 'recovery-required' && <div className="space-y-3">
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">保存先を確認できません。接続と保存データを確認してください。</p>
+          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">保存先を確認できません。接続と保存データを確認してください。{state.error && <span data-recovery-detail className="mt-1 block break-all text-xs opacity-80">（詳細: {state.error.slice(0, 160)}）</span>}</p>
           <Button type="button" variant="outline" className="w-full" onClick={retry}>再確認</Button>
           {provider && providerState && session.getRuntimeStorageKind() === 'google-drive' && (!offlineRuntime || reconnectRequested) &&
             <ProviderConnectionPanel controller={provider} state={providerState} initiallyExpanded />}
