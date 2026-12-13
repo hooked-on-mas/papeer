@@ -253,3 +253,10 @@ test('the related panel can ask the library list to start creating or attaching,
   assert.deepEqual(calls,['note:owner','note:other','file:owner']);
   release();assert.equal(f.commands.requestAttachFile('owner'),false);
 });
+test('the callback for a new attached note is passed through to the library list unchanged', () => {
+  const f=fixture(),seen:unknown[]=[];
+  const onCreated=()=>true;
+  const release=f.commands.registerCatalogActions({},{createAttachedNote:(_id,callback)=>{seen.push(callback);return true;},attachFile:()=>true});
+  assert.equal(f.commands.requestAttachedNote('owner',onCreated),true);assert.equal(f.commands.requestAttachedNote('owner'),true);
+  assert.deepEqual(seen,[onCreated,undefined]);release();
+});

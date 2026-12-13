@@ -13,7 +13,7 @@ import { NativeSelect } from '../../../components/ui/native-select';
 import { TagChip } from '../../../components/ui/TagChip';
 import type { WorkspaceSelectionSession } from '../../workspace/WorkspaceSelectionSession';
 import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
-import type { CatalogActions } from '../../workspace/WorkspaceCommandSession';
+import type { AttachedNoteCreated, CatalogActions } from '../../workspace/WorkspaceCommandSession';
 import { FileChooserHold } from '../../workspace/FileChooserHold';
 import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
@@ -23,6 +23,7 @@ import { LibraryChildRowView, LibraryFolderRowView, LibraryPaperRowView } from '
 import { defaultNoteTitle } from './defaultNoteTitle';
 import { LibraryTagEditor, type LibraryTagDraft } from './LibraryTagEditor';
 import { LibraryConflictPanel } from './LibraryConflictPanel';
+import { LibraryDeleteNotice, LibraryDropOverlay } from './LibraryDeleteNotice';
 import { LibraryFolderEditor, type LibraryFolderDraft } from '../tree/LibraryFolderEditor';
 import { LibraryRelationEditor, type LibraryRelationDraft } from './LibraryRelationEditor';
 import { LibraryBibliographyEditor, createBibliographyDraft, type LibraryBibliographyDraft } from './LibraryBibliographyEditor';
@@ -84,6 +85,11 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(null), [relationDraft, setRelationDraft] = useState<LibraryRelationDraft | null>(null);
   const [bibliographyDraft, setBibliographyDraft] = useState<LibraryBibliographyDraft | null>(null);
   const [comparison, setComparison] = useState<DeletedContentComparisonRequest | null>(null);
+  // The notice after a delete; deletionId is absent when the record could not be found, so there is nothing to undo.
+  const [deleteNotice, setDeleteNotice] = useState<{ seq: number; message: string; deletionId?: string; undoId?: string } | null>(null);
+  const deleteNoticeSeq = useRef(0);
+  // A file is being dragged over the window.
+  const [fileDragging, setFileDragging] = useState(false);
   const attachmentInput = useRef<HTMLInputElement>(null), attachmentOwner = useRef<string | null>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
   const chooser = useRef(new FileChooserHold());
@@ -241,7 +247,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     } finally { setOpening(false); }
   };
   // The name is offered ready-made, so a note is one press away; it avoids the names already used beside it.
+  // Where the related panel wants to show the note it asked for; every other way to start or end a creation drops it.
+  const createdCallback = useRef<AttachedNoteCreated | undefined>(undefined);
   const startCreate = (ownerId: string | null, folderId?: string | null) => {
+    createdCallback.current = undefined;
     const owner = ownerId ? itemById.get(ownerId) : undefined;
     const parentId = folderId !== undefined ? folderId : selectedFolderId;
     const folder = parentId && folderById.has(parentId) ? parentId : null;
@@ -259,18 +268,25 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   };
   // The related panel asks for the same two actions as the row menu; it reads this ref so a stale closure is never used.
   const panelActions = useRef<CatalogActions>({ createAttachedNote: () => false, attachFile: () => false });
+  const closeCreate = () => { createdCallback.current = undefined; setCreateDraft(null); setSelectedOwnerId(null); };
   const panelOwner = (ownerId: string) => {
     const owner = itemById.get(ownerId);
     return !!owner && !owner.ownerId && owner.kind !== 'attachment' && canEdit && !formOpen;
   };
   panelActions.current = {
-    createAttachedNote: ownerId => { if (!panelOwner(ownerId)) return false; startCreate(ownerId); return true; },
+    createAttachedNote: (ownerId, onCreated) => { if (!panelOwner(ownerId)) return false; startCreate(ownerId); createdCallback.current = onCreated; return true; },
     attachFile: ownerId => panelOwner(ownerId) && startAttach(ownerId),
   };
   useEffect(() => commands?.registerCatalogActions({}, {
-    createAttachedNote: ownerId => panelActions.current.createAttachedNote(ownerId),
+    createAttachedNote: (ownerId, onCreated) => panelActions.current.createAttachedNote(ownerId, onCreated),
     attachFile: ownerId => panelActions.current.attachFile(ownerId),
   }), [commands]);
+  // The related panel may show the new note itself; otherwise it opens as before.
+  const openCreated = async (id: string, kind: LibraryCreateInput['kind']) => {
+    const onCreated = createdCallback.current; createdCallback.current = undefined;
+    if (onCreated?.(id, kind)) { setOpenedCreatedId(id); return; }
+    await open(id);
+  };
   const create = async () => {
     const draft = createDraft;
     if (!draft) return;
@@ -286,7 +302,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     setSelectedOwnerId(null);
     scopeFormHeld.current = formOpen || opening;
     const id = library.getSnapshot().createdId;
-    if (id) await open(id);
+    if (id) await openCreated(id, draft.kind);
   };
   const retry = async () => {
     const creating = library.getSnapshot().pendingKind === 'create';
@@ -296,9 +312,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     setSelectedOwnerId(null);
     scopeFormHeld.current = formOpen || opening;
     const id = library.getSnapshot().createdId;
-    if (id) await open(id);
+    if (id) await openCreated(id, createDraft?.kind ?? 'markdown');
   };
   const cancelCreate = async () => {
+    createdCallback.current = undefined;
     await library.cancelCreate();
   };
   const importAttachment = async (file: File, ownerId: string) => {
@@ -313,20 +330,23 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     const saved = await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) });
     const id = library.getSnapshot().createdId; if (saved && id) await open(id);
   };
+  // Imports in order and opens the last one; a failure stops the rest.
+  const importMany = async (files: File[]) => {
+    const folderId = selectedFolder?.id ?? null;
+    revealFolder(folderId);
+    let last: string | null = null;
+    for (const file of files) {
+      if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
+      last = library.getSnapshot().createdId ?? last;
+    }
+    if (last) await open(last);
+  };
   const importDropped = useRef<(files: File[]) => void>(() => {});
   importDropped.current = files => {
     if (!canEdit || formOpen) return;
-    const folderId = selectedFolder?.id ?? null;
-    revealFolder(folderId);
-    void (async () => {
-      let last: string | null = null;
-      for (const file of files) {
-        if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
-        last = library.getSnapshot().createdId ?? last;
-      }
-      if (last) await open(last);
-    })();
+    void importMany(files);
   };
+  const dropReady = useRef(false); dropReady.current = canEdit && !formOpen;
   // A PDF dropped anywhere on the window is imported. Without the handlers a browser leaves the app to show a dropped file.
   useEffect(() => {
     const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
@@ -338,10 +358,26 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       event.preventDefault(); event.stopPropagation();
       importDropped.current(pdfs);
     };
+    // The overlay counts enter and leave events (Safari reports no relatedTarget on leave); drop, dragend and Esc end it at once.
+    let depth = 0;
+    const stop = () => { depth = 0; setFileDragging(false); };
+    const enter = (event: DragEvent) => { if (!carriesFiles(event)) return; depth++; if (dropReady.current) setFileDragging(true); };
+    const leave = (event: DragEvent) => { if (!carriesFiles(event)) return; depth = Math.max(0, depth - 1); if (!depth) setFileDragging(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') stop(); };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragend', stop);
+    window.addEventListener('drop', stop, true);
+    window.addEventListener('keydown', escape);
     window.addEventListener('dragover', over);
     window.addEventListener('drop', take, true);
     window.addEventListener('drop', over);
     return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragend', stop);
+      window.removeEventListener('drop', stop, true);
+      window.removeEventListener('keydown', escape);
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', take, true);
       window.removeEventListener('drop', over);
@@ -375,7 +411,33 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     if (draft.childNotes === 'detach') {
       for (const id of draft.ids) revealFolder(itemById.get(id)?.folderId ?? null);
     }
-    if (await library.deleteItems(draft.ids, draft.childNotes)) setRelationDraft(null);
+    const before = new Set(library.getSnapshot().deletions.map(record => record.id));
+    const titles = draft.ids.map(id => itemById.get(id)?.title ?? '');
+    if (!await library.deleteItems(draft.ids, draft.childNotes)) return;
+    setRelationDraft(null);
+    // The record this delete made, if it can be found, is what "元に戻す" restores.
+    const record = library.getSnapshot().deletions.find(value => !before.has(value.id) && draft.ids.some(id => value.itemIds.includes(id)));
+    setDeleteNotice({ seq: ++deleteNoticeSeq.current, deletionId: record?.id, undoId: library.latestUndoId() ?? undefined,
+      message: draft.ids.length === 1 ? `「${titles[0]}」を削除しました` : `${draft.ids.length}件の資料を削除しました` });
+    // The deleted document would otherwise stay open read-only; go back to the one before it.
+    const openId = navigation.getSnapshot().documentId;
+    if (record && openId && record.itemIds.includes(openId) && navigation.getSnapshot().back.length > 0) void navigation.back();
+  };
+  const revealDeletion = (deletionId: string) => {
+    const record = state.deletions.find(value => value.id === deletionId); if (!record) return false;
+    for (const id of record.itemIds) {
+      const deletedItem = deletedItemById.get(id); if (!deletedItem) continue;
+      revealFolder(deletedItem.folderId);
+      if (deletedItem.ownerId) revealItems([deletedItem.ownerId]);
+    }
+    return true;
+  };
+  // The notice's 元に戻す: while the delete is still the newest history entry it is a real undo (links and detached notes come back too);
+  // otherwise only the deletion record is restored.
+  const undoDelete = async (notice: { deletionId?: string; undoId?: string }): Promise<boolean> => {
+    if (notice.deletionId) revealDeletion(notice.deletionId);
+    if (canEdit && !formOpen && notice.undoId && library.latestUndoId() === notice.undoId) return library.undo();
+    return notice.deletionId ? library.restoreDeleted(notice.deletionId) : false;
   };
   const saveFolder = async () => {
     if (!folderDraft) return;
@@ -444,10 +506,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           if (file && ownerId) void importAttachment(file, ownerId).finally(() => finishFile(token));
           else finishFile(token);
         }} />, portalHost)}
-    <input ref={attachPdf} type="file" accept="application/pdf,.pdf" className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
-      onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
+    <input ref={attachPdf} type="file" accept="application/pdf,.pdf" multiple className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
+      onChange={event => { const files = [...event.currentTarget.files ?? []]; event.currentTarget.value = '';
         const token = chooser.current.current() ?? chooser.current.begin()!;
-        if (file) void importPdf(file).finally(() => finishFile(token)); else finishFile(token); }} />
+        if (files.length > 1) void importMany(files).finally(() => finishFile(token));
+        else if (files.length) void importPdf(files[0]).finally(() => finishFile(token)); else finishFile(token); }} />
+    {portalHost && fileDragging && canEdit && !formOpen && createPortal(<LibraryDropOverlay folderName={selectedFolder?.title ?? '未分類'} />, portalHost)}
+    {portalHost && deleteNotice && createPortal(<LibraryDeleteNotice id={String(deleteNotice.seq)} message={deleteNotice.message}
+      onUndo={deleteNotice.deletionId && state.deletions.some(record => record.id === deleteNotice.deletionId) ? () => { void undoDelete(deleteNotice).then(ok => { if (ok) setDeleteNotice(null); }); } : undefined}
+      onClose={() => setDeleteNotice(null)} />, portalHost)}
 
     <div role="search" aria-label="資料検索" className="shrink-0 space-y-2 border-b px-2.5 py-2">
       <div className="flex items-center gap-1">
@@ -674,6 +741,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <Plus className="size-3.5" />最初のノートを作成
           </Button>
         </div>
+        <p className="text-xs text-muted-foreground">PDF をこの画面にドロップしても取り込めます。</p>
       </div>
     )}
     <LibraryHierarchy rows={rows} focusedKey={focusedKey} focusRequest={focusRequest} selectedFolderId={selectedFolder?.id ?? null}
@@ -721,7 +789,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-max min-w-44">
+              <DropdownMenuContent align="end" className="w-max min-w-44" onClick={event => event.stopPropagation()}>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(null, row.id)}>このフォルダーにノートを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: row.id })}>子フォルダーを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
@@ -823,7 +891,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-max min-w-44">
+              {/* The menu is portaled, but its clicks still bubble through the row in React and would open the item. */}
+              <DropdownMenuContent align="end" className="w-max min-w-44" onClick={event => event.stopPropagation()}>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
                   {item.read ? '未読にする' : '既読にする'}
                 </DropdownMenuItem>
@@ -883,7 +952,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </ul>
     </details>}
 
-    <Dialog open={!!createDraft} onOpenChange={open => { if (!open && !state.busy) { setCreateDraft(null); setSelectedOwnerId(null); } }}>
+    <Dialog open={!!createDraft} onOpenChange={open => { if (!open && !state.busy) closeCreate(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader><DialogTitle>新しいノートを作成</DialogTitle></DialogHeader>
         {createDraft && <form className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void create(); }}>
@@ -913,7 +982,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             </div>
           </div>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={state.busy} onClick={() => { setCreateDraft(null); setSelectedOwnerId(null); }}>キャンセル</Button>
+            <Button type="button" variant="outline" disabled={state.busy} onClick={closeCreate}>キャンセル</Button>
             <Button type="submit" disabled={!canEdit || formOpen || !createDraft.title.trim()}>ノートを作成</Button>
           </div>
         </form>}

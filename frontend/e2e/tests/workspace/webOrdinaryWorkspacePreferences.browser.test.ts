@@ -18,7 +18,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary scoped disp
     const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
     await editor.fill('表示設定で本文を変更しない\n'); await editor.blur();
     const saved = await ordinaryMarkdownSaved(page, id, '表示設定で本文を変更しない\n', 1);
-    await page.getByRole('button', { name: '右に並べて表示', exact: true }).click();
+    await page.getByRole('button', { name: 'プレビューと並べる', exact: true }).click();
     await page.locator('[data-editor-placement="right"]').waitFor();
     phase = 'display';
     await page.getByRole('button', { name: '表示設定', exact: true }).click();

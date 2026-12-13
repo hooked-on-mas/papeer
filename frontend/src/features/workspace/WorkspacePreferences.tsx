@@ -1,4 +1,6 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { BrowserHostContext } from '../reader/BrowserHostContext';
+import { describeDeviceStorage, readDeviceStorage, type DeviceStorageApi, type DeviceStorageState } from './deviceStorage';
 import { SlidersHorizontal } from 'lucide-react';
 import type { LibraryScopeBinding } from '../reader/DocumentLibraryBinding';
 import { EDITOR_WIDTHS, SIDEBAR_WIDTHS, WorkspaceSession, type WorkspacePreference } from './WorkspaceSession';
@@ -39,6 +41,22 @@ export function WorkspaceSettings() {
   const session = useWorkspacePreferences();
   return session ? <WorkspaceSettingsView session={session} /> : <NoWorkspaceSettings />;
 }
+/** Read-only: whether the browser protects this device's data from automatic cleanup (web build only). */
+function DeviceStorageRow({ storage }: { storage: DeviceStorageApi }) {
+  const [info, setInfo] = useState<DeviceStorageState | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readDeviceStorage(storage).then(next => { if (live) setInfo(next); });
+    return () => { live = false; };
+  }, [storage]);
+  return <div className="grid grid-cols-[8.5rem_1fr] items-start gap-3">
+    <span className="text-muted-foreground">この端末の保存</span>
+    <div>
+      <p>{info ? describeDeviceStorage(info) : '確認中…'}</p>
+      {info?.persisted === false && <p className="mt-1 text-xs text-muted-foreground">ホーム画面に追加して使うと保護されやすくなります。</p>}
+    </div>
+  </div>;
+}
 function NoWorkspaceSettings() { useWorkspaceFocusGuard('settings', () => true); return null; }
 function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
@@ -46,6 +64,7 @@ function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
   const openRef = useRef(false); openRef.current = open;
   const changeOpen = (value: boolean) => { openRef.current = value; setOpen(value); };
   useWorkspaceFocusGuard('settings', () => !openRef.current);
+  const browserHost = useContext(BrowserHostContext);
   const currentSidebar = state.value.sidebarWidth;
   const sidebarOptions = SIDEBAR_WIDTHS.some(width => width === currentSidebar)
     ? [...SIDEBAR_WIDTHS]
@@ -86,6 +105,7 @@ function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
             {EDITOR_WIDTHS.map(width => <option key={width} value={width}>{width}%</option>)}
           </NativeSelect>
         </label>
+        {browserHost?.storage && open && <DeviceStorageRow storage={browserHost.storage} />}
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => changeOpen(false)}>表示設定を閉じる</Button>

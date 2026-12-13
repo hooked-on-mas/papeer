@@ -26,7 +26,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary Markdown au
     await editor.press('Control+End'); await page.keyboard.insertText('追記\n'); await editor.blur();
     const secondText = '自動保存の本文\n追記\n';
     await ordinaryMarkdownSaved(page, id, secondText, 2);
-    await page.getByRole('button', { name: '右に並べて表示', exact: true }).click();
+    await page.getByRole('button', { name: 'プレビューと並べる', exact: true }).click();
     editor = page.getByRole('complementary', { name: '右側の編集', exact: true }).getByRole('textbox', { name: 'Markdownノート', exact: true });
     await editor.waitFor(); assert.equal(await page.getByRole('textbox', { name: 'Markdownノート', exact: true }).count(), 1);
     await page.getByRole('button', { name: '元に戻す', exact: true }).click();
@@ -52,7 +52,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary Markdown au
     const failed = await ordinaryMarkdown(page, id);
     assert.equal(failed.edits.length, 4); assert.equal(failed.intents.length, 1);
     await assertOrdinaryMarkdownText(editor, failedText);
-    await page.getByRole('button', { name: '中央に戻す', exact: true }).click();
+    await page.getByRole('button', { name: '並べて表示をやめる', exact: true }).click();
     assert.equal(await page.getByRole('complementary', { name: '右側の編集', exact: true }).count(), 1);
     await assertOrdinaryMarkdownText(editor, failedText);
     const afterGuard = await ordinaryMarkdown(page, id); assert.deepEqual(afterGuard.intents, failed.intents);
@@ -76,7 +76,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary Markdown au
     phase = 'typing-after-recovery';
     const finalText = failedText + '保存後の追記\n'; await editor.fill(finalText); await editor.blur();
     const final = await ordinaryMarkdownSaved(page, id, finalText, 6);
-    await page.getByRole('button', { name: '中央に戻す', exact: true }).click();
+    await page.getByRole('button', { name: '並べて表示をやめる', exact: true }).click();
     assert.equal(await page.getByRole('textbox', { name: 'Markdownノート', exact: true }).count(), 1);
     phase = 'cold-restart'; const reopened = await app.restart(title);
     assert.equal(await reopened.locator('[data-content-document]').getAttribute('data-content-document'), id);

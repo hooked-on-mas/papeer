@@ -14,7 +14,8 @@ import { EditMemoryDatabase } from './editMemoryDatabase.ts';
 import { outcome, outcomeAsync, record, stable, uuid, type Rng, type Tally } from './libraryHistoryDifferential.ts';
 
 /** Structural (public members only), so the legacy copy and the product class are both accepted. */
-export type PublicSession = Pick<LibrarySession, { [K in keyof LibrarySession]: K }[keyof LibrarySession]>;
+// latestUndoId is a read-only UI helper the frozen legacy sessions do not have.
+export type PublicSession = Pick<LibrarySession, Exclude<{ [K in keyof LibrarySession]: K }[keyof LibrarySession], 'latestUndoId'>>;
 export type SessionModule = { LibrarySession: new (options: ConstructorParameters<typeof LibrarySession>[0]) => PublicSession };
 type Catalog = { read: RepositoryState; value?: LibrarySnapshot; deletedGraphs: Map<string, EditGraph> };
 type Versions = { batch(id: string): unknown; snapshot(id: string): unknown; publicationOrigin(id: string): unknown; contentVersion(itemId: string, head: string): boolean };

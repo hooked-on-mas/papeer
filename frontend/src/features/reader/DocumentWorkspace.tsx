@@ -5,6 +5,7 @@ import { SurfaceGestureGate } from './input/surfaceGestureGate';
 import { hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining } from './input/usePdfPointerInput';
 import { DocumentReferenceSurface } from './reference/DocumentReferenceSurface';
 import { CanonicalPdfOutline } from './pdf/CanonicalPdfOutline';
+import { ReaderBackPill } from './navigation/ReaderBackPill';
 
 /** One editor is placed in either column. A reference borrows only its read model. */
 export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibraryView; renderSurface(view: DocumentLibraryView): ReactNode }) {
@@ -53,11 +54,15 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
     {displayed.map(surface => <DocumentSurface key={surface} view={view} surface={surface} renderSurface={renderSurface}
       gate={gate} suppressClick={suppressClick} />)}
   </div>;
+  const backPill = !view.loading && view.pageCount > 0
+    ? <ReaderBackPill key={view.documentId} back={view.back} pageNumber={view.pageIndex + 1} goBack={view.goBack} /> : null;
+  // The back button sits over the pages, never over the outline.
+  const reading = <div className="relative flex h-full min-h-0 min-w-0 flex-1">{panes}{backPill}</div>;
   const editor = view.kind === 'pdf' ? <div className="flex h-full min-h-0 min-w-0">
     <CanonicalPdfOutline pages={view.pdfSearch.pages} currentPageId={view.pdfSearch.currentPageId} resources={view.pdfSearch.resources}
       navigate={hit => { view.pdfSearch.clear(); return view.pdfSearch.navigate(hit); }} />
-    {panes}
-  </div> : panes;
+    {reading}
+  </div> : reading;
   return <ReaderWorkspace placement={view.placement} editor={editor} reference={<section data-reader-reference tabIndex={0}
     aria-label="参照ページ" className="h-full min-h-0 min-w-0">{view.reference.status === 'ready'
       ? <DocumentReferenceSurface view={view.reference.view} /> : <div role="status">{view.reference.reason}</div>}</section>} />;

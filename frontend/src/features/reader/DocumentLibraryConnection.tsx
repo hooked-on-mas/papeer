@@ -712,6 +712,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       && binding.sessions.getSnapshot().active && session.canNavigate() && append.canLeave() && !isPdfPointerDraining(rootRef.current); },
     reportMeasurement: referencePlace.reportMeasurement,
   } } : { status: 'unavailable', reason: deleted ? 'この文書は削除されています。' : '固定されたページを表示できません。' };
+  const backLocation = reading.back[reading.back.length - 1], backIndex = backLocation ? pages.findIndex(value => value.id === backLocation.pageId) : -1;
+  const backTarget = backLocation && backIndex >= 0 ? { pageNumber: backIndex + 1, depth: reading.back.length, top: backLocation } : null;
   const conflictAllowed = () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
     && binding.sessions.getSnapshot().ready && session.canNavigate() && append.canLeave() && translationCanLeave() && notebookCanLeave()
     && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current) && !isPdfPointerDraining(rootRef.current);
@@ -827,7 +829,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       : reading.error ? '表示位置を保存できません。再試行してください。' : '') || (state.error ? '書き込みを保存できません。内容を保持しています。再試行してください。' : ''), status,
     errorDismissOnly: !loadError && !assetError && !!commandError,
     page, asset: asset.asset, assetError: asset.error, retryAsset,
-    pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, zoom, editor: ink.editor, state,
+    pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, back: backTarget, goBack: () => { commands.dispatch({ type: 'history', direction: 'back' }); }, zoom, editor: ink.editor, state,
     editable: ink.ready && !deleted && binding.sessions.isScopeWritable(), translationImport, rootRef, paneRef, referencePaneRef, landing, reportViewport, changeZoom,
     swipe: () => {},
     move: amount => { commands.dispatch({ type: 'step', amount }); }, jump: value => { commands.dispatch({ type: 'jump', page: value }); },

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Columns2, ImagePlus, PanelRight, Redo2, Undo2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { NativeSelect } from '../../../components/ui/native-select';
@@ -14,17 +15,52 @@ function Preview({ content, view }: { content: string; view: MarkdownLibraryView
   return <CanonicalMarkdownPreview content={content} imageResources={view.state.imageResources} resources={view.resources} />;
 }
 
+const SIDE_BY_SIDE_MIN_WIDTH = 700; // index.css hides the preview at or below this workspace width.
+
+/** True while the observed element is too narrow to show preview and editor side by side. */
+function useTooNarrowForSideBySide(ref: { current: HTMLElement | null }): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setNarrow(node.getBoundingClientRect().width <= SIDE_BY_SIDE_MIN_WIDTH);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref]);
+  return narrow;
+}
+
 export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }) {
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const tooNarrow = useTooNarrowForSideBySide(toolbarRef);
+  const sideBySideBlocked = view.placement === 'center' && tooNarrow;
+  // The button is not `disabled` for width (a disabled Button has no pointer events, so its title never shows, and iPad has no hover);
+  // tapping it explains the reason for a few seconds instead.
+  const [widthHint, setWidthHint] = useState(false);
+  useEffect(() => {
+    if (!widthHint) return;
+    const timer = setTimeout(() => setWidthHint(false), 4000);
+    return () => clearTimeout(timer);
+  }, [widthHint]);
+  const showWidthHint = widthHint && sideBySideBlocked;
   const imagePicker = useFocusFileChooser();
   const blocked = view.loading || !view.editable || view.state.editingBlocked;
   const selected = view.state.accepted?.version ?? '';
   return <>
-    <div role="toolbar" aria-label="Markdownノートの操作" className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
+    <div ref={toolbarRef} role="toolbar" aria-label="Markdownノートの操作" className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
       {!view.embedded && <>
-        <Button type="button" variant="ghost" size="sm" disabled={blocked}
-          onClick={() => { void view.moveEditor(view.placement === 'center' ? 'right' : 'center'); }}>
-          {view.placement === 'center' ? <><PanelRight className="size-3.5" />右に並べて表示</> : <><Columns2 className="size-3.5" />中央に戻す</>}
+        <Button type="button" variant="ghost" size="sm" disabled={blocked} aria-disabled={sideBySideBlocked || undefined}
+          className={sideBySideBlocked ? 'opacity-50' : undefined}
+          title={view.placement !== 'center' ? undefined : sideBySideBlocked ? '画面が狭いため並べられません（左右のパネルを閉じると並べられます）' : '左にプレビュー、右に編集欄を並べます'}
+          onClick={() => {
+            if (sideBySideBlocked) { setWidthHint(true); return; }
+            void view.moveEditor(view.placement === 'center' ? 'right' : 'center');
+          }}>
+          {view.placement === 'center' ? <><PanelRight className="size-3.5" />プレビューと並べる</> : <><Columns2 className="size-3.5" />並べて表示をやめる</>}
         </Button>
+        {showWidthHint && <span role="status" className="text-muted-foreground">画面が狭いため並べられません（左右のパネルを閉じると並べられます）</span>}
         <span className="mx-1 h-4 border-l" />
       </>}
       <Button type="button" variant="ghost" size="sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>

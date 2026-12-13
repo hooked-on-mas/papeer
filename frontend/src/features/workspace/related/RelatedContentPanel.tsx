@@ -73,9 +73,19 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
       if (current()) setError('資料を開けません。入力と保存状態を確認してください。');
     } finally { releases.forEach(release => release()); pending.current = false; if (lifetime.current === generation) setBusy(false); }
   };
+  // A new Markdown note opens here beside the document when there is room, like one picked from the list; otherwise it opens in the center.
+  const showNewNote = useRef<(id: string, kind: 'markdown' | 'notebook', ownerId: string) => boolean>(() => false);
+  showNewNote.current = (id, kind, ownerId) => {
+    if (!openInPanel || kind !== 'markdown' || navigation.getSnapshot().documentId !== ownerId) return false;
+    setNoteId(id); return true;
+  };
+  const mounted = useRef(true);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const addToOwner = (what: 'note' | 'file', ownerId: string) => {
     if (!commands || !available || pending.current) return;
-    const started = what === 'note' ? commands.requestAttachedNote(ownerId) : commands.requestAttachFile(ownerId);
+    const started = what === 'note'
+      ? commands.requestAttachedNote(ownerId, (id, kind) => mounted.current && showNewNote.current(id, kind, ownerId))
+      : commands.requestAttachFile(ownerId);
     setError(started ? '' : '今は追加できません。入力中の内容を確定してからやり直してください。');
   };
   const moveCenter = async (item: { id: string; kind: 'pdf' | 'notebook' | 'markdown' | 'attachment' }) => {

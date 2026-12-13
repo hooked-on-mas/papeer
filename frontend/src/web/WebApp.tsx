@@ -1,4 +1,4 @@
-import { lazy, StrictMode, useCallback } from 'react';
+import { lazy, StrictMode, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LibraryContentConnection } from '../features/reader/LibraryContentConnection';
 import { BootstrapConnection } from '../features/bootstrap/BootstrapConnection';
@@ -6,14 +6,15 @@ import type { BootstrapSession } from '../features/bootstrap/BootstrapSession';
 import type { DocumentLibraryBinding, LibraryScopeBinding } from '../features/reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../features/reader/navigation/ContentNavigationSession';
 import { BrowserHostContext, type BrowserHost } from '../features/reader/BrowserHostContext';
+import { requestPersistentStorage } from '../features/workspace/deviceStorage';
 import { createWebBootstrap } from './bootstrapComposition';
 import { useWebPwaRuntime, WebPwaBanner, WebPwaInstallHint } from './WebPwaRuntime';
 import './style.css';
 
 const BrowserDocumentLibrary = lazy(() => import('../adapters/browser/DocumentLibraryView').then(module => ({ default: module.BrowserDocumentLibrary })));
 const BrowserMarkdownLibrary = lazy(() => import('../adapters/browser/MarkdownLibraryView').then(module => ({ default: module.BrowserMarkdownLibrary })));
-// The page's own history and tab title: the reader keeps the tab name in step and ties browser back to its in-app back.
-const browserHost: BrowserHost = { history: window.history, window, getTitle: () => document.title, setTitle: title => { document.title = title; } };
+// The page's own history, tab title and storage: the reader keeps the tab name in step and ties browser back to its in-app back.
+const browserHost: BrowserHost = { history: window.history, window, getTitle: () => document.title, setTitle: title => { document.title = title; }, storage: navigator.storage };
 const renderDocument = (binding: DocumentLibraryBinding) => <BrowserDocumentLibrary binding={binding} />;
 const renderMarkdown = (binding: DocumentLibraryBinding, embedded?: boolean) => <BrowserMarkdownLibrary binding={binding} embedded={embedded} />;
 
@@ -30,6 +31,10 @@ function WebBootstrapRoot({ session }: { session: BootstrapSession }) {
       && !(creation && ['preparing', 'unknown', 'pending'].includes(creation.stage));
   }, [session]);
   const pwa = useWebPwaRuntime(canReload);
+  // Once a library is open, ask the browser to keep its data (best effort, once per page load).
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+  const libraryOpen = state.phase === 'ready' && session.getRetainedRuntime() !== null;
+  useEffect(() => { if (libraryOpen) void requestPersistentStorage(browserHost.storage); }, [libraryOpen]);
   return <BrowserHostContext.Provider value={browserHost}>
     <BootstrapConnection session={session} renderDocument={renderDocument} renderMarkdown={renderMarkdown}
       topNotice={<WebPwaBanner pwa={pwa} />} chooserFooter={<WebPwaInstallHint pwa={pwa} />} />

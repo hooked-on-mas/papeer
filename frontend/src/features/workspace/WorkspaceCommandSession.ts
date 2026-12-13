@@ -5,7 +5,9 @@ export type WorkspacePlacement = 'center' | 'right';
 export type WorkspaceFocusRole = 'settings' | 'catalog' | 'annotation-session' | 'annotation-panel' | 'reader';
 export type WorkspaceOwner = { readonly identity: object; readonly target: ContentTarget; moveEditor?(placement: WorkspacePlacement, stillCurrent: () => boolean): Promise<boolean> };
 /** Each returns whether the library list started the action. */
-export type CatalogActions = { createAttachedNote(ownerId: string): boolean; attachFile(ownerId: string): boolean };
+/** Called with the new note once it is created; returns true when the caller shows it itself (the list then does not open it in the center). */
+export type AttachedNoteCreated = (id: string, kind: 'markdown' | 'notebook') => boolean;
+export type CatalogActions = { createAttachedNote(ownerId: string, onCreated?: AttachedNoteCreated): boolean; attachFile(ownerId: string): boolean };
 const sameScope =(a: EditScope, b: EditScope) => a.accountId === b.accountId && a.libraryId === b.libraryId && a.epoch === b.epoch;
 const sameTarget = (a: ContentTarget, b: ContentTarget) => a.id === b.id && a.kind === b.kind;
 const blocked = (reason: string): ContentNavigationResult => ({ status: 'blocked', reason });
@@ -109,7 +111,7 @@ export class WorkspaceCommandSession {
     this.catalogActions = { identity, actions };
     return () => { if (this.catalogActions?.identity === identity) this.catalogActions = undefined; };
   }
-  requestAttachedNote(ownerId: string): boolean { return this.available() && !!this.catalogActions?.actions.createAttachedNote(ownerId); }
+  requestAttachedNote(ownerId: string, onCreated?: AttachedNoteCreated): boolean { return this.available() && !!this.catalogActions?.actions.createAttachedNote(ownerId, onCreated); }
   requestAttachFile(ownerId: string): boolean { return this.available() && !!this.catalogActions?.actions.attachFile(ownerId); }
   registerOwner(owner: WorkspaceOwner): void {
     const target = Object.freeze({ id: owner.target.id, kind: owner.target.kind });

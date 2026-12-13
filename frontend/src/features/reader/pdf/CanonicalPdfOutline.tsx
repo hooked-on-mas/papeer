@@ -56,6 +56,11 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
   entries?.forEach((entry, index) => { if (entry.page !== undefined && currentPdfPage !== undefined && entry.page <= currentPdfPage) reading = index; });
   const readingRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { readingRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [reading]);
+  // A PDF known to have no outline keeps only the narrow strip (the saved open/closed choice is left alone).
+  if (open && entries !== null && entries.length === 0) return <div className="flex h-full w-8 shrink-0 flex-col items-center border-r bg-background py-1">
+    <Button type="button" variant="ghost" size="icon-sm" disabled aria-label="このPDFには目次がありません" title="このPDFには目次がありません"
+      className="opacity-40"><ListTree className="size-4" /></Button>
+  </div>;
   if (!open) return <div className="flex h-full w-8 shrink-0 flex-col items-center border-r bg-background py-1">
     <Button type="button" variant="ghost" size="icon-sm" aria-label="目次を開く" title="目次を開く" aria-expanded={false}
       onClick={() => setOpen(true)}><ListTree className="size-4" /></Button>

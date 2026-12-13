@@ -42,7 +42,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const id = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(id);
       await editor.fill(body); await editor.blur();
       const saved = await ordinaryMarkdownSaved(page, id, body, 1);
-      await page.getByRole('button', { name: '右に並べて表示', exact: true }).click();
+      await page.getByRole('button', { name: 'プレビューと並べる', exact: true }).click();
       await page.locator('[data-editor-placement="right"]').waitFor();
       const root = await page.locator('[data-reader-root]').elementHandle(), editorNode = await editor.elementHandle(); assert.ok(root && editorNode);
       phase = 'settings-modal-admission';

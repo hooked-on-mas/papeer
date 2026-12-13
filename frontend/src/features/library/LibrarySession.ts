@@ -755,6 +755,8 @@ export class LibrarySession {
     } catch (error) { if (this.active() && generation === this.generation) this.update({ error: String(error) }); return false; }
     finally { this.working = false; if (this.active() && generation === this.generation) this.update({ busy: false }); }
   };
+  /** The operationId of the newest undo entry (a delete's entry has the delete batch id), or null when nothing can be undone. */
+  latestUndoId = (): string | null => this.history.undo[this.history.undo.length - 1]?.operationId ?? null;
   undo = () => this.historyEdit('undo');
   redo = () => this.historyEdit('redo');
   retry = async (): Promise<boolean> => {
