@@ -4,6 +4,11 @@ import type { CanonicalAnnotationFacade, EditableCanonicalAnnotation } from './C
 import { CanonicalPageAnnotations } from './CanonicalPageAnnotations';
 import { getPdfPointerOwner, hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining } from '../input/usePdfPointerInput';
 
+/** The first part of a note, for the tooltip on its dot. */
+const preview100 = (value: EditableCanonicalAnnotation) => {
+  const text = (value.text || value.quote || '').replace(/\s+/g, ' ').trim();
+  return text ? `${text.slice(0, 100)}${text.length > 100 ? '…' : ''}` : '（メモなし）';
+};
 const caption = (value: EditableCanonicalAnnotation) => `${value.kind === 'highlight' ? '本文ハイライト' : '付箋'}: ${(value.text || value.quote || '本文なし').replace(/\s+/g, ' ').slice(0, 60)}`;
 function contains(point: Point, polygon: readonly Point[]): boolean {
   let inside = false;
@@ -130,7 +135,7 @@ export function CanonicalAnnotationLayer({ page, annotation, ready, reading = fa
       const state = current.current, bounds = root.current?.getBoundingClientRect();
       if (!(event instanceof MouseEvent) || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)
         || pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 6
-        || event.target.closest('a, button, input, [data-annotation-layer]') || window.getSelection()?.isCollapsed === false
+        || event.target.closest('a, button, input') || event.target.closest('[data-annotation-layer]') && !event.target.closest('[data-sticky-hit]') || window.getSelection()?.isCollapsed === false
         || state.mode !== 'ink' || state.draft || !state.available || state.busy || !bounds?.width || !bounds.height) return;
       const at = { x: (event.clientX - bounds.left) / bounds.width * page.widthPt, y: (event.clientY - bounds.top) / bounds.height * page.heightPt };
       const hit = page.annotations.filter((value): value is EditableCanonicalAnnotation => value.kind !== 'ink').reverse()
@@ -169,6 +174,10 @@ export function CanonicalAnnotationLayer({ page, annotation, ready, reading = fa
         style={{ left: `${value.anchor.x / page.widthPt * 100}%`, top: `${value.anchor.y / page.heightPt * 100}%`, pointerEvents: interactive ? 'auto' : 'none' }}
         disabled={!interactive} onPointerDown={selectionDown} onPointerCancel={() => { selectionPress.current = null; }}
         onClick={event => { if (event.detail === 0) { event.stopPropagation(); if (canChoose()) current.current.edit(value); } else selectionClick(event); }} />)}
+    {/* While reading: a transparent 24px target over each note's dot, so a finger can hit it and the pointer can show the memo. */}
+    {reading && ready && annotation.mode === 'ink' && !draft && page.annotations.map(value => value.kind === 'sticky' &&
+      <span key={value.id} data-sticky-hit={value.id} title={preview100(value)} className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-full"
+        style={{ left: `${value.anchor.x / page.widthPt * 100}%`, top: `${value.anchor.y / page.heightPt * 100}%`, pointerEvents: interactive ? 'auto' : 'none' }} />)}
     {annotation.mode === 'annotation-select' && !draft && candidates.length > 1 && <div role="group" aria-label="重なっている注釈を選択"
       className="absolute left-2 top-2 max-h-48 max-w-xs overflow-auto rounded border bg-background p-2 shadow"
       style={{ pointerEvents: interactive ? 'auto' : 'none' }} onPointerDown={event => event.stopPropagation()}>

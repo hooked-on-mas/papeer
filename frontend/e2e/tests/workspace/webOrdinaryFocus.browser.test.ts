@@ -207,9 +207,13 @@ for (const engine of ['chromium', 'webkit'] as const) {
         phase = `compact-layout-${width}`; await page.setViewportSize({ width, height: 910 });
         await focus(page, true);
         const paper = page.locator('.document-paper-pane[aria-label="用紙"] [data-paper-page]'); await paper.waitFor();
+        // A portrait pane opens at 「幅に合わせる」, so a narrow page may be taller than the pane and scroll inside it.
+        // What must hold is that the pane fills the viewport without spilling out and the page fits its width.
         await page.waitForFunction(() => {
-          const paper = document.querySelector('[data-paper-page]')?.getBoundingClientRect();
-          return paper && paper.height > 0 && paper.bottom <= innerHeight + 1;
+          const pane = document.querySelector('.document-paper-pane[aria-label="用紙"]'), page = document.querySelector('[data-paper-page]')?.getBoundingClientRect();
+          const room = pane?.getBoundingClientRect();
+          return !!pane && !!page && !!room && page.height > 0 && room.bottom <= innerHeight + 1 && pane.scrollWidth <= pane.clientWidth + 1
+            && page.right <= room.right + 1 && page.left >= room.left - 1 && page.top < room.bottom && page.bottom > room.top && document.documentElement.scrollHeight <= innerHeight + 1;
         });
         assert.equal(await root.evaluate(element => element.isConnected && document.querySelector('[data-reader-root]') === element), true);
         await focus(page, false);

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { AnnotationDraftPatch, AnnotationHighlightSeed, DocumentAnnotationDraft } from '../edit/DocumentEditSession';
 import type { Point, StickyNote, TextHighlight } from '../../../runtime/edits/contracts';
 import { AnnotationForm } from '../AnnotationForm';
@@ -27,7 +28,24 @@ const COLOR_NAMES: Record<string, string> = {
 };
 
 export function CanonicalAnnotationEditor({ annotation, description }: { annotation: CanonicalAnnotationFacade; description: string }) {
-  const draft = annotation.draft; if (!draft) return null;
+  const draft = annotation.draft;
+  const panel = useRef<HTMLElement>(null);
+  const note = draft?.annotation, noteId = note?.id;
+  // The panel always sits over the top edge of the document. When it would cover the note being edited,
+  // the page's scroll container moves just far enough to show the note right under the panel.
+  useLayoutEffect(() => {
+    const element = panel.current, parent = element?.offsetParent;
+    if (!element || !parent || !noteId) return;
+    const id = CSS.escape(noteId), target = parent.querySelector(`[data-sticky-id="${id}"],[data-highlight-id="${id}"]`);
+    const box = target?.getBoundingClientRect();
+    if (!target || !box || !box.height && !box.width) return;
+    let scroller: Element | null = target.parentElement;
+    while (scroller && scroller !== parent && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement;
+    if (!scroller || scroller === parent) return;
+    const wanted = element.getBoundingClientRect().bottom + 8;
+    if (box.top < wanted) scroller.scrollTop -= wanted - box.top;
+  }, [noteId, annotation.mode]);
+  if (!draft) return null;
   const value = draft.annotation, id = draft.draftId;
   const colors = [...new Set(['#facc15', '#f59e0b', '#f87171', '#60a5fa', '#a78bfa', '#34d399', ...(value.color ? [value.color] : [])])];
   const locked = !annotation.available || annotation.busy;
@@ -35,8 +53,10 @@ export function CanonicalAnnotationEditor({ annotation, description }: { annotat
     aria-label={name} title={name} disabled={locked} onClick={() => annotation.change(id, { color })}
     className={`size-6 shrink-0 rounded-full border ${(value.color ?? null) === color ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : ''}`}
     style={color ? { backgroundColor: color } : undefined}>{color ? null : '無'}</button>;
-  return <section role="region" aria-label="注釈を編集" className="space-y-1.5 border-b bg-background px-3 py-2">
-    {/* Delete and move stay in the first row: this area scrolls, and anything below the memo can be out of sight. */}
+  return <section ref={panel} role="region" aria-label="注釈を編集" data-annotation-editor=""
+    className="absolute inset-x-0 top-0 z-30 max-h-[60%] space-y-1.5 overflow-y-auto border-b bg-background px-3 py-2 shadow-lg">
+    {/* Floats over the top of the document (the frame supplies the positioned parent), so the page never shifts.
+        Delete and move stay in the first row: this area scrolls, and anything below the memo can be out of sight. */}
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <h3 className="text-sm font-medium">{value.kind === 'highlight' ? draft.original ? '本文ハイライトを編集' : '本文ハイライトを作成' : draft.original ? '付箋を編集' : '付箋を貼る'}</h3>
       <p className="mr-auto text-xs text-muted-foreground">{description}</p>

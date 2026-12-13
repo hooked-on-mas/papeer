@@ -16,7 +16,6 @@ import { WritingHistoryButtons } from './WritingToolbar';
 import { SHAPE_KINDS, type InkTool } from '../ink/inkGeometry';
 import { CanonicalNotebookControls } from '../notebooks/CanonicalNotebookControls';
 import { NoteAppendDialog } from '../notes/append/NoteAppendDialog';
-import { CanonicalAnnotationEditor } from './annotations/CanonicalAnnotationEditor';
 import { CanonicalPdfSearch } from './pdf/CanonicalPdfSearch';
 import { DocumentOutputControls } from './output/DocumentOutputControls';
 import { TranslationPdfImportControls } from './translation/TranslationPdfImportControls';
@@ -46,12 +45,13 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
   const run = (command: () => void) => { view.editor.beforeCommand.current?.(); command(); };
   // Reading is the select tool: dragging selects text. Any other tool (or placing a sticky note) is writing,
   // so the writing tools are on screen exactly while one of them is in use.
-  const writingBarOpen = view.editor.tool !== 'select' || view.annotation.mode !== 'ink';
+  // Editing a note tapped while reading borrows the annotation mode too, but must not open the bar (that would push the page down).
   const lastWritingTool = useRef<InkTool>(view.editor.lastPen);
   if (view.editor.tool !== 'select' && view.editor.tool !== 'capture') lastWritingTool.current = view.editor.tool;
   // Sticky notes and note selection borrow the select tool; finishing them goes back to the pen in use, not to reading.
   // Only modes started from this toolbar return; a tap on a note while reading stays reading.
   const returnToPen = useRef(false);
+  const writingBarOpen = view.editor.tool !== 'select' || view.annotation.mode !== 'ink' && returnToPen.current;
   const beginAnnotationMode = (mode: 'sticky-place' | 'annotation-select' | 'ink') => {
     returnToPen.current = mode !== 'ink' || returnToPen.current;
     view.annotation.setMode(mode);
@@ -394,7 +394,6 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
     {view.editor.preferences.persistenceError && <div role="alert" className="border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
       {view.editor.preferences.persistenceError} <Button type="button" variant="link" size="xs" onClick={view.editor.preferences.retryPersistence}>書き込み設定の保存を再試行</Button>
     </div>}
-    <CanonicalAnnotationEditor annotation={view.annotation} description={`${view.activeSurface === 'original' ? '原文' : '訳文'}・${view.pageIndex + 1}ページ`} />
     {view.noteAppend && <NoteAppendDialog append={view.noteAppend} />}
     {(view.state.heads.length > 1 || view.conflict.canDiscardRejected) && <DocumentConflictPanel port={view.conflict} />}
     {view.state.heads.length > 1 && <div role="status" className="flex flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs">
