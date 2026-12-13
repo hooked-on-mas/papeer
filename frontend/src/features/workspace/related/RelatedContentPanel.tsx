@@ -1,10 +1,13 @@
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ArrowLeft, Columns2, FileText, Maximize2, NotebookPen, Paperclip, X } from 'lucide-react';
+import { ArrowLeft, Columns2, FileText, Maximize2, NotebookPen, Paperclip, Plus, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type { DocumentLibraryBinding, LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { useWorkspaceCommands, useWorkspaceFocusBlocker } from '../WorkspaceCommandContext';
 import { projectRelatedContent } from './relatedContent';
+
+const noSubscribe = () => () => {};
+const noSnapshot = () => 0;
 
 export function RelatedContentPanel({ binding, navigation, renderNote, openInPanel, onNoteShown }: {
   binding: LibraryScopeBinding; navigation: ContentNavigationSession;
@@ -18,6 +21,13 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  useSyncExternalStore(commands?.subscribePlacement ?? noSubscribe, commands?.getPlacementSnapshot ?? noSnapshot, commands?.getPlacementSnapshot ?? noSnapshot);
+  // What this session moved last, else what the reader saved. Anything unknown counts as the center.
+  const placementOf = (id: string) => {
+    const known = commands?.placementOf(id);
+    if (known) return known;
+    try { return (binding.readerState.read(id) as { placement?: unknown } | null | undefined)?.placement === 'right' ? 'right' : 'center'; } catch { return 'center'; }
+  };
   const pending = useRef(false), lifetime = useRef(0), identity = useRef<object>({});
   useWorkspaceFocusBlocker(() => !pending.current);
   useLayoutEffect(() => {
@@ -62,6 +72,11 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
     } catch {
       if (current()) setError('資料を開けません。入力と保存状態を確認してください。');
     } finally { releases.forEach(release => release()); pending.current = false; if (lifetime.current === generation) setBusy(false); }
+  };
+  const addToOwner = (what: 'note' | 'file', ownerId: string) => {
+    if (!commands || !available || pending.current) return;
+    const started = what === 'note' ? commands.requestAttachedNote(ownerId) : commands.requestAttachFile(ownerId);
+    setError(started ? '' : '今は追加できません。入力中の内容を確定してからやり直してください。');
   };
   const moveCenter = async (item: { id: string; kind: 'pdf' | 'notebook' | 'markdown' | 'attachment' }) => {
     if (!commands || !available || pending.current) return;
@@ -111,8 +126,18 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
           <ArrowLeft className="size-3.5 shrink-0" /><span className="min-w-0 break-words">元の資料: {projection.owner.title}</span>
         </Button>
       )}
+      {projection.status === 'ready' && projection.owner.kind !== 'attachment' && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          <Button type="button" variant="outline" size="xs" disabled={!available || busy} onClick={() => addToOwner('note', projection.ownerId)}>
+            <Plus className="size-3" />付属ノート
+          </Button>
+          <Button type="button" variant="outline" size="xs" disabled={!available || busy} onClick={() => addToOwner('file', projection.ownerId)}>
+            <Paperclip className="size-3" />ファイルを添付
+          </Button>
+        </div>
+      )}
       {projection.status === 'unavailable' ? <p role="status" className="text-muted-foreground">付属ノート・添付を確認できません。</p>
-        : projection.items.length === 0 ? <div className="space-y-1.5 text-muted-foreground"><p>付属ノート・添付はまだありません。資料一覧で資料の「…」→「付属ノートを作成」「ファイルを添付」で追加できます。</p></div>
+        : projection.items.length === 0 ? <p className="text-muted-foreground">付属ノート・添付はまだありません。</p>
         : <ul className="min-w-0 space-y-1.5">
           {projection.items.map(item => {
             const Icon = item.kind === 'attachment' ? Paperclip : item.kind === 'notebook' ? NotebookPen : FileText;
@@ -129,7 +154,7 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
                   <span className="font-medium text-foreground">{item.title}</span>
                 </span>
               </button>
-              {isCurrent && item.kind !== 'attachment' && (
+              {isCurrent && item.kind !== 'attachment' && placementOf(item.id) !== 'center' && (
                 <Button type="button" variant="outline" size="xs" className="mt-1.5 w-full" disabled={!available || busy}
                   onClick={() => { void moveCenter(item); }}>
                   <Columns2 className="size-3" />中央に表示

@@ -44,9 +44,8 @@ scenario('通常起動から手書き保存・Undo・再起動', { seed: false, 
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill(libraryName);
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByText(`${libraryName}: 作成しました。`, { exact: true }).waitFor();
-  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
-  await page.getByRole('button', { name: libraryName, exact: true }).click();
+  // Creating the library opens it.
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).waitFor();
   t.diagnostic('phase: create and open blank notebook');
   await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
   await page.getByLabel('ノートの名前', { exact: true }).fill(noteName);

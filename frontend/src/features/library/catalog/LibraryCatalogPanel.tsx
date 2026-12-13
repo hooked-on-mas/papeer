@@ -12,12 +12,14 @@ import { NativeSelect } from '../../../components/ui/native-select';
 import { TagChip } from '../../../components/ui/TagChip';
 import type { WorkspaceSelectionSession } from '../../workspace/WorkspaceSelectionSession';
 import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
+import type { CatalogActions } from '../../workspace/WorkspaceCommandSession';
 import { FileChooserHold } from '../../workspace/FileChooserHold';
 import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import type { LibraryCreateInput } from '../LibrarySession';
 import { LibraryChildRowView, LibraryFolderRowView, LibraryPaperRowView } from '../LibraryRows';
+import { defaultNoteTitle } from './defaultNoteTitle';
 import { LibraryTagEditor, type LibraryTagDraft } from './LibraryTagEditor';
 import { LibraryConflictPanel } from './LibraryConflictPanel';
 import { LibraryFolderEditor, type LibraryFolderDraft } from '../tree/LibraryFolderEditor';
@@ -209,6 +211,32 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       await navigation.openDeletedDocument(id, catalog.heads.length > 1 ? catalog.selectedVersion ?? undefined : undefined);
     } finally { setOpening(false); }
   };
+  // The name is offered ready-made, so a note is one press away; it avoids the names already used beside it.
+  const startCreate = (ownerId: string | null, folderId?: string | null) => {
+    const owner = ownerId ? itemById.get(ownerId) : undefined;
+    const parentId = folderId !== undefined ? folderId : selectedFolderId;
+    const folder = parentId && folderById.has(parentId) ? parentId : null;
+    const siblings = owner ? state.items.filter(item => item.ownerId === owner.id)
+      : state.items.filter(item => !item.ownerId && item.folderId === folder);
+    setSelectedOwnerId(owner?.id ?? null);
+    if (owner) setSelectedFolderId(null); else if (folderId !== undefined) setSelectedFolderId(folderId);
+    setCreateDraft({ title: defaultNoteTitle(owner?.title ?? null, siblings.map(item => item.title)), kind: 'markdown' });
+  };
+  const startAttach = (ownerId: string) => { attachmentOwner.current = ownerId; chooseFile(attachmentInput.current); };
+  // The related panel asks for the same two actions as the row menu; it reads this ref so a stale closure is never used.
+  const panelActions = useRef<CatalogActions>({ createAttachedNote: () => false, attachFile: () => false });
+  const panelOwner = (ownerId: string) => {
+    const owner = itemById.get(ownerId);
+    return !!owner && !owner.ownerId && owner.kind !== 'attachment' && canEdit && !formOpen;
+  };
+  panelActions.current = {
+    createAttachedNote: ownerId => { if (!panelOwner(ownerId)) return false; startCreate(ownerId); return true; },
+    attachFile: ownerId => { if (!panelOwner(ownerId)) return false; startAttach(ownerId); return true; },
+  };
+  useEffect(() => commands?.registerCatalogActions({}, {
+    createAttachedNote: ownerId => panelActions.current.createAttachedNote(ownerId),
+    attachFile: ownerId => panelActions.current.attachFile(ownerId),
+  }), [commands]);
   const create = async () => {
     const draft = createDraft;
     if (!draft) return;
@@ -356,6 +384,13 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const [openedCreatedId, setOpenedCreatedId] = useState<string | null>(null);
   if (state.createdId && state.createdId === selected.documentId && openedCreatedId !== state.createdId) setOpenedCreatedId(state.createdId);
   const showCreatedBanner = !!state.createdId && state.createdId !== selected.documentId && state.createdId !== openedCreatedId;
+  // The announcement fades by itself, so it does not stay in the list for good.
+  const bannerId = showCreatedBanner ? state.createdId : null;
+  useEffect(() => {
+    if (!bannerId) return;
+    const timer = window.setTimeout(() => setOpenedCreatedId(bannerId), 6000);
+    return () => window.clearTimeout(timer);
+  }, [bannerId]);
   return <section aria-label="資料一覧" className="flex h-full min-h-0 flex-col" onKeyDown={event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey
       || (event.target as Element).closest('input:not([type="checkbox"]),textarea,select,[contenteditable="true"]')) return;
@@ -441,7 +476,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
 
     <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
       <Button type="button" variant="outline" size="xs" aria-label="ノート作成" title="ノートを作成" disabled={!canEdit || formOpen}
-        onClick={() => { setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>
+        onClick={() => startCreate(null)}>
         <Plus className="size-3.5" />ノート
       </Button>
       <Button type="button" variant="outline" size="xs" aria-label="PDF取込" title="PDFを取り込む"
@@ -592,7 +627,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <FilePlus2 className="size-3.5" />最初のPDFを取り込む
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={!canEdit || formOpen}
-            onClick={() => { setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>
+            onClick={() => startCreate(null)}>
             <Plus className="size-3.5" />最初のノートを作成
           </Button>
         </div>
@@ -644,7 +679,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-max min-w-44">
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { setSelectedFolderId(row.id); setSelectedOwnerId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>このフォルダーにノートを作成</DropdownMenuItem>
+                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(null, row.id)}>このフォルダーにノートを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: row.id })}>子フォルダーを作成</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
                   const folder = folderById.get(row.id);
@@ -742,8 +777,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 )}
                 {!item.ownerId && item.kind !== 'attachment' && <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { setSelectedOwnerId(item.id); setSelectedFolderId(null); setCreateDraft({ title: '', kind: 'markdown' }); }}>付属ノートを作成</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { attachmentOwner.current = item.id; chooseFile(attachmentInput.current); }}>ファイルを添付</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(item.id)}>付属ノートを作成</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startAttach(item.id)}>ファイルを添付</DropdownMenuItem>
                   <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => openLinkDraft([item.id])}>関連を追加</DropdownMenuItem>
                   <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'move-items', ids: [item.id], title: '', parentId: item.folderId })}>フォルダーへ移動</DropdownMenuItem>
                 </>}
@@ -798,7 +833,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           <p className="text-xs text-muted-foreground">作成先: <span className="font-medium text-foreground">{selectedOwner ? `${selectedOwner.title}（付属）` : selectedFolder?.title ?? '未分類'}</span></p>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-muted-foreground">ノートの名前</span>
-            <Input aria-label="ノートの名前" autoFocus value={createDraft.title} disabled={state.busy || !!state.pendingId || !!state.attachment}
+            <Input aria-label="ノートの名前" autoFocus onFocus={event => event.currentTarget.select()} value={createDraft.title} disabled={state.busy || !!state.pendingId || !!state.attachment}
               onChange={event => {
                 const nextTitle = event.target.value;
                 scopeFormHeld.current = formOpen || opening || !!nextTitle.trim();

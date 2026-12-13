@@ -235,3 +235,21 @@ test('related visibility refuses missing or duplicate role and respects identity
   f.commands.registerRelatedPanelGuard(identity,()=>true);old();
   assert.equal(f.commands.setRelatedPanelOpen(true),true);
 });
+test('the placement applied through the session is remembered for the related panel', async () => {
+  const f=fixture();await f.commands.openContent(doc);const seen:number[]=[];
+  const release=f.commands.subscribePlacement(()=>seen.push(f.commands.getPlacementSnapshot()));
+  f.commands.registerOwner({identity:{},target:doc,moveEditor:async()=>true});
+  assert.equal(f.commands.placementOf(doc.id),undefined);
+  assert.equal(await f.commands.moveEditor(doc,'right'),true);assert.equal(f.commands.placementOf(doc.id),'right');
+  assert.equal(await f.commands.moveEditor(doc,'center'),true);assert.equal(f.commands.placementOf(doc.id),'center');
+  assert.deepEqual(seen,[1,2]);release();
+});
+test('the related panel can ask the library list to start creating or attaching, only while one is registered', () => {
+  const f=fixture(),calls:string[]=[],identity={};
+  assert.equal(f.commands.requestAttachedNote('owner'),false);
+  const release=f.commands.registerCatalogActions(identity,{createAttachedNote:id=>{calls.push('note:'+id);return id==='owner';},attachFile:id=>{calls.push('file:'+id);return true;}});
+  assert.equal(f.commands.requestAttachedNote('owner'),true);assert.equal(f.commands.requestAttachedNote('other'),false);
+  assert.equal(f.commands.requestAttachFile('owner'),true);f.active(false);assert.equal(f.commands.requestAttachFile('owner'),false);f.active(true);
+  assert.deepEqual(calls,['note:owner','note:other','file:owner']);
+  release();assert.equal(f.commands.requestAttachFile('owner'),false);
+});

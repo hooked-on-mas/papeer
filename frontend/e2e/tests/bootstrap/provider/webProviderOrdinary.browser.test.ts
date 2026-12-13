@@ -41,8 +41,7 @@ for (const engine of ['chromium','webkit'] as const) test(`ordinary provider cho
   await local.getByRole('button',{name:'同期せずこの端末だけで使う',exact:true}).click();
   await local.getByLabel('新しいライブラリの名前',{exact:true}).fill('Unchanged local Library');
   await local.getByRole('button',{name:'作成',exact:true}).click();
-  await local.getByRole('button',{name:'一覧に表示',exact:true}).click();
-  await local.getByRole('button',{name:'Unchanged local Library',exact:true}).click();
+  // Creating the library opens it.
   await until(async ()=>(await read(local)).phase==='ready');
   const localBefore = (await read(local)).active;
   assert.equal((await read(local)).kind,'local');

@@ -41,6 +41,13 @@ function validatedExport(value: AnnotationBrowserExport, libraryId: string): Ann
   return result;
 }
 
+/** A name for a new note that does not repeat an existing one: "name", "name 2", "name 3"... */
+export function uniqueNoteTitle(base: string, existing: readonly string[]): string {
+  const taken = new Set(existing.map(title => title.trim())), name = base.trim();
+  if (!name || !taken.has(name)) return base;
+  for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`)) return `${name} ${n}`;
+}
+
 /** A retained source-document request delegates every content write to its destination authority. */
 export class NoteAppendSession {
   private state: NoteAppendState = Object.freeze({ request: null, candidates: Object.freeze([]), destinationId: null, phase: 'idle', busy: false, error: '', creation: null });
@@ -73,6 +80,8 @@ export class NoteAppendSession {
   private lastDestination: string | null = null;
   /** Where the previous append from this source went, so the next one can offer it first. */
   lastDestinationId = () => this.lastDestination;
+  /** The next append from this source asks for a destination again. */
+  forgetLastDestination = () => { this.lastDestination = null; this.update({}); };
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(fields: Partial<NoteAppendState>) { this.state = Object.freeze({ ...this.state, ...fields }); this.listeners.forEach(listener => listener()); }
@@ -153,6 +162,8 @@ export class NoteAppendSession {
       copy = Object.freeze({ ...input, target });
       }
     } catch (error) { this.update({ error: String(error) }); return false; }
+    // A new request may start before the previous notice was dismissed; its destination still counts as the last one.
+    if (this.state.phase === 'accepted' && this.state.destinationId) this.lastDestination = this.state.destinationId;
     this.unsubscribe?.(); this.unsubscribe = undefined; this.target = undefined; this.generation++; this.observedImagePreparation = false;
     this.restoredDestinationUnverified = false;
     this.appendStarted = false;

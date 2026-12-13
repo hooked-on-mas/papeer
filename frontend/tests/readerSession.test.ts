@@ -445,3 +445,27 @@ test('ordinary paging preserves back history, clears future only on success, and
   assert.equal(restored.history('back'), true); assert.equal(restored.getSnapshot().pageId, a);
   restored.flush();
 });
+
+test('until the reader picks a zoom, a portrait pane defaults to fit-width and a picked zoom is kept', () => {
+  const h = harness(), session = h.open(); session.reconcile([a, b]);
+  session.setViewport(a, { fitWidth: 800, fitPageWidth: 700, drawnWidth: 700 });
+  assert.equal(session.applyDefaultZoom(false), false); assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
+  assert.equal(session.applyDefaultZoom(true), true); assert.deepEqual(session.getSnapshot().zoom, { kind: 'scale', value: 1 });
+  assert.equal(session.getSnapshot().zoomChosen, false); assert.equal(session.applyDefaultZoom(true), false);
+  assert.equal(session.applyDefaultZoom(false), true); assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
+  session.applyDefaultZoom(true); session.flush();
+  const restored = h.open(); assert.equal(restored.getSnapshot().zoomChosen, false);
+  restored.reconcile([a, b]); restored.setViewport(a, { fitWidth: 800, fitPageWidth: 700, drawnWidth: 700 });
+  assert.equal(restored.applyDefaultZoom(false), true); assert.deepEqual(restored.getSnapshot().zoom, { kind: 'fit-page' });
+  restored.setZoom({ kind: 'scale', value: 2 }); restored.setZoom({ kind: 'fit-page' }); restored.flush();
+  assert.equal(h.saved().zoomChosen, true);
+  const picked = h.open(); assert.equal(picked.applyDefaultZoom(true), false); assert.deepEqual(picked.getSnapshot().zoom, { kind: 'fit-page' });
+});
+
+test('a page that already fits the pane has no fit-width default, and an old saved scale counts as picked', () => {
+  const h = harness(), session = h.open(); session.reconcile([a, b]);
+  session.setViewport(a, { fitWidth: 800, fitPageWidth: 800, drawnWidth: 800 });
+  assert.equal(session.applyDefaultZoom(true), false); assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
+  const old: SavedReaderState = { version: 1, pageId: b, zoom: { kind: 'scale', value: 1.5 }, placement: 'center', positions: {}, back: [], forward: [] };
+  const restored = harness(old).open(); assert.equal(restored.getSnapshot().zoomChosen, true);
+});

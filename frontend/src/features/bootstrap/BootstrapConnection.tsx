@@ -103,6 +103,13 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   const busy = state.phase === 'checking' || state.phase === 'opening' || state.phase === 'creating';
   const creation = state.creation;
   const otherCreations = state.discovery?.creations.filter(item => item.requestId !== creation?.requestId) ?? [];
+  // A library just made here is opened at once; the card stays only when that is not possible.
+  const autoOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!creation || creation.stage !== 'accepted' || state.phase !== 'choosing' || providerBlocks || autoOpened.current === creation.requestId) return;
+    autoOpened.current = creation.requestId;
+    openCreatedLibrary(session, creation.requestId, creation.title);
+  }, [creation, state.phase, providerBlocks, session]);
   const startLocal = () => { setChoice('local'); void session.provisionLocal(); };
   const storageKind = session.getRuntimeStorageKind();
   const canManageOffline = !!offline && !!offlineState && offlineState.phase !== 'unavailable' && storageKind === 'google-drive';
@@ -295,14 +302,35 @@ function PlaceButton({ label, title, description, icon, recommended = false, dis
   </Button>;
 }
 
+function showCreationInList(session: BootstrapSession, requestId: string) {
+  return session.recoverCreation(requestId).then(() => session.acknowledgeCreation(requestId)).then(() => session.refresh());
+}
+
+/** Shows the list and then opens the new library, but only when its name tells it apart from the others; otherwise the list stays for choosing. */
+function openCreatedLibrary(session: BootstrapSession, requestId: string, title: string) {
+  const sameTitle = () => (session.getSnapshot().discovery?.libraries ?? []).filter(library => library.title === title && library.status === 'available');
+  const alreadyListed = sameTitle().length > 0;
+  void showCreationInList(session, requestId).then(() => {
+    const found = sameTitle();
+    if (alreadyListed || found.length !== 1 || session.getSnapshot().phase !== 'choosing') return;
+    // The listing may still be finishing, and the session ignores a request made meanwhile.
+    window.setTimeout(() => { void session.openLibrary(found[0].handle); });
+  });
+}
+
 function CreationResult({ title, stage, requestId, session, disabled = false }: {
   title: string; stage: 'preparing' | 'unknown' | 'pending' | 'accepted' | 'rejected'; requestId: string; session: BootstrapSession; disabled?: boolean;
 }) {
   const terminal = stage === 'accepted' || stage === 'rejected';
+  const showInList = () => showCreationInList(session, requestId);
+  const openCreated = () => openCreatedLibrary(session, requestId, title);
   return <div role="status" className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
     <p>{title}: {stage === 'accepted' ? '作成しました。' : stage === 'rejected' ? '作成できませんでした。' : '作成状況を確認してください。'}</p>
     {terminal ? (
-      <Button type="button" size="sm" disabled={disabled} onClick={() => { void session.recoverCreation(requestId).then(() => session.acknowledgeCreation(requestId)).then(() => session.refresh()); }}>{stage === 'accepted' ? '一覧に表示' : '確認しました'}</Button>
+      <div className="flex flex-wrap gap-2">
+        {stage === 'accepted' && <Button type="button" size="sm" disabled={disabled} onClick={openCreated}>作成したライブラリを開く</Button>}
+        <Button type="button" size="sm" variant={stage === 'accepted' ? 'outline' : 'default'} disabled={disabled} onClick={() => { void showInList(); }}>{stage === 'accepted' ? '一覧に表示' : '確認しました'}</Button>
+      </div>
     ) : (
       <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => { void session.recoverCreation(requestId); }}>作成状況を再確認</Button>
     )}

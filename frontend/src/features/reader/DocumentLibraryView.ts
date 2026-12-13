@@ -96,5 +96,6 @@ export type DocumentLibraryView = {
     quoteSelection(): void; startCapture(): void; submit(noteId: string): void; retry(): void;
     cancel(): void; dismiss(): void; openTarget(): void;
     createAndSubmit(input: { title: string }): void; defaultNoteTitle: string; suggestedNoteId: string | null; sourceId: string;
+    changeDestination(): void; quiet: boolean;
   };
 };

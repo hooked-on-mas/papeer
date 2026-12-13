@@ -11,9 +11,8 @@ scenario('実際の終了要求は保存結果不明を保護し、再試行後�
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill('P1 close library');
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByText('P1 close library: 作成しました。', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
-  await page.getByRole('button', { name: 'P1 close library', exact: true }).click();
+  // Creating the library opens it.
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).waitFor();
   await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
   await page.getByLabel('ノートの名前', { exact: true }).fill('P1 close notebook');
   await page.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');

@@ -11,8 +11,7 @@ scenario('翻訳と要約を実行して資料へ登録し、本文と要約を�
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill(libraryName);
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
-  await page.getByRole('button', { name: libraryName, exact: true }).click();
+  // Creating the library opens it.
   await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../tests/fixtures/sample.pdf'));
 
   const open = page.getByRole('button', { name: '翻訳・要約', exact: true });

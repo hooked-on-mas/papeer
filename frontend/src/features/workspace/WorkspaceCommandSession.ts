@@ -4,7 +4,9 @@ export type ContentTarget = Readonly<{ id: string; kind: 'pdf' | 'notebook' | 'm
 export type WorkspacePlacement = 'center' | 'right';
 export type WorkspaceFocusRole = 'settings' | 'catalog' | 'annotation-session' | 'annotation-panel' | 'reader';
 export type WorkspaceOwner = { readonly identity: object; readonly target: ContentTarget; moveEditor?(placement: WorkspacePlacement, stillCurrent: () => boolean): Promise<boolean> };
-const sameScope = (a: EditScope, b: EditScope) => a.accountId === b.accountId && a.libraryId === b.libraryId && a.epoch === b.epoch;
+/** Each returns whether the library list started the action. */
+export type CatalogActions = { createAttachedNote(ownerId: string): boolean; attachFile(ownerId: string): boolean };
+const sameScope =(a: EditScope, b: EditScope) => a.accountId === b.accountId && a.libraryId === b.libraryId && a.epoch === b.epoch;
 const sameTarget = (a: ContentTarget, b: ContentTarget) => a.id === b.id && a.kind === b.kind;
 const blocked = (reason: string): ContentNavigationResult => ({ status: 'blocked', reason });
 /** Pure coordinator: content, commit, authority and placement writers remain with their existing owners. */
@@ -94,6 +96,21 @@ export class WorkspaceCommandSession {
       this.panelOpen = next; this.panelListeners.forEach(listener => listener()); return true;
     } finally { this.focusBusy = false; }
   }
+  /** The placement last applied through this session, by content id. Not a saved preference. */
+  private readonly placements = new Map<string, WorkspacePlacement>();
+  private placementRevision = 0;
+  private readonly placementListeners = new Set<() => void>();
+  getPlacementSnapshot = () => this.placementRevision;
+  subscribePlacement = (listener: () => void) => { this.placementListeners.add(listener); return () => { this.placementListeners.delete(listener); }; };
+  placementOf(id: string): WorkspacePlacement | undefined { return this.placements.get(id); }
+  /** The library list owns creating and attaching; the related panel only asks it to start. */
+  private catalogActions?: { identity: object; actions: CatalogActions };
+  registerCatalogActions(identity: object, actions: CatalogActions): () => void {
+    this.catalogActions = { identity, actions };
+    return () => { if (this.catalogActions?.identity === identity) this.catalogActions = undefined; };
+  }
+  requestAttachedNote(ownerId: string): boolean { return this.available() && !!this.catalogActions?.actions.createAttachedNote(ownerId); }
+  requestAttachFile(ownerId: string): boolean { return this.available() && !!this.catalogActions?.actions.attachFile(ownerId); }
   registerOwner(owner: WorkspaceOwner): void {
     const target = Object.freeze({ id: owner.target.id, kind: owner.target.kind });
     if (!this.available() || this.navigation.getSnapshot().documentId !== target.id || !this.validateTarget(target)) return;
@@ -123,7 +140,9 @@ export class WorkspaceCommandSession {
     try {
       if (!stillCurrent()) return false;
       const changed = await owner.moveEditor(placement, stillCurrent);
-      return changed && stillCurrent();
+      const accepted = changed && stillCurrent();
+      if (accepted) { this.placements.set(fixed.id, placement); this.placementRevision++; this.placementListeners.forEach(listener => listener()); }
+      return accepted;
     } finally { unsubscribe(); }
   }
 }

@@ -23,6 +23,7 @@ export function AnnotationBrowserConnection({ binding, navigation, onItemOpen }:
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
   const lifetime = useRef({ active: false, generation: 0 });
   const [resume, setResume] = useState(0);
+  const refreshNow = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const current = lifetime.current;
     const show = (event?: PageTransitionEvent) => {
@@ -47,10 +48,26 @@ export function AnnotationBrowserConnection({ binding, navigation, onItemOpen }:
       void browser.setCatalog(snapshot, navigation.getSnapshot().documentId);
     };
     refresh();
+    refreshNow.current = refresh;
     const timer = window.setInterval(refresh, 3000);
-    return () => { window.clearInterval(timer); };
+    return () => { window.clearInterval(timer); refreshNow.current = null; };
   }, [browser, library, binding.sessions, navigation, registry.ready, registry.active,
     catalog.ready, catalog.selectedVersion, selected.documentId, replication.running, resume]);
+  // A saved change to the document on screen shows in the count at once, instead of waiting for the next check.
+  const currentKind = selected.documentId ? catalog.items.find(item => item.id === selected.documentId)?.kind : undefined;
+  useEffect(() => {
+    const id = selected.documentId;
+    if (!id || (currentKind !== 'pdf' && currentKind !== 'notebook') || !registry.ready || !registry.active) return;
+    const document = binding.sessions.get(id);
+    let last = document.getSnapshot().document?.version, timer: number | undefined;
+    const release = document.subscribe(() => {
+      const version = document.getSnapshot().document?.version;
+      if (version === last) return;
+      last = version; window.clearTimeout(timer);
+      timer = window.setTimeout(() => refreshNow.current?.(), 400);
+    });
+    return () => { release(); window.clearTimeout(timer); };
+  }, [binding.sessions, selected.documentId, currentKind, registry.ready, registry.active]);
   return <>
     <AnnotationBrowserPanel session={browser} openLocation={location => {
       const current = library.getSnapshot();

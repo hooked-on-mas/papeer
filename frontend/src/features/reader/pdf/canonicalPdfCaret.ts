@@ -82,12 +82,30 @@ export function pdfCaretRange(map: PdfCaretMap, anchor: number, focus: number): 
     return range;
   } catch { return null; }
 }
+const wordCache = new WeakMap<PdfCaretMap, Segment[] | null>();
+function wordSegments(map: PdfCaretMap): Segment[] | null {
+  if (!wordCache.has(map)) wordCache.set(map, segments(map.text, 'word'));
+  return wordCache.get(map) ?? null;
+}
+/** CJK keeps character granularity: the word segmenter's dictionary words must not widen a selection. */
+const CJK_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const wordBounds = (map: PdfCaretMap, word: Segment) => map.boundaries.includes(word.index) && map.boundaries.includes(word.index + word.segment.length);
+/** Widen a dragged range outward to whole Latin words. A caret inside a word moves to its edge; CJK stays per character. */
+export function snapPdfRangeToWords(map: PdfCaretMap, start: number, end: number): readonly [number, number] {
+  const words = wordSegments(map);
+  if (!words || start >= end) return [start, end];
+  const inside = (offset: number) => words.find(segment => segment.isWordLike && offset > segment.index && offset < segment.index + segment.segment.length
+    && !CJK_SCRIPT.test(segment.segment) && wordBounds(map, segment));
+  const first = inside(start), last = inside(end);
+  return [first ? first.index : start, last ? last.index + last.segment.length : end];
+}
+/** The word at a caret offset. A caret just after a word's last letter (the right half of that letter) still belongs to that word. */
 export function pdfWordAt(map: PdfCaretMap, offset: number): readonly [number, number] | null {
   if (!map.boundaries.includes(offset)) return null;
-  const words = segments(map.text, 'word');
-  const word = words?.find(segment => segment.isWordLike && offset >= segment.index && offset < segment.index + segment.segment.length);
-  if (word && map.boundaries.includes(word.index) && map.boundaries.includes(word.index + word.segment.length))
-    return [word.index, word.index + word.segment.length];
+  const words = wordSegments(map);
+  const word = words?.find(segment => segment.isWordLike && offset >= segment.index && offset < segment.index + segment.segment.length)
+    ?? words?.find(segment => segment.isWordLike && offset === segment.index + segment.segment.length);
+  if (word && wordBounds(map, word)) return [word.index, word.index + word.segment.length];
   const index = map.boundaries.indexOf(offset);
   return index < map.boundaries.length - 1 ? [offset, map.boundaries[index + 1]]
     : index > 0 ? [map.boundaries[index - 1], offset] : null;

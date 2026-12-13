@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
 import { pdfRangeText } from '../../../lib/pdfSelection';
 import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfCaretRange,
-  pdfWordAt, restorePdfSelectionBodyFocus, type PdfCaretMap } from './canonicalPdfCaret';
+  pdfWordAt, snapPdfRangeToWords, restorePdfSelectionBodyFocus, type PdfCaretMap } from './canonicalPdfCaret';
 import { pdfHandleMotion, type PdfTextEndpoint, type PdfTextPointerPort } from './pdfTextGesture';
 import { pdfSelectionKeyIntent, pdfSelectionHandleVisible, type ReaderSelectionKeyPort, type ReaderSelectionKeyResult } from '../input/readerSelectionKeys';
 
@@ -122,6 +122,13 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       // The caller must consume synchronously and revalidate before draft admission.
       return { binding: state.binding, range: state.range.cloneRange() };
     };
+    /** Where a pointer drag from the text began and where it is now (raw carets). The shown range widens outward to whole words. */
+    let drag: { map: PdfCaretMap; anchor: number; focus: number } | null = null;
+    const applyDrag = (state: { binding: CanonicalPdfTextBinding; map: PdfCaretMap }, anchor: number, focus: number) => {
+      drag = { map: state.map, anchor, focus };
+      const [start, end] = snapPdfRangeToWords(state.map, Math.min(anchor, focus), Math.max(anchor, focus));
+      return apply(state.binding, state.map, anchor <= focus ? start : end, anchor <= focus ? end : start);
+    };
     const pointerPort: PdfTextPointerPort = {
       available: () => !!bindingNow(),
       hit(target) {
@@ -135,17 +142,20 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       },
       start(point, kind) {
         const binding = bindingNow(); if (!binding) { clear(); return false; }
+        drag = null;
         if (kind === 'anchor' || kind === 'focus') return !!valid(); // Logical role stays fixed in the contact.
         const map = mapPdfCaretText(binding.textLayer);
         const offset = map && pdfCaretFromPoint(map, point.x, point.y);
         if (!map || offset === null) { clear(); return false; }
         const word = kind === 'longpress' ? pdfWordAt(map, offset) : [offset, offset] as const;
-        if (!word || !apply(binding, map, word[0], word[1])) { clear(); return false; }
+        if (!word || !(kind === 'longpress' ? apply(binding, map, word[0], word[1]) : applyDrag({ binding, map }, word[0], word[1]))) { clear(); return false; }
+        if (kind === 'longpress') drag = { map, anchor: word[0], focus: word[1] };
         binding.textLayer.focus({ preventScroll: true });
         if (kind === 'longpress') finish();
         return true;
       },
       startHandle(point, endpoint) {
+        drag = null; // A handle moves one end by single characters.
         const state = valid(); if (!state) return null;
         const caret = pdfCaretAtOffset(state.map, state[endpoint]); if (!caret) return null;
         const range = state.binding.textLayer.ownerDocument.createRange();
@@ -179,6 +189,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         const state = valid(); if (!state) { clear(); return false; }
         const offset = pdfCaretFromPoint(state.map, point.x, point.y);
         // An outside/unsupported caret supplies no position. Keep the last real Range.
+        if (offset !== null && endpoint === 'focus' && drag?.map === state.map) return applyDrag(state, drag.anchor, offset);
         return offset !== null && apply(state.binding, state.map, endpoint === 'anchor' ? offset : state.anchor, endpoint === 'focus' ? offset : state.focus);
       },
       finish, clear: () => clear(),

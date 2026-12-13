@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NoteAppendSession, type NoteAppendInput } from '../../../src/features/notes/append/NoteAppendSession.ts';
+import { NoteAppendSession, uniqueNoteTitle, type NoteAppendInput } from '../../../src/features/notes/append/NoteAppendSession.ts';
 import type { MarkdownDraftPort } from '../../../src/features/notes/markdown/MarkdownDraftPort.ts';
 import { MarkdownEditSession } from '../../../src/features/notes/markdown/MarkdownEditSession.ts';
 import { DurableEditRepository } from '../../../src/runtime/edits/repository.ts';
@@ -387,4 +387,26 @@ test('deleted destinations permit recovered unseen cancellation and preserve pen
       assert.equal(target.appendStatus(requestId), 'accepted'); assert.equal(recovered.getSnapshot().phase, 'accepted'); assert.equal(sourceRaw, undefined);
     }
   }
+});
+
+test('an accepted destination is remembered without dismissing, and can be forgotten', async () => {
+  const { append, root, input } = await setup();
+  assert.equal(append.lastDestinationId(), null);
+  await append.begin(input); assert.equal(await append.submit(root.id), true);
+  assert.equal(append.getSnapshot().phase, 'accepted');
+  // The next quote starts while the "added" notice is still up.
+  assert.equal(await append.begin(input), true);
+  assert.equal(append.lastDestinationId(), root.id);
+  assert.equal(append.getSnapshot().phase, 'choosing');
+  assert.equal(append.getSnapshot().destinationId, null);
+  assert.equal(await append.submit(append.lastDestinationId()!), true);
+  assert.equal(append.dismiss(), true); assert.equal(append.lastDestinationId(), root.id);
+  append.forgetLastDestination(); assert.equal(append.lastDestinationId(), null);
+});
+
+test('a new note name never repeats an existing one', () => {
+  assert.equal(uniqueNoteTitle('paper のメモ', ['other']), 'paper のメモ');
+  assert.equal(uniqueNoteTitle('paper のメモ', ['paper のメモ']), 'paper のメモ 2');
+  assert.equal(uniqueNoteTitle('paper のメモ', ['paper のメモ', 'paper のメモ 2', ' paper のメモ 3 ']), 'paper のメモ 4');
+  assert.equal(uniqueNoteTitle('', ['']), '');
 });

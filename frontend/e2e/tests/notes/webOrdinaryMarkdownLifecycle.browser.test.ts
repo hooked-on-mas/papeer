@@ -132,7 +132,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`attached note is edi
   await page.getByRole('button', { name: '選択した文章をノートへ追加', exact: true }).click();
   const append = page.getByRole('dialog', { name: '引用をノートへ追加', exact: true });
   await append.getByRole('button', { name: 'ノートへ追加', exact: true }).click();
-  await append.getByRole('button', { name: '閉じる', exact: true }).click();
+  // The confirmation is a passing notice, not a dialog to dismiss.
+  await page.getByRole('status').filter({ hasText: 'に追加しました' }).waitFor();
   const quote = editor.locator('.cm-line').filter({ hasText: /^> / }).first();
   await quote.waitFor();
   assert.equal(await quote.evaluate(element => {

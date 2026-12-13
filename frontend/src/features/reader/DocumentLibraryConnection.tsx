@@ -20,6 +20,7 @@ import type { CanonicalManagedInputBundle } from './input/canonicalManagedInput'
 import { useWorkspaceEditor, useWorkspaceFocusGuard } from '../workspace/WorkspaceCommandContext';
 import { useLocalOnlyLibrary } from '../workspace/LocalOnlyLibrary';
 import { appendAllowsFocusChange } from '../notes/append/appendAllowsFocusChange';
+import type { NoteAppendInput } from '../notes/append/NoteAppendSession';
 import { useContentNavigation } from './navigation/ContentNavigationContext';
 import { resolveCitationLocation } from './navigation/citationLocation';
 import { resolveAnnotationLocation } from './navigation/annotationLocation';
@@ -74,6 +75,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   useLayoutEffect(() => { if (deleted) reader.invalidateReference('reference-document-deleted'); }, [deleted, reader]);
   const [kind, setKind] = useState<'pdf' | 'notebook'>('pdf');
   const [commandError, setCommandError] = useState('');
+  const [quickAppend, setQuickAppend] = useState(false);
   const highlightEvidence = useRef<HighlightDiagnostic>({ attempts: 0, stage: 'idle', refusal: null, problem: null, draftCreated: null, selectionAdmitted: null });
   const [initialized, setInitialized] = useState(false);
   const [, resumeView] = useState(0);
@@ -179,8 +181,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const prepareZoom = useCallback((point?: { x: number; y: number }) => { preparePrimaryZoom(point); prepareCompanionZoom(point); }, [preparePrimaryZoom, prepareCompanionZoom]);
   const cancelZoom = useCallback(() => { cancelPrimaryZoom(); cancelCompanionZoom(); }, [cancelPrimaryZoom, cancelCompanionZoom]);
   const reportViewport = useCallback((metrics: ReaderViewport) => {
-    if (page && reading.surfacePageId === page.id) viewportReady(metrics, `${page.id}:${page.backgroundRevision}`);
-  }, [page, reading.surfacePageId, viewportReady]);
+    if (!page || reading.surfacePageId !== page.id) return;
+    viewportReady(metrics, `${page.id}:${page.backgroundRevision}`);
+    // Until the reader picks a zoom, a portrait pane shows the page at 「幅に合わせる」 rather than whole.
+    const pane = paneRef.current;
+    if (pane && reader.defaultZoomFor(pane.clientHeight > pane.clientWidth)) {
+      prepareZoom();
+      if (!reader.applyDefaultZoom(pane.clientHeight > pane.clientWidth)) cancelZoom();
+    }
+  }, [page, reading.surfacePageId, viewportReady, paneRef, reader, prepareZoom, cancelZoom]);
   const surfaceGeneration = lifetime.current.generation;
   const annotationLifetime = () => lifetime.current.active && lifetime.current.generation === surfaceGeneration && binding.sessions.getSnapshot().active;
   const originalInk = useDocumentInkEditor(session, originalPage?.id ?? '', settings, initialized && !deleted && reading.activeSurface === 'original', annotationLifetime,
@@ -537,6 +546,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     && canonicalJson(pageExpectation(before.source)) === canonicalJson(pageExpectation(after.source))
     && before.range.startContainer === after.range.startContainer && before.range.startOffset === after.range.startOffset
     && before.range.endContainer === after.range.endContainer && before.range.endOffset === after.range.endOffset;
+  // With a remembered note a quote goes straight there; the chooser only appears for the first one or after a failure.
+  const beginAppend = (input: NoteAppendInput) => {
+    const remembered = append.lastDestinationId();
+    if (remembered) setQuickAppend(true);
+    void append.begin(input).then(async started => {
+      const now = append.getSnapshot();
+      if (started && remembered && now.phase === 'choosing' && !now.destinationId && now.candidates.some(note => note.id === remembered)) await append.submit(remembered);
+    }).finally(() => setQuickAppend(false));
+  };
   const quoteSelection = () => {
     const selected = readActivePdfSelection();
     if (!selected || !append.canLeave()) {
@@ -544,7 +562,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     }
     const chosen = selectCanonicalPdfText({ range: selected.range, textLayer: selected.binding.textLayer, page: selected.source, target: quoteTarget(selected.source) });
     if (!chosen || !sameSelection(selected, readActivePdfSelection()) || !append.canLeave()) { setCommandError('PDF内の文章を選び直してください。'); return; }
-    setCommandError(''); void append.begin({ kind: 'quote', ...chosen, label: quoteLabel(selected.source) });
+    setCommandError(''); beginAppend({ kind: 'quote', ...chosen, label: quoteLabel(selected.source) });
   };
   const copyPdfSelection = () => {
     const selected = readActivePdfSelection();
@@ -608,7 +626,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       if (output.destination !== 'note') { void output.capture(source, box); return; }
       const target = { ...sourceTarget, anchor: { xPt: box.x * source.widthPt, yPt: box.y * source.heightPt } };
       setCommandError('');
-      void append.begin({ kind: 'image', target, label: quoteLabel(source), mediaType: 'image/png',
+      beginAppend({ kind: 'image', target, label: quoteLabel(source), mediaType: 'image/png',
         alt: `p.${displayedIndex + 1}の選択範囲`,
         bytes: async () => {
           const signal = new AbortController().signal;
@@ -816,6 +834,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       // The new note belongs to this document, so it appears under it and in its 付属 panel.
       createAndSubmit: input => { void append.createAndSubmit({ title: input.title, ownerId: binding.documentId }); },
       defaultNoteTitle: `${title.replace(/\.pdf$/i, '')} のメモ`, suggestedNoteId: append.lastDestinationId(), sourceId: binding.documentId,
+      quiet: quickAppend, changeDestination: () => { append.dismiss(); append.forgetLastDestination(); },
       cancel: () => { if (append.cancel()) append.dismiss(); }, dismiss: () => { append.dismiss(); },
       openTarget: () => {
         const request = append.getSnapshot();

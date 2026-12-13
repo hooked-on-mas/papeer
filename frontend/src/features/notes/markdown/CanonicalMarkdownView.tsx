@@ -68,7 +68,7 @@ export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
   const editor = <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
       {view.editable ? <MarkdownEditorPanel content={state.content} dirty={state.dirty} saving={state.saving} durable={state.durable}
         error="" showStatus={false} statePort={view.session} externalVersion={state.textGeneration}
-        startInPreview={view.binding.sessions.getLibrary().getSnapshot().items.some(item => item.id === view.binding.documentId && item.metadata['papeer.summary'] === 'v1')}
+        startInPreview={view.placement === 'center' && view.binding.sessions.getLibrary().getSnapshot().items.some(item => item.id === view.binding.documentId && item.metadata['papeer.summary'] === 'v1')}
         onChange={view.editText} onBlur={() => { void view.flush(); }} onRetry={view.retry}
         renderTemplates={(content, insert) => <MarkdownTemplates binding={view.binding} currentContent={content} onInsert={insert} onOpenChange={view.setTemplateOpen} />}
         renderPreview={content => <Preview content={content} view={view} />} />

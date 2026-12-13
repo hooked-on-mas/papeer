@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfWordAt,
+import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfWordAt, snapPdfRangeToWords,
   restorePdfSelectionBodyFocus } from '../../../src/features/reader/pdf/canonicalPdfCaret.ts';
 
 /** Minimal DOM facts only. These unit cases do not claim real browser caret/rect QA. */
@@ -59,6 +59,24 @@ test('long press selects a word or one complete grapheme at punctuation/end', ()
   assert.deepEqual(pdfWordAt(map, 2), [0, 5]);
   assert.deepEqual(pdfWordAt(map, 6), [6, 17]);
   assert.deepEqual(pdfWordAt(map, 18), [17, 18]);
+});
+test('a caret just after a word is that word, not the space after it (right half of the last letter)', () => {
+  const input = fixture(['Transformer models have']), map = mapPdfCaretText(input.layer)!;
+  assert.deepEqual(pdfWordAt(map, 11), [0, 11]);
+  assert.deepEqual(pdfWordAt(map, 12), [12, 18]);
+  assert.deepEqual(pdfWordAt(map, 18), [12, 18]);
+  assert.deepEqual(pdfWordAt(map, 22), [19, 23]);
+});
+test('a dragged range widens outward to whole Latin words and keeps CJK per character', () => {
+  const input = fixture(['Transformer models have become reading comprehension']), map = mapPdfCaretText(input.layer)!;
+  assert.deepEqual(snapPdfRangeToWords(map, 5, 22), [0, 23]);
+  assert.deepEqual(snapPdfRangeToWords(map, 0, 11), [0, 11]);
+  assert.deepEqual(snapPdfRangeToWords(map, 12, 24), [12, 24]);
+  assert.deepEqual(snapPdfRangeToWords(map, 40, 46), [39, 52]);
+  assert.deepEqual(snapPdfRangeToWords(map, 3, 3), [3, 3]);
+  const cjk = mapPdfCaretText(fixture(['選択範囲を広げない word']).layer)!;
+  assert.deepEqual(snapPdfRangeToWords(cjk, 1, 3), [1, 3]);
+  assert.deepEqual(snapPdfRangeToWords(cjk, 1, 12), [1, 14]);
 });
 test('real DOM BR separates words without inventing a glyph location', () => {
   const input = fixture(['hello', 'world']);

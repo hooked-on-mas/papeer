@@ -12,6 +12,8 @@ export type ReaderPlace = ReadingPlace & { backgroundRevision?: string };
 export type ReaderLocation = { pageId: string; toEnd: boolean; place: ReadingPlace | null; backgroundRevision?: string;
   surface?: ReaderSurface; surfacePageId?: string };
 export type SavedReaderState = { version: 1; pageId: string; zoom: ReaderZoom; placement: 'center' | 'right';
+  /** Whether the reader picked the zoom. Absent in earlier records, where a saved scale counts as picked. */
+  zoomChosen?: boolean;
   positions: Record<string, ReaderPlace>; back: ReaderLocation[]; forward: ReaderLocation[];
   activeSurface?: ReaderSurface; display?: ReaderDisplay; translatedOnly?: boolean; surfacePageId?: string | null;
   /** Optional only when reading an earlier v1 record; new writes always preserve the current destination. */
@@ -22,7 +24,8 @@ export interface ReaderStatePort<T = SavedReaderState> {
   read(documentId: string): unknown;
   write(documentId: string, state: T): void;
 }
-export type ReaderState = Omit<SavedReaderState, 'version' | 'landing'> & {
+export type ReaderState = Omit<SavedReaderState, 'version' | 'landing' | 'zoomChosen'> & {
+  zoomChosen: boolean;
   activeSurface: ReaderSurface; display: ReaderDisplay; translatedOnly: boolean; surfacePageId: string | null; translationStatus: TranslationStatus;
   filterPending: boolean; filterCandidateCount: number;
   reference: ReaderReferenceState;
@@ -63,6 +66,7 @@ function readSaved(value: unknown): SavedReaderState | null {
     || value.activeSurface !== undefined && !['original', 'translated'].includes(String(value.activeSurface))
     || value.display !== undefined && !['original', 'translated', 'split'].includes(String(value.display))
     || value.translatedOnly !== undefined && typeof value.translatedOnly !== 'boolean'
+    || value.zoomChosen !== undefined && typeof value.zoomChosen !== 'boolean'
     || value.surfacePageId !== undefined && value.surfacePageId !== null && !validId(value.surfacePageId)) throw new Error('invalid-reader-state');
   return structuredClone(value) as SavedReaderState;
 }
@@ -108,7 +112,8 @@ export class ReaderSession {
     let saved: SavedReaderState | null = null, error = '';
     try { saved = readSaved(persistence.read(documentId)); }
     catch (cause) { error = String(cause); this.protectFailedRead = true; }
-    this.state = immutable({ pageId: saved?.pageId ?? '', zoom: saved?.zoom ?? { kind: 'fit-page' }, placement: saved?.placement ?? 'center',
+    this.state = immutable({ pageId: saved?.pageId ?? '', zoom: saved?.zoom ?? { kind: 'fit-page' },
+      zoomChosen: saved ? saved.zoomChosen ?? saved.zoom.kind === 'scale' : false, placement: saved?.placement ?? 'center',
       activeSurface: saved?.activeSurface ?? 'original', display: saved?.display ?? 'original', translatedOnly: saved?.translatedOnly ?? false,
       surfacePageId: saved?.surfacePageId ?? saved?.pageId ?? null, translationStatus: 'missing',
       filterPending: false, filterCandidateCount: 0,
@@ -417,7 +422,20 @@ export class ReaderSession {
     const next: ReaderZoom = value.kind === 'fit-page' || value.value <= this.minimumZoom
       ? { kind: 'fit-page' } : { kind: 'scale', value: Math.min(4, value.value) };
     if (next.kind === this.state.zoom.kind && (next.kind === 'fit-page' || this.state.zoom.kind === 'scale' && next.value === this.state.zoom.value)) return false;
-    this.update({ zoom: next }, true, true); return true;
+    this.update({ zoom: next, zoomChosen: true }, true, true); return true;
+  }
+  /** The zoom to show while the reader has picked none: 「幅に合わせる」 in a portrait pane, else 「ページ全体」. Null when nothing changes. */
+  defaultZoomFor(portrait: boolean): ReaderZoom | null {
+    if (this.state.zoomChosen) return null;
+    const next: ReaderZoom = portrait && this.minimumZoom < 1 ? { kind: 'scale', value: 1 } : { kind: 'fit-page' };
+    const now = this.state.zoom;
+    return next.kind === now.kind && (next.kind === 'fit-page' || now.kind === 'scale' && next.value === now.value) ? null : next;
+  }
+  /** Applies defaultZoomFor without marking the zoom as picked. */
+  applyDefaultZoom(portrait: boolean): boolean {
+    const next = this.defaultZoomFor(portrait);
+    if (!next || !this.canNavigate()) return false;
+    this.update({ zoom: next }, true); return true;
   }
   zoomBy(amount: -1 | 1): boolean {
     const current = this.actualZoom;
@@ -542,11 +560,11 @@ export class ReaderSession {
   flush(): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     if (!this.dirty || !this.state.pageId) return;
-    const { pageId, zoom, placement, positions, back, forward } = this.state;
+    const { pageId, zoom, zoomChosen, placement, positions, back, forward } = this.state;
     try {
       if (!sameScope(this.scope, this.persistence.scope)) throw new Error('reader-state-scope');
       const current = this.currentLocation();
-      const saved: SavedReaderState = { version: 1, pageId, zoom, placement, positions, back, forward,
+      const saved: SavedReaderState = { version: 1, pageId, zoom, zoomChosen, placement, positions, back, forward,
         activeSurface: this.state.activeSurface, display: this.state.display, translatedOnly: this.state.translatedOnly, surfacePageId: this.state.surfacePageId,
         landing: { toEnd: current.toEnd, place: current.place, ...this.surfaceFields(this.state.activeSurface, this.state.surfacePageId), ...this.revision(current.backgroundRevision) } };
       this.persistence.write(this.documentId, structuredClone(saved));

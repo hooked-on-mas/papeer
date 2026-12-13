@@ -10,7 +10,10 @@ test('focus permits settled canceled append but preserves visible or recoverable
   assert.equal(check(base), true);
   assert.equal(check({ ...base, request, phase: 'canceled' }), true);
   assert.equal(check({ ...base, request, phase: 'canceled' }, false), false);
-  assert.equal(check({ ...base, request, phase: 'accepted' }), false);
+  // A confirmed append is only a passing notice; it must not block switching panels or documents.
+  assert.equal(check({ ...base, request, phase: 'accepted' }), true);
+  assert.equal(check({ ...base, request, phase: 'accepted', error: 'cleanup' }), false);
+  assert.equal(check({ ...base, request, phase: 'accepted' }, false), false);
   assert.equal(check({ ...base, request, phase: 'choosing' }), false);
   assert.equal(check({ ...base, error: 'recovery' }), false);
   assert.equal(check({ ...base, request, phase: 'canceled', busy: true }), false);

@@ -40,21 +40,19 @@ scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求�
 
   t.diagnostic('phase: query same request and acknowledge accepted result');
   const query = page.waitForResponse(response => new URL(response.url()).pathname === '/api/edits/bootstrap/initialization/query' && response.request().method() === 'POST');
+  // An accepted creation is acknowledged and opened without another press.
+  const ack = page.waitForResponse(response => new URL(response.url()).pathname === '/api/edits/bootstrap/initialization/acknowledge' && response.request().method() === 'POST');
   await page.getByRole('button', { name: '作成状況を再確認', exact: true }).click();
   const queryReply = await query;
   assert.equal(queryReply.status(), 200);
   assert.equal((queryReply.request().postDataJSON() as { requestId: string }).requestId, requestId);
   const outcome = await queryReply.json() as { status: string; receipt?: { requestId: string } };
   assert.equal(outcome.status, 'accepted'); assert.equal(outcome.receipt?.requestId, requestId);
-  await page.getByText('P1 creation recovery: 作成しました。', { exact: true }).waitFor();
-  const ack = page.waitForResponse(response => new URL(response.url()).pathname === '/api/edits/bootstrap/initialization/acknowledge' && response.request().method() === 'POST');
-  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
   const ackReply = await ack; assert.equal(ackReply.status(), 200);
   assert.equal((ackReply.request().postDataJSON() as { requestId: string }).requestId, requestId);
-  await page.getByRole('button', { name: 'P1 creation recovery', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'ノート作成', exact: true }).waitFor();
 
-  t.diagnostic('phase: open recovered Library and lose blank-notebook publication reply');
-  await page.getByRole('button', { name: 'P1 creation recovery', exact: true }).click();
+  t.diagnostic('phase: recovered Library is open; lose blank-notebook publication reply');
   await page.getByRole('button', { name: 'ノート作成', exact: true }).click();
   await page.getByLabel('ノートの名前', { exact: true }).fill('P1 recovered notebook');
   await page.getByLabel('ノートの種類', { exact: true }).selectOption('notebook');
