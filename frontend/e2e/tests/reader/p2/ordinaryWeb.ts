@@ -63,8 +63,7 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();
   await page.getByLabel('新しいライブラリの名前').fill(library);
   await page.getByRole('button', { name: '作成', exact: true }).click();
-  await page.getByRole('button', { name: '一覧に表示', exact: true }).click();
-  await page.getByRole('button', { name: library, exact: true }).click();
+  // A created library opens at once.
   await page.getByText('資料を選択してください。', { exact: true }).waitFor();
   /** `timings` (optional, measurement only) receives `libraryClickedAt` (epoch ms just before the Library button is clicked); `timeoutMs` raises the page's default wait (upper limit against a hang only). */
   const restartLibrary = async ({ showCatalog = true, timings, timeoutMs, deviceScaleFactor }: { showCatalog?: boolean; timings?: { libraryClickedAt?: number }; timeoutMs?: number; deviceScaleFactor?: number } = {}) => {

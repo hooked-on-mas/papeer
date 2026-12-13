@@ -8,6 +8,9 @@ import { InkOverlay } from './InkOverlay';
 import { usePdfPointerInput } from './input/usePdfPointerInput';
 import { fitWidthFor, pageWidthFor, ZOOM_FIT_PAGE } from './zoomLevels';
 
+/** Space kept around the page, as in the PDF reader, so that a whole page is not cut off at the pane's edge. */
+const PAPER_PADDING = 16;
+
 export type PaperPaneMetrics = { fitWidth: number; fitPageWidth: number; drawnWidth: number; ratio: number };
 
 /** A canonical paper surface shares ink/input ownership with PDF, but has no PDF lifecycle. */
@@ -15,8 +18,8 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const page = view.page, key = page?.id ?? '', ratio = page ? page.heightPt / page.widthPt : 1;
-  const fitWidth = fitWidthFor(room.width), fitPageWidth = pageWidthFor(ZOOM_FIT_PAGE, fitWidth, room.height, ratio);
-  const drawnWidth = pageWidthFor(view.zoom, fitWidth, room.height, ratio);
+  const fitWidth = fitWidthFor(room.width - PAPER_PADDING * 2), fitPageWidth = pageWidthFor(ZOOM_FIT_PAGE, fitWidth, room.height - PAPER_PADDING * 2, ratio);
+  const drawnWidth = pageWidthFor(view.zoom, fitWidth, room.height - PAPER_PADDING * 2, ratio);
   const ready = room.width > 0 && room.height > 0;
   useCanonicalAnnotationReadiness({ page, ready, available: view.annotation.available, generation: view.annotationRenderGeneration, report: view.reportAnnotationReady });
   const layout = useRef({ key, width: drawnWidth, room }); layout.current = { key, width: drawnWidth, room };
@@ -42,7 +45,7 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
   useLayoutEffect(() => { if (ready) onMetrics?.({ fitWidth, fitPageWidth, drawnWidth, ratio }); },
     [ready, onMetrics, key, page?.backgroundRevision, fitWidth, fitPageWidth, drawnWidth, ratio]);
   return <div ref={attachPane} className="document-paper-pane" data-canonical-input={view.inputBundle.kind} aria-label="用紙" {...pointerHandlers}
-    style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
+    style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, padding: PAPER_PADDING, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
     onPointerDownCapture={view.editor.activate} onFocusCapture={view.editor.activate}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
     {page?.background.kind === 'paper' ? <div ref={surfaceRef} className="ink-page relative" data-paper-page={page.id}
@@ -63,8 +66,8 @@ export function ReferencePaperPane({ view }: { view: DocumentReferenceView }) {
   const page = view.page, ratio = page.heightPt / page.widthPt;
   const request = useRef({ generation: 0, width: 0, height: 0, dpr: 0, zoom: view.zoom });
   if (request.current.zoom !== view.zoom) request.current = { ...request.current, zoom: view.zoom, generation: request.current.generation + 1 };
-  const fitWidth = fitWidthFor(room.width), fitPageWidth = pageWidthFor(ZOOM_FIT_PAGE, fitWidth, room.height, ratio);
-  const drawnWidth = pageWidthFor(view.zoom, fitWidth, room.height, ratio), ready = room.width > 0 && room.height > 0;
+  const fitWidth = fitWidthFor(room.width - PAPER_PADDING * 2), fitPageWidth = pageWidthFor(ZOOM_FIT_PAGE, fitWidth, room.height - PAPER_PADDING * 2, ratio);
+  const drawnWidth = pageWidthFor(view.zoom, fitWidth, room.height - PAPER_PADDING * 2, ratio), ready = room.width > 0 && room.height > 0;
   const attach = useCallback((node: HTMLDivElement | null) => { view.paneRef.current = node; view.scopeRef.current = node; }, [view.paneRef, view.scopeRef]);
   useLayoutEffect(() => {
     const pane = view.paneRef.current; if (!pane) return;
@@ -87,7 +90,7 @@ export function ReferencePaperPane({ view }: { view: DocumentReferenceView }) {
         && (window.devicePixelRatio || 1) === dpr });
   }, [ready, fitWidth, fitPageWidth, drawnWidth, reportMeasurement, paneRef, zoom, room.width, room.height, generation, dpr]);
   return <div ref={attach} className="document-paper-pane" data-canonical-input={view.inputBundle.kind} aria-label="参照用紙" tabIndex={0}
-    {...handlers} style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
+    {...handlers} style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, padding: PAPER_PADDING, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
     <div ref={surfaceRef} className="ink-page relative" data-paper-page={page.id} style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto' }}>
       <CanonicalPaperBackground page={page} /><CanonicalPageAnnotations page={page} includeInk />

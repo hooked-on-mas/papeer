@@ -94,7 +94,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
     data.items.add(new File([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], 'dropped.pdf', { type: 'application/pdf' }));
     document.querySelector('[data-reader-root]')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
   }, withText.toString('base64'));
-  await reopened.getByRole('heading', { name: 'dropped.pdf', exact: true }).waitFor();
+  // It is named after the title the PDF carries, not the file.
+  await reopened.getByRole('heading', { name: 'Adaptive Control — Sample Paper', exact: true }).waitFor();
 
   // Highlighting a selection saves at once; a tap on it then opens the editor.
   await reopened.locator('[data-rendered="true"] .react-pdf__Page canvas').first().waitFor();

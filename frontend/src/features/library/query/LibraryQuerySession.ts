@@ -1,13 +1,20 @@
 import type { LibraryItem } from '../../../runtime/edits/contracts.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
 import type { EditScope } from '../../../runtime/edits/ports.ts';
+import { findLibrarySnippet, type LibrarySnippet } from './librarySnippet.ts';
+
+export type { LibrarySnippet } from './librarySnippet.ts';
 
 export type LibraryQuery = {
   text: string; scope: 'metadata' | 'content' | 'all'; tag: string;
   read: 'all' | 'read' | 'unread'; sort: 'position' | 'title' | 'year' | 'author'; descending: boolean;
 };
 export interface LibraryQueryPreferencePort { readonly scope: EditScope; read(): unknown; write(value: LibraryQuery): void }
-export type LibraryCorpusEntry = { itemId: string; text: string; status: 'complete' | 'partial' | 'missing' | 'unsupported' };
+/** Where a piece of text sits, in the form a citation link needs. number is 1-based within its surface. */
+export type LibraryCorpusPlace = { pageId: string; backgroundRevision: string; surface: 'original' | 'translated'; number: number };
+/** A piece of the entry's text with its origin. Only used to show where a match was; matching uses text. */
+export type LibraryCorpusSegment = { text: string; kind: 'body' | 'annotation' | 'note'; place?: LibraryCorpusPlace };
+export type LibraryCorpusEntry = { itemId: string; text: string; segments?: readonly LibraryCorpusSegment[]; status: 'complete' | 'partial' | 'missing' | 'unsupported' };
 /** Read-only, scoped acquisition. Matching, filtering and ordering never belong to a host adapter. */
 export interface LibraryCorpusPort {
   read(items: readonly LibraryItem[], signal: AbortSignal): Promise<readonly LibraryCorpusEntry[]>;
@@ -16,7 +23,7 @@ export interface LibraryCorpusPort {
 }
 export type LibraryQueryState = {
   query: Readonly<LibraryQuery>; flat: boolean; loading: boolean;
-  ids: readonly string[]; missingIds: readonly string[]; partialIds: readonly string[]; unsupportedIds: readonly string[]; error: string;
+  ids: readonly string[]; snippets: Readonly<Record<string, LibrarySnippet>>; missingIds: readonly string[]; partialIds: readonly string[]; unsupportedIds: readonly string[]; error: string;
   preferenceError: string; preferenceBlocked: boolean; preferencePending: boolean;
 };
 const defaults = (): LibraryQuery => ({ text: '', scope: 'metadata', tag: '', read: 'all', sort: 'position', descending: false });
@@ -50,7 +57,7 @@ export class LibraryQuerySession {
   private readonly preferences?: LibraryQueryPreferencePort;
   private readonly expectedScope?: EditScope;
   private state: LibraryQueryState = Object.freeze({ query: Object.freeze(defaults()), flat: false, loading: false,
-    ids: Object.freeze([]), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '',
+    ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '',
     preferenceError: '', preferenceBlocked: false, preferencePending: false });
   constructor(corpus?: LibraryCorpusPort, active: () => boolean = () => true, preferences?: LibraryQueryPreferencePort, expectedScope?: EditScope) {
     this.corpus = corpus; this.active = active; this.preferences = preferences; this.expectedScope = expectedScope && structuredClone(expectedScope);
@@ -74,7 +81,7 @@ export class LibraryQuerySession {
     try { this.assertPreferenceScope(); const raw = this.preferences.read(); const query = raw === null || raw === undefined ? defaults() : decodeLibraryQuery(raw);
       this.update({ query: Object.freeze(query), preferenceError: '', preferenceBlocked: false }); await this.run(); }
     catch (error) { this.generation++; this.abort?.abort(); this.update({ preferenceError: String(error), preferenceBlocked: true, flat: true,
-      loading: false, ids: Object.freeze([]), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) }); }
+      loading: false, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) }); }
   };
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -89,7 +96,7 @@ export class LibraryQuerySession {
   cancel() { this.generation++; this.abort?.abort(); this.update({ loading: false }); }
   setQuery = (change: Partial<LibraryQuery>) => {
     if (!this.active()) return Promise.resolve();
-    if (this.preferences) { try { this.assertPreferenceScope(); } catch (error) { this.generation++; this.abort?.abort(); this.update({ preferenceError: String(error), preferenceBlocked: true, flat: true, loading: false, ids: Object.freeze([]) }); return Promise.resolve(); } }
+    if (this.preferences) { try { this.assertPreferenceScope(); } catch (error) { this.generation++; this.abort?.abort(); this.update({ preferenceError: String(error), preferenceBlocked: true, flat: true, loading: false, ids: Object.freeze([]), snippets: Object.freeze({}) }); return Promise.resolve(); } }
     const query = Object.freeze(decodeLibraryQuery({ ...this.state.query, ...change }));
     if (!this.state.preferenceBlocked && Object.keys(query).every(key => query[key as keyof LibraryQuery] === this.state.query[key as keyof LibraryQuery])) return Promise.resolve();
     this.update({ query, preferenceBlocked: false }); this.savePreference(query); return this.run();
@@ -118,7 +125,7 @@ export class LibraryQuerySession {
   private async run() {
     const generation = ++this.generation; this.abort?.abort();
     if (this.state.preferenceBlocked) {
-      this.update({ flat: true, loading: false, ids: Object.freeze([]), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) });
+      this.update({ flat: true, loading: false, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) });
       return;
     }
     this.corpusRevision = undefined;
@@ -128,7 +135,7 @@ export class LibraryQuerySession {
     const content = tokens.length > 0 && query.scope !== 'metadata';
     const flat = tokens.length > 0 || !!query.tag || query.read !== 'all' || query.sort !== 'position' || query.descending;
     // Remove old results immediately, including when an old port ignores cancellation.
-    this.update({ flat, loading: content, ids: Object.freeze([]), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '' });
+    this.update({ flat, loading: content, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '' });
     let entries: readonly LibraryCorpusEntry[] = [], error = '';
     if (content) {
       if (!this.active()) { this.update({ loading: false }); return; }
@@ -155,7 +162,11 @@ export class LibraryQuerySession {
     });
     const idsWith = (status: LibraryCorpusEntry['status']) => Object.freeze(content ? items.filter(item =>
       (byId.get(item.id)?.status ?? 'missing') === status).map(item => item.id) : []);
-    this.update({ loading: false, ids: Object.freeze(matches.map(item => item.id)),
+    const snippets: Record<string, LibrarySnippet> = {};
+    if (content) for (const item of matches) {
+      const snippet = findLibrarySnippet(byId.get(item.id)?.segments, tokens); if (snippet) snippets[item.id] = Object.freeze(snippet);
+    }
+    this.update({ loading: false, ids: Object.freeze(matches.map(item => item.id)), snippets: Object.freeze(snippets),
       missingIds: idsWith('missing'), partialIds: idsWith('partial'), unsupportedIds: idsWith('unsupported'), error });
   }
 }

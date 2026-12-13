@@ -63,7 +63,7 @@ export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, 
   return <>
     <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" aria-expanded={open}
       onClick={() => { clear(); setOpen(value => !value); }}>
-      <Search className="size-3.5" /><span className="hidden lg:inline">本文検索</span>
+      <Search className="size-3.5" /><span className="hidden @min-[44rem]/ink:inline">本文検索</span>
     </Button>
     {open && <div className="inline-flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs">
       <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-6 w-36 text-xs" value={query} autoFocus

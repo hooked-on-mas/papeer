@@ -76,3 +76,11 @@ test('PDF metadata inspection failure is retained for explicit retry or cancella
   assert.equal(session.getSnapshot().items.length, 0); assert.equal(session.canLeave(), false);
   assert.equal(await session.cancelAttachment(), true); assert.equal(session.canLeave(), true);
 });
+
+test('PDF import names the item by the inferred title, and keeps the file name when none comes', async () => {
+  const { session } = await setup();
+  assert.equal(await session.importPdf({ name: 'Halbach2018.pdf', bytes: bytes(), inferTitle: async () => '  Automated Pile Transfer Work Cycles  ' }), true, session.getSnapshot().error);
+  assert.equal(await session.importPdf({ name: 'a.pdf', bytes: bytes(), inferTitle: async () => null }), true, session.getSnapshot().error);
+  assert.equal(await session.importPdf({ name: 'b.pdf', bytes: bytes(), inferTitle: async () => { throw new Error('unreadable'); } }), true, session.getSnapshot().error);
+  assert.deepEqual(session.getSnapshot().items.map(item => item.title).sort(), ['Automated Pile Transfer Work Cycles', 'a.pdf', 'b.pdf']);
+});

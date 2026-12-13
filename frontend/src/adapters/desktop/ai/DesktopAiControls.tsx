@@ -129,10 +129,10 @@ function AiControls({ view, binding }: { view: DocumentLibraryView; binding: Doc
     : `${job!.kind === 'article' ? '要約中' : '翻訳中'}${job!.total ? ` ${job!.done ?? 0}/${job!.total}` : '…'}`;
 
   return <>
-    <Button type="button" variant="outline" size="sm" disabled={!source} title="AIで翻訳・要約を作る"
+    <Button type="button" variant="outline" size="sm" disabled={!source} title={running ? label : 'AIで翻訳・要約を作る'} aria-label={label}
       className="border-violet-400/60 bg-violet-50 text-violet-700 hover:bg-violet-100 hover:text-violet-800 dark:bg-violet-950/40 dark:text-violet-300"
       onClick={() => setOpen(true)}>
-      <Sparkles className="size-3.5" /><span className="whitespace-nowrap">{label}</span>
+      <Sparkles className="size-3.5" /><span className="hidden whitespace-nowrap @min-[44rem]/ink:inline">{label}</span>
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">

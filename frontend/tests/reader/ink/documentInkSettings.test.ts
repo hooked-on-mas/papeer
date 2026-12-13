@@ -40,6 +40,17 @@ test('another account, library or epoch cannot supply the document clipboard', (
   assert.deepEqual(settings.scope, scope);
 });
 
+test('a newly opened document is reported fresh once, so a notebook can leave the range tool', () => {
+  const settings = new DocumentInkSettings(scope);
+  settings.setTool('text'); settings.setTool('region');
+  settings.openDocument('notebook-1', false);
+  assert.equal(settings.takeFreshDocument(), true);
+  assert.equal(settings.takeFreshDocument(), false);
+  settings.openDocument('notebook-1', false);
+  assert.equal(settings.takeFreshDocument(), false, 'a remount of the same notebook is not fresh');
+  assert.equal(settings.getSnapshot().lastPen, 'pen');
+});
+
 test('opening another paper starts in reading, while reopening the same one keeps the tool in use', () => {
   const settings = new DocumentInkSettings(scope);
   settings.openDocument('notebook-1', false);

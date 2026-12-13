@@ -40,6 +40,12 @@ function place(value: unknown): value is ReaderPlace {
   return object(value) && typeof value.x === 'number' && Number.isFinite(value.x)
     && typeof value.y === 'number' && Number.isFinite(value.y);
 }
+/**
+ * A scale at or below the smallest the pane allows is just 「ページ全体」. The exception is 1, 「幅に合わせる」: in a
+ * portrait pane the two coincide, but the reader's choice of fit-width must survive turning the device back.
+ */
+function atFloor(value: number, minimum: number): boolean { return value <= minimum && value !== 1; }
+
 function zoom(value: unknown): value is ReaderZoom {
   return object(value) && (value.kind === 'fit-page' || value.kind === 'scale' && typeof value.value === 'number'
     && Number.isFinite(value.value) && value.value > 0 && value.value <= 4);
@@ -194,7 +200,7 @@ export class ReaderSession {
   private land(target: ReaderLocation, fields: Partial<ReaderState> = {}, user = true) {
     const activeSurface = target.surface ?? 'original', surfacePageId = this.actualId(target.pageId, activeSurface);
     const viewport = surfacePageId ? this.viewports.get(surfacePageId) : undefined;
-    const below = viewport && this.state.zoom.kind === 'scale' && this.state.zoom.value <= Math.min(4, viewport.fitPageWidth / viewport.fitWidth);
+    const below = viewport && this.state.zoom.kind === 'scale' && atFloor(this.state.zoom.value, Math.min(4, viewport.fitPageWidth / viewport.fitWidth));
     this.update({ ...fields, pageId: target.pageId,
       ...(below ? { zoom: { kind: 'fit-page' } as const } : {}),
       activeSurface, surfacePageId, translationStatus: this.translations.get(target.pageId)?.status ?? 'missing',
@@ -419,7 +425,7 @@ export class ReaderSession {
   setZoom(value: ReaderZoom): boolean {
     if (!this.canNavigate()) return false;
     if (value.kind !== 'fit-page' && (value.kind !== 'scale' || !Number.isFinite(value.value) || value.value <= 0)) return false;
-    const next: ReaderZoom = value.kind === 'fit-page' || value.value <= this.minimumZoom
+    const next: ReaderZoom = value.kind === 'fit-page' || atFloor(value.value, this.minimumZoom)
       ? { kind: 'fit-page' } : { kind: 'scale', value: Math.min(4, value.value) };
     if (next.kind === this.state.zoom.kind && (next.kind === 'fit-page' || this.state.zoom.kind === 'scale' && next.value === this.state.zoom.value)) {
       // Picking the zoom already shown is still a choice: it stops the portrait default from replacing it later.
@@ -451,10 +457,10 @@ export class ReaderSession {
     const old = this.viewports.get(pageId);
     const same = old?.fitWidth === value.fitWidth && old.fitPageWidth === value.fitPageWidth && old.drawnWidth === value.drawnWidth;
     if (same && !(pageId === this.state.surfacePageId && this.state.zoom.kind === 'scale'
-      && this.state.zoom.value <= Math.min(4, value.fitPageWidth / value.fitWidth))) return;
+      && atFloor(this.state.zoom.value, Math.min(4, value.fitPageWidth / value.fitWidth)))) return;
     this.viewports.set(pageId, { ...value });
     if (pageId !== this.state.surfacePageId) return;
-    const below = this.state.zoom.kind === 'scale' && this.state.zoom.value <= this.minimumZoom;
+    const below = this.state.zoom.kind === 'scale' && atFloor(this.state.zoom.value, this.minimumZoom);
     this.update(below ? { zoom: { kind: 'fit-page' } } : {}, below);
   }
   setPlacement(placement: 'center' | 'right'): boolean {

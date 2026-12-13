@@ -471,6 +471,21 @@ test('picking the zoom that is already shown still counts as a choice and surviv
   session.flush(); assert.equal(h.saved().zoomChosen, true);
 });
 
+test('a picked fit-width survives turning the device to portrait and back, and so does a picked whole-page', () => {
+  const h = harness(), session = h.open(); session.reconcile([a, b]);
+  const landscape = { fitWidth: 800, fitPageWidth: 700, drawnWidth: 700 }, portrait = { fitWidth: 600, fitPageWidth: 600, drawnWidth: 600 };
+  session.setViewport(a, landscape);
+  assert.equal(session.setZoom({ kind: 'scale', value: 1 }), true);
+  session.setViewport(a, portrait); assert.deepEqual(session.getSnapshot().zoom, { kind: 'scale', value: 1 });
+  session.setViewport(a, landscape); assert.deepEqual(session.getSnapshot().zoom, { kind: 'scale', value: 1 });
+  assert.equal(session.setZoom({ kind: 'fit-page' }), true);
+  session.setViewport(a, portrait); session.setViewport(a, landscape);
+  assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
+  // Picking fit-width while the pane is portrait (where it equals the whole page) is kept for the next landscape.
+  session.setViewport(a, portrait); assert.equal(session.setZoom({ kind: 'scale', value: 1 }), true);
+  session.setViewport(a, landscape); assert.deepEqual(session.getSnapshot().zoom, { kind: 'scale', value: 1 });
+});
+
 test('a page that already fits the pane has no fit-width default, and an old saved scale counts as picked', () => {
   const h = harness(), session = h.open(); session.reconcile([a, b]);
   session.setViewport(a, { fitWidth: 800, fitPageWidth: 800, drawnWidth: 800 });

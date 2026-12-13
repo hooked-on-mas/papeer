@@ -42,6 +42,12 @@ export class DocumentInkSettings {
     lastRange: ['region', 'lasso'].includes(tool) ? tool : this.state.lastRange });
   getVersion = () => this.state.version;
   private lastOpenedId: string | null = null;
+  private freshDocument = false;
+  /**
+   * True once after another document was opened. A notebook then replaces a leftover range tool (the one a placed
+   * text or a paste leaves on) with the pen; a remount of the same notebook keeps the tool chosen in it.
+   */
+  takeFreshDocument = () => { const fresh = this.freshDocument; this.freshDocument = false; return fresh; };
   /**
    * Opening another paper starts in reading, so a tool left over from a notebook cannot block selecting its text.
    * Opening the same document again (a layout change remounts its view) keeps the tool in use.
@@ -49,6 +55,7 @@ export class DocumentInkSettings {
   openDocument = (documentId: string, startsReading: boolean) => {
     const changed = this.lastOpenedId !== documentId;
     this.lastOpenedId = documentId;
+    if (changed) this.freshDocument = true;
     if (changed && startsReading && this.state.mode === 'ink' && this.state.tool !== 'select') this.setTool('select');
   };
   setAnnotationMode = (mode: CanonicalAnnotationMode) => this.update({ mode, tool: 'select', version: this.state.version + 1 });

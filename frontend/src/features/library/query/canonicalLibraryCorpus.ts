@@ -3,7 +3,7 @@ import type { ContentRepository, StoredResource } from '../../../runtime/edits/p
 import { EditGraph } from '../../../runtime/edits/editGraph.ts';
 import { resourceHash } from '../../../runtime/edits/contentPublication.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
-import type { LibraryCorpusEntry, LibraryCorpusPort } from './LibraryQuerySession.ts';
+import type { LibraryCorpusEntry, LibraryCorpusPlace, LibraryCorpusPort, LibraryCorpusSegment } from './LibraryQuerySession.ts';
 
 export type LibraryPdfTextExtractor = (resource: StoredResource, pages: readonly number[], signal: AbortSignal) => Promise<ReadonlyMap<number, string>>;
 const annotationText = (page: Page) => page.annotations.map(annotation => annotation.kind === 'ink'
@@ -43,7 +43,11 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
     for (const item of items) {
       signal.throwIfAborted();
       if (item.kind === 'attachment') { result.push({ itemId: item.id, text: '', status: 'unsupported' }); continue; }
-      const text: string[] = []; let complete = true, available = false;
+      const text: string[] = [], segments: LibraryCorpusSegment[] = []; let complete = true, available = false;
+      // The text keeps the match semantics; the segments only remember where each piece came from, for excerpts.
+      const add = (value: string, kind: LibraryCorpusSegment['kind'], place?: LibraryCorpusPlace) => {
+        text.push(value); if (value) segments.push({ text: value, kind, ...(place ? { place } : {}) });
+      };
       try {
         const read = await repository.read(item.id); signal.throwIfAborted();
         if (read.checkpoint.libraryId !== repository.scope.libraryId || read.checkpoint.root.id !== item.id) throw new Error('library-corpus-scope');
@@ -51,12 +55,15 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
         if (!read.heads.length || read.waiting.length) complete = false;
         for (const head of read.heads) {
           const snapshot = graph.snapshot(head);
-          if (snapshot?.kind === 'markdown' && item.kind === 'markdown') { text.push(snapshot.content); available = true; continue; }
+          if (snapshot?.kind === 'markdown' && item.kind === 'markdown') { add(snapshot.content, 'note'); available = true; continue; }
           if (snapshot?.kind !== 'document' || !['pdf', 'notebook'].includes(item.kind)) { complete = false; continue; }
           available = true;
           const pages = [...snapshot.pages, ...(snapshot.translation?.pages ?? [])];
-          for (const page of pages) {
-            signal.throwIfAborted(); text.push(annotationText(page));
+          for (const [pageIndex, page] of pages.entries()) {
+            const original = pageIndex < snapshot.pages.length;
+            const place: LibraryCorpusPlace = { pageId: page.id, backgroundRevision: page.backgroundRevision,
+              surface: original ? 'original' : 'translated', number: original ? pageIndex + 1 : pageIndex - snapshot.pages.length + 1 };
+            signal.throwIfAborted(); add(annotationText(page), 'annotation', place);
             const background = page.background; if (background.kind !== 'pdf') continue;
             const key = `${background.resourceId}:${background.sourceRevision}`;
             let pending = pdfText.get(key);
@@ -74,12 +81,12 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
             }
             try {
               const body = (await pending).get(background.pdfPage); signal.throwIfAborted();
-              if (body === undefined) complete = false; else text.push(body);
+              if (body === undefined) complete = false; else add(body, 'body', place);
             } catch { signal.throwIfAborted(); complete = false; }
           }
         }
       } catch { signal.throwIfAborted(); complete = false; }
-      result.push({ itemId: item.id, text: text.join('\n'), status: !available ? 'missing' : complete ? 'complete' : 'partial' });
+      result.push({ itemId: item.id, text: text.join('\n'), segments, status: !available ? 'missing' : complete ? 'complete' : 'partial' });
     }
     return result;
   } };

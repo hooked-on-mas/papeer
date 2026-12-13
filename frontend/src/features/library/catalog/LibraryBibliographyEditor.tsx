@@ -60,7 +60,7 @@ export function LibraryBibliographyEditor({ draft, targetAvailable, busy, canApp
       ))}
     </div>
     <div className="flex justify-end gap-2 pt-2">
-      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>書誌情報の編集を閉じる</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>キャンセル</Button>
       <Button type="submit" disabled={!canApply || busy || !targetAvailable || problems.length > 0}>書誌情報を保存</Button>
     </div>
   </form>;

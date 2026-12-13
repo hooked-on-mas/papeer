@@ -31,10 +31,15 @@ import { canonicalLibraryRows, canonicalFolderKey, canonicalItemKey } from '../t
 import { reorderLibraryEntry } from '../tree/canonicalLibraryReorder';
 import { canDropLibraryLinks, canLinkLibraryItems } from '../canonicalLibraryOperations';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
-import type { LibraryQuery } from '../query/LibraryQuerySession';
+import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
 
+/** 「p.3」。注釈の一致は「注釈 p.3」、翻訳側は「訳 p.3」。 */
+const snippetPlaceLabel = (snippet: LibrarySnippet) => snippet.place
+  ? `${snippet.kind === 'annotation' ? '注釈 ' : ''}${snippet.place.surface === 'translated' ? '訳 ' : ''}p.${snippet.place.number}` : '';
+
 const readLibraryPdfText: LibraryPdfTextExtractor = async (...args) => (await import('../query/libraryPdfText')).readLibraryPdfText(...args);
+const guessPdfTitle = async (bytes: Uint8Array, fileName: string) => (await import('../pdfTitleReader')).guessPdfTitle(bytes, fileName);
 
 /** The same catalog and creation authority surrounds both host-specific rendering adapters. */
 export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen }: {
@@ -85,6 +90,9 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const cancelChooser = useCallback(() => {
     const token = chooser.current.current(); if (token) chooser.current.end(token); attachmentOwner.current = null;
   }, []);
+  // The page body that hosts the hidden attachment picker, taken from this panel's own element.
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
+  const attachPortalHost = useCallback((node: HTMLElement | null) => { if (node) setPortalHost(node.ownerDocument.body); }, []);
   const attachPdf = useCallback((node: HTMLInputElement | null) => {
     pdfInput.current?.removeEventListener('cancel', cancelChooser); pdfInput.current = node;
     node?.addEventListener('cancel', cancelChooser);
@@ -205,13 +213,19 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   useEffect(() => {
     if (enabled && !replication.running && !replication.error && active.current) void library.refresh();
   }, [enabled, replication.running, replication.error, library]);
-  const open = async (id: string) => {
+  // place: the page of a text match; if that page cannot be shown, the item still opens as usual.
+  const open = async (id: string, place?: LibraryCorpusPlace) => {
     if (!enabled || opening || formOpen) return;
     setOpening(true);
     try {
       const catalog = library.getSnapshot();
       const item = catalog.items.find(value => value.id === id);
       if (!item) return;
+      if (place) {
+        const result = await navigation.openCitation({ libraryId: binding.repository.scope.libraryId, documentId: id,
+          pageId: place.pageId, backgroundRevision: place.backgroundRevision, surface: place.surface });
+        if (result.status !== 'blocked') { if (navigation.getSnapshot().documentId === id) onItemOpen?.(); return; }
+      }
       const version = catalog.heads.length > 1 ? catalog.selectedVersion ?? undefined : undefined;
       if (commands) await commands.openContent({ id, kind: item.kind }, version);
       else await navigation.openDocument(id, version);
@@ -296,7 +310,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const importPdf = async (file: File) => {
     const folderId = selectedFolder?.id ?? null;
     revealFolder(folderId);
-    const saved = await library.importPdf({ name: file.name, folderId, read: async () => new Uint8Array(await file.arrayBuffer()) });
+    const saved = await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) });
     const id = library.getSnapshot().createdId; if (saved && id) await open(id);
   };
   const importDropped = useRef<(files: File[]) => void>(() => {});
@@ -307,7 +321,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     void (async () => {
       let last: string | null = null;
       for (const file of files) {
-        if (!await library.importPdf({ name: file.name, folderId, read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
+        if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
         last = library.getSnapshot().createdId ?? last;
       }
       if (last) await open(last);
@@ -411,7 +425,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     const timer = window.setTimeout(() => setOpenedCreatedId(bannerId), 6000);
     return () => window.clearTimeout(timer);
   }, [bannerId]);
-  return <section aria-label="資料一覧" className="flex h-full min-h-0 flex-col" onKeyDown={event => {
+  return <section ref={attachPortalHost} aria-label="資料一覧" className="flex h-full min-h-0 flex-col" onKeyDown={event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey
       || (event.target as Element).closest('input:not([type="checkbox"]),textarea,select,[contenteditable="true"]')) return;
     if (event.key.toLowerCase() === 'a' && enabled && !state.busy && !formOpen) {
@@ -422,14 +436,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     void (event.shiftKey ? library.redo() : library.undo());
   }}>
     {/* Outside the sidebar subtree, which is inert while the sidebar is closed. */}
-    {typeof document !== 'undefined' && createPortal(
+    {portalHost && createPortal(
       <input ref={attachAttachment} type="file" className="hidden" aria-label="取り込む添付ファイル" disabled={!canEdit || formOpen}
         onChange={event => {
           const file = event.currentTarget.files?.[0], ownerId = attachmentOwner.current; event.currentTarget.value = '';
           const token = chooser.current.current() ?? chooser.current.begin()!;
           if (file && ownerId) void importAttachment(file, ownerId).finally(() => finishFile(token));
           else finishFile(token);
-        }} />, document.body)}
+        }} />, portalHost)}
     <input ref={attachPdf} type="file" accept="application/pdf,.pdf" className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
         const token = chooser.current.current() ?? chooser.current.begin()!;
@@ -759,6 +773,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         ].filter(Boolean).join(' ') : '';
         const flatLocation = display.flat ? (item.ownerId ? `元の資料: ${itemById.get(item.ownerId)?.title ?? ''}`
           : item.folderId ? `フォルダー: ${folderById.get(item.folderId)?.title ?? ''}` : '未分類') : '';
+        const snippet = display.flat ? display.snippets[item.id] : undefined;
         return <LibraryPaperRowView level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
           className={isCurrent && !isChecked ? 'bg-accent/50' : ''}
           notebook={item.kind === 'notebook'} expandable={!!row?.expandable} expanded={!!row?.expanded}
@@ -785,9 +800,22 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             {flatLocation && <span>{flatLocation}</span>}
             {pdfSummary && <span className="truncate">{pdfSummary}</span>}
           </> : undefined}
-          tags={item.tags.length > 0 ? <div className="mt-1 flex flex-wrap gap-1">
-            {item.tags.map(tag => <TagChip key={tag} name={tag} tabIndex={-1} onClick={() => { void library.query.setQuery({ tag }); }} />)}
-          </div> : undefined}
+          tags={snippet || item.tags.length > 0 ? <>
+            {snippet && <button type="button" data-library-snippet="" disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
+              aria-label={snippet.place ? `「${item.title}」の${snippetPlaceLabel(snippet)}の一致箇所を開く` : `「${item.title}」の一致箇所を開く`}
+              className="mt-1 block w-full rounded px-1 py-0.5 text-left text-[0.75rem] leading-4 text-muted-foreground hover:bg-muted disabled:opacity-60"
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => { event.stopPropagation(); void open(item.id, snippet.place); }}>
+              <span className="line-clamp-2 break-words">
+                {snippet.place && <span className="mr-1 font-medium tabular-nums text-foreground/70">{snippetPlaceLabel(snippet)}</span>}
+                {snippet.before}<mark className="rounded-sm bg-primary/20 px-0.5 font-semibold text-foreground">{snippet.hit}</mark>{snippet.after}
+                {snippet.more > 0 && <span className="ml-1 whitespace-nowrap">ほか{snippet.more}件</span>}
+              </span>
+            </button>}
+            {item.tags.length > 0 && <div className="mt-1 flex flex-wrap gap-1">
+              {item.tags.map(tag => <TagChip key={tag} name={tag} tabIndex={-1} onClick={() => { void library.query.setQuery({ tag }); }} />)}
+            </div>}
+          </> : undefined}
           trailing={
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`「${item.title}」の操作`}

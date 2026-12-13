@@ -134,3 +134,31 @@ test('explicit retry recovers a transient body extraction failure even when the 
   await query.setCatalog(values); assert.equal(reads, 1);
   await query.retry(); assert.equal(reads, 2); assert.deepEqual(query.getSnapshot().ids, ['a']); assert.deepEqual(query.getSnapshot().partialIds, []);
 });
+
+test('content matches carry a one-line excerpt with its page; name-only matches carry none', async () => {
+  const place = (number: number, surface: 'original' | 'translated' = 'original') =>
+    ({ pageId: `page-${surface}-${number}`, backgroundRevision: 'rev', surface, number });
+  const long = 'Field notes from the second trial: the wheel loader operator keeps the bucket low while the machine moves across the pile.';
+  const entries: LibraryCorpusEntry[] = [
+    { itemId: 'a', status: 'complete', text: `intro\n${long}\nwheel loader again`, segments: [
+      { text: 'intro', kind: 'body', place: place(1) }, { text: long, kind: 'body', place: place(3) },
+      { text: 'wheel loader again', kind: 'annotation', place: place(5) }] },
+    { itemId: 'b', status: 'complete', text: 'ＷＨＥＥＬ\nLOADER on a translated page', segments: [
+      { text: 'ＷＨＥＥＬ\nLOADER on a translated page', kind: 'body', place: place(2, 'translated') }] },
+    { itemId: 'c', status: 'complete', text: 'nothing relevant', segments: [{ text: 'nothing relevant', kind: 'body', place: place(1) }] },
+  ];
+  const query = new LibraryQuerySession({ read: async () => entries });
+  await query.setCatalog([item('a', 'Paper A'), item('b', 'Paper B'), item('c', 'Wheel loader handbook')]);
+  await query.setQuery({ scope: 'all', text: 'wheel loader' });
+  const state = query.getSnapshot();
+  assert.deepEqual(state.ids, ['a', 'b', 'c']);
+  const a = state.snippets.a;
+  assert.equal(a.hit, 'wheel loader'); assert.deepEqual(a.place, place(3)); assert.equal(a.kind, 'body'); assert.equal(a.more, 1);
+  assert.ok(a.before.startsWith('…') && a.after.endsWith('…') && a.before.length <= 21 && a.after.length <= 21, `${a.before}|${a.after}`);
+  assert.equal(`${a.before}${a.hit}${a.after}`.includes('\n'), false);
+  // Wide characters and line breaks match as the search matched them, and the original text is shown.
+  assert.equal(state.snippets.b.hit, 'ＷＨＥＥＬ LOADER'); assert.equal(state.snippets.b.place?.surface, 'translated');
+  // Matched by name only: no excerpt, the row stays as it was.
+  assert.equal(state.snippets.c, undefined);
+  await query.setQuery({ scope: 'metadata' }); assert.deepEqual(query.getSnapshot().snippets, {});
+});

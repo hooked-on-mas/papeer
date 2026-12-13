@@ -387,8 +387,11 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   }, [initialized, kind, settings, binding.documentId]);
   useEffect(() => {
     // Reading leaves the select tool on, which draws nothing; a notebook opens ready to write.
+    // Placing a text or pasting leaves a range tool on, which draws nothing either, when a notebook is newly opened.
     const current = settings.getSnapshot();
-    if (!initialized || kind !== 'notebook' || current.mode !== 'ink' || current.tool !== 'select') return;
+    if (!initialized || kind !== 'notebook' || current.mode !== 'ink') return;
+    const fresh = settings.takeFreshDocument();
+    if (current.tool !== 'select' && !(fresh && (current.tool === 'region' || current.tool === 'lasso'))) return;
     settings.setTool(current.lastPen);
     const chosen = settings.getVersion();
     // Reading comes back on leaving unless another tool was picked in the notebook.

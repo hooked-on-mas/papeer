@@ -121,7 +121,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
     </DropdownMenu>
   );
   return <>
-    <div className="document-writing-toolbar ink-tools flex w-full flex-col border-b bg-background" role="toolbar"
+    <div className="document-writing-toolbar ink-tools @container/ink flex w-full flex-col border-b bg-background" role="toolbar"
       aria-label={view.kind === 'notebook' ? 'ノートの操作' : 'PDFの操作'}
       data-ink-toolbar-slot=""
       onPointerDownCapture={event => {
@@ -162,7 +162,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
           aria-pressed={writingBarOpen} aria-label="書き込みツール" disabled={!writingBarOpen && busy}
           title={writingBarOpen ? '書き込みを終えて読む（文章を選べます）' : '書き込む（ペン・図形・付箋など）'}
           onClick={toggleWritingBar}>
-          <PenLine className="size-3.5" /><span className="hidden md:inline">{writingBarOpen ? '書き込み中' : '書き込み'}</span>
+          <PenLine className="size-3.5" /><span className="hidden @min-[40rem]/ink:inline">{writingBarOpen ? '書き込み中' : '書き込み'}</span>
         </Button>
 
         <div className="ml-auto flex flex-wrap items-center gap-1">

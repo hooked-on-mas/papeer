@@ -35,7 +35,7 @@ export function LibraryPaperRowView({ level, selected = false, active = false, e
     style={{ paddingLeft: `${(level - 1) * 16 + 6}px`, paddingRight: "6px", ...style }}>
     {leading}
     {expandable && <button type="button" data-slot="library-disclosure" tabIndex={-1}
-      aria-label={expanded ? "持ち物を閉じる" : "持ち物を開く"} aria-expanded={expanded}
+      aria-label={expanded ? "付属ノート・添付を閉じる" : "付属ノート・添付を開く"} aria-expanded={expanded}
       className="mt-0.5 mr-0.5 shrink-0 rounded hover:bg-muted" onPointerDown={e => e.stopPropagation()}
       onClick={e => { e.stopPropagation(); onToggle?.(); }}>
       {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}

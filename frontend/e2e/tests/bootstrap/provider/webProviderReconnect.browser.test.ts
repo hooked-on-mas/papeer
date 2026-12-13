@@ -115,10 +115,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`reload and relaunch 
   await button('同期せずこの端末だけで使う').click();
   await page.getByLabel('新しいライブラリの名前', { exact: true }).fill('Device shelf');
   await button('作成').click();
-  const acknowledge = button('一覧に表示');
-  await acknowledge.or(button('Device shelf')).first().waitFor();
-  if (await acknowledge.isVisible()) await acknowledge.click();
-  await button('Device shelf').click();
+  // A created library opens at once.
   await phase('ready');
   assert.equal(await name(), 'Device shelf');
   assert.equal((await stored()).last, null);
