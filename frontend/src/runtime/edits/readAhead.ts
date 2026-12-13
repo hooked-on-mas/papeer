@@ -1,6 +1,10 @@
-/** How many downloads may be under way at once, and the most bytes they may hold together (one item may exceed it alone). */
+/**
+ * How many downloads may be under way at once, and the most bytes they may hold together (one item may exceed it alone).
+ * The weight counts a resource once, but a downloaded one is held about 2-3 times over (Blob, its arrayBuffer copy, the
+ * IndexedDB write), so the budget stays low to keep iPad Safari within its memory limit.
+ */
 export const READ_AHEAD_COUNT = 3;
-export const READ_AHEAD_BYTES = 64 * 1024 * 1024;
+export const READ_AHEAD_BYTES = 32 * 1024 * 1024;
 
 /**
  * Starts the loads a few items ahead of the one being consumed, so a slow link is waited on once rather than once per

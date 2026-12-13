@@ -421,7 +421,11 @@ export class ReaderSession {
     if (value.kind !== 'fit-page' && (value.kind !== 'scale' || !Number.isFinite(value.value) || value.value <= 0)) return false;
     const next: ReaderZoom = value.kind === 'fit-page' || value.value <= this.minimumZoom
       ? { kind: 'fit-page' } : { kind: 'scale', value: Math.min(4, value.value) };
-    if (next.kind === this.state.zoom.kind && (next.kind === 'fit-page' || this.state.zoom.kind === 'scale' && next.value === this.state.zoom.value)) return false;
+    if (next.kind === this.state.zoom.kind && (next.kind === 'fit-page' || this.state.zoom.kind === 'scale' && next.value === this.state.zoom.value)) {
+      // Picking the zoom already shown is still a choice: it stops the portrait default from replacing it later.
+      if (!this.state.zoomChosen) this.update({ zoomChosen: true }, true, true);
+      return false;
+    }
     this.update({ zoom: next, zoomChosen: true }, true, true); return true;
   }
   /** The zoom to show while the reader has picked none: 「幅に合わせる」 in a portrait pane, else 「ページ全体」. Null when nothing changes. */

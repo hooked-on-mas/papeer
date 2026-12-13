@@ -462,6 +462,15 @@ test('until the reader picks a zoom, a portrait pane defaults to fit-width and a
   const picked = h.open(); assert.equal(picked.applyDefaultZoom(true), false); assert.deepEqual(picked.getSnapshot().zoom, { kind: 'fit-page' });
 });
 
+test('picking the zoom that is already shown still counts as a choice and survives a portrait pane', () => {
+  const h = harness(), session = h.open(); session.reconcile([a, b]);
+  session.setViewport(a, { fitWidth: 800, fitPageWidth: 700, drawnWidth: 700 });
+  assert.equal(session.getSnapshot().zoomChosen, false);
+  assert.equal(session.setZoom({ kind: 'fit-page' }), false); assert.equal(session.getSnapshot().zoomChosen, true);
+  assert.equal(session.applyDefaultZoom(true), false); assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
+  session.flush(); assert.equal(h.saved().zoomChosen, true);
+});
+
 test('a page that already fits the pane has no fit-width default, and an old saved scale counts as picked', () => {
   const h = harness(), session = h.open(); session.reconcile([a, b]);
   session.setViewport(a, { fitWidth: 800, fitPageWidth: 800, drawnWidth: 800 });

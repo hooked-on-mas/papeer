@@ -35,7 +35,7 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
   const hasSuggestion = !!suggested;
   useEffect(() => {
     if (state.phase === 'choosing' && !state.busy) (hasSuggestion ? addButton : picker).current?.focus();
-  }, [state.request?.id, state.phase, state.busy, hasSuggestion]);
+  }, [state.request?.id, state.phase, state.busy, hasSuggestion, append.quiet]);
   // The confirmation is a passing notice, not a step: it leaves by itself unless something needs attention.
   const noticeShown = state.phase === 'accepted' && !state.error;
   const dismiss = useRef(append.dismiss); dismiss.current = append.dismiss;

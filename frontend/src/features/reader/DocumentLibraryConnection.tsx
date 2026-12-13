@@ -56,6 +56,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const notebookImportGuard = useRef<() => boolean>(() => true);
   const append = useMemo(() => binding.sessions.getAppend(binding.documentId), [binding]);
   const appendState = useSyncExternalStore(append.subscribe, append.getSnapshot, append.getSnapshot);
+  // The "added" notice dismisses itself from the mounted view; leaving the document must not leave it to reappear on return.
+  useEffect(() => () => { const now = append.getSnapshot(); if (now.phase === 'accepted' && !now.error) append.dismiss(); }, [append]);
   const [includeInk, setIncludeInk] = useState(true);
   const [pdfSearchHit, setPdfSearchHit] = useState<import('./pdf/pdfTextSearch').PdfSearchHit | null>(null);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
