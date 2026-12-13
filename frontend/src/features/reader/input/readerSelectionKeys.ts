@@ -15,15 +15,21 @@ export function routeReaderSelectionKey(event: KeyboardEvent, port: ReaderSelect
 }
 export const pdfSelectionMotionKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 /** Pure ownership decision; the sole window bubble listener performs default prevention. */
-export function pdfSelectionKeyIntent({ key, started, target, contact, current, ctrlKey, metaKey, altKey, shiftKey }: {
+export function pdfSelectionKeyIntent({ key, started, target, contact, current, ctrlKey, metaKey, altKey, shiftKey, origin = 'keyboard', collapsed = false }: {
   key: string; started: boolean; target: 'body' | 'handle' | 'other'; contact: boolean; current: boolean;
   ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean;
-}): ReaderSelectionKeyResult | 'start' | 'move' | 'clear' {
+  /** How the selection began: a click/drag/long-press, or Enter on the focused text. */
+  origin?: 'pointer' | 'keyboard'; collapsed?: boolean;
+}): ReaderSelectionKeyResult | 'start' | 'move' | 'clear' | 'release' {
   if (target === 'other') return 'pass';
   // Let the platform generate the ordinary copy event, including for an empty selection.
   if (key.toLowerCase() === 'c' && (ctrlKey || metaKey) && !altKey) return 'pass';
   const relevant = started ? pdfSelectionMotionKeys.has(key) || key === 'Escape' : target === 'body' && key === 'Enter';
   if (!relevant) return 'pass';
+  // A click leaves an empty selection behind. It must not swallow Reader paging keys, so the
+  // selection is dropped silently and the key goes to the Reader. Keyboard-started selections keep ownership.
+  if (started && origin === 'pointer' && target === 'body' && !contact && !ctrlKey && !metaKey && !altKey && !shiftKey
+    && (collapsed || key !== 'ArrowLeft' && key !== 'ArrowRight') && pdfSelectionMotionKeys.has(key)) return 'release';
   if (contact || !current || ctrlKey || metaKey || altKey || shiftKey && (!started || key === 'Escape')) return 'blocked';
   if (!started) return 'start';
   if (key === 'Escape') return 'clear';

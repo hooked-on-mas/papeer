@@ -124,6 +124,8 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     };
     /** Where a pointer drag from the text began and where it is now (raw carets). The shown range widens outward to whole words. */
     let drag: { map: PdfCaretMap; anchor: number; focus: number } | null = null;
+    /** Whether the current selection began with the pointer (click/drag/long-press) or with Enter on the text. */
+    let origin: 'pointer' | 'keyboard' = 'keyboard';
     const applyDrag = (state: { binding: CanonicalPdfTextBinding; map: PdfCaretMap }, anchor: number, focus: number) => {
       drag = { map: state.map, anchor, focus };
       const [start, end] = snapPdfRangeToWords(state.map, Math.min(anchor, focus), Math.max(anchor, focus));
@@ -144,6 +146,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         const binding = bindingNow(); if (!binding) { clear(); return false; }
         drag = null;
         if (kind === 'anchor' || kind === 'focus') return !!valid(); // Logical role stays fixed in the contact.
+        origin = 'pointer';
         const map = mapPdfCaretText(binding.textLayer);
         const offset = map && pdfCaretFromPoint(map, point.x, point.y);
         if (!map || offset === null) { clear(); return false; }
@@ -204,12 +207,15 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         bindingEvidence = !!bindingNow() && (!selection.current || !!state);
         const intent = pdfSelectionKeyIntent({ key: event.key, started: selection.current !== null,
           target: focusPlace(element), contact: current.current.hasContact(), current: bindingEvidence,
-          ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey });
+          ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey,
+          origin, collapsed: selection.current?.range.collapsed ?? false });
         intentEvidence = intent;
+        if (intent === 'release') { clear(false); return 'pass'; }
         if (intent === 'pass' || intent === 'blocked' || intent === 'handled') return intent;
         if (intent === 'clear') { clear(true, true); return 'handled'; }
         if (intent === 'start') {
           const binding = bindingNow(), map = binding && mapPdfCaretText(binding.textLayer);
+          origin = 'keyboard';
           if (!binding || !map || !apply(binding, map, 0, 0)) return 'blocked';
           finish(); return 'handled';
         }

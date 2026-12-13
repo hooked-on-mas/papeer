@@ -16,6 +16,8 @@ import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../workspace/WorkspaceSess
 import { WorkspacePreferencesProvider, WorkspaceSettings, useWorkspacePreferences } from '../workspace/WorkspacePreferences';
 import { RelatedContentPanel } from '../workspace/related/RelatedContentPanel';
 import { SummaryTabs } from '../workspace/related/SummaryTabs';
+import { escapeAction } from './webConventionKeys';
+import { useBrowserHistoryBridge, useDocumentTitle, useEscapeToCloseChrome, useSaveShortcutNotice } from './useWebConventions';
 
 const emptySubscribe = () => () => {};
 
@@ -68,6 +70,12 @@ function NavigableLibraryContent(props: {
   const selection = useMemo(() => base.selectionPreferences ? new WorkspaceSelectionSession(base.selectionPreferences, () => { const state = sessions.getSnapshot(); return state.ready && state.active; }) : null, [base.selectionPreferences, sessions]);
   useLayoutEffect(() => selection ? navigation.observeSelection(id => { selection.select({ documentId: id }); }, () => selection.invalidate()) : undefined, [navigation, selection]);
   const state = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
+  useBrowserHistoryBridge(navigation);
+  const library = useMemo(() => base.sessions.getLibrary(), [base.sessions]);
+  const documentTitle = useSyncExternalStore(library.subscribe,
+    () => library.getSnapshot().items.find(item => item.id === state.documentId)?.title ?? null,
+    () => library.getSnapshot().items.find(item => item.id === state.documentId)?.title ?? null);
+  useDocumentTitle(documentTitle);
   const focused = useSyncExternalStore(commands.subscribeFocus, commands.getFocusSnapshot, commands.getFocusSnapshot);
   const panelOpen = useSyncExternalStore(commands.subscribeRelatedPanel, commands.getRelatedPanelSnapshot, commands.getRelatedPanelSnapshot);
   const focusOrigin = useRef<HTMLElement | null>(null), focusButton = useRef<HTMLButtonElement>(null);
@@ -177,6 +185,13 @@ function WorkspaceShell({
     window.addEventListener('pointercancel', end);
   };
 
+  const catalogButton = useRef<HTMLButtonElement>(null);
+  const saveNotice = useSaveShortcutNotice();
+  useEscapeToCloseChrome(() => escapeAction({ narrow, catalogOpen, focused }), action => {
+    if (action === 'close-catalog') { setCatalogOpen(false); catalogButton.current?.focus(); return; }
+    if (!commands.setFocusMode(false)) setFocusError(true); else setFocusError(false);
+  });
+
   const [noteShown, setNoteShown] = useState(false);
   const renderNote = useCallback((note: DocumentLibraryBinding) => renderMarkdown(note, true), [renderMarkdown]);
 
@@ -227,7 +242,7 @@ function WorkspaceShell({
         <WorkspaceHeader className={focused ? 'pointer-events-none h-0 border-0 p-0 overflow-visible' : 'h-11 gap-1.5 px-2'}>
           <div id="workspace-chrome" data-workspace-chrome hidden={focused} inert={focused}
             className={focused ? 'hidden' : 'flex min-w-0 flex-1 items-center gap-1.5'}>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="資料一覧" aria-expanded={catalogOpen}
+            <Button ref={catalogButton} type="button" variant="ghost" size="icon-sm" aria-label="資料一覧" aria-expanded={catalogOpen}
               aria-controls="workspace-catalog-chrome" title={catalogOpen ? '資料一覧を閉じる' : '資料一覧を開く'}
               onClick={() => setCatalogOpen(!catalogOpen)}>
               <PanelLeft className="size-4" />
@@ -302,6 +317,7 @@ function WorkspaceShell({
         </div>
       </div>
     </div>
+    {saveNotice}
   </WorkspaceRoot>;
 }
 function EmptyContent() {

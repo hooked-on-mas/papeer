@@ -17,6 +17,26 @@ test('started body owns movement refusals, stale token and contact without Reade
   assert.equal(pdfSelectionKeyIntent({ ...baseline, key: 'PageDown', started: true }), 'blocked');
   assert.equal(pdfSelectionKeyIntent({ ...baseline, key: 'ArrowRight', started: true, shiftKey: true }), 'move');
 });
+test('pointer-started selection hands paging keys back to the Reader and drops itself', () => {
+  const pointer = { ...baseline, started: true, origin: 'pointer' as const };
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
+    assert.equal(pdfSelectionKeyIntent({ ...pointer, key, collapsed: true }), 'release', `collapsed ${key}`);
+  for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
+    assert.equal(pdfSelectionKeyIntent({ ...pointer, key, collapsed: false }), 'release', `selected ${key}`);
+  // A non-empty selection keeps its left/right shrink, Shift extension, Escape and copy.
+  for (const key of ['ArrowLeft', 'ArrowRight']) assert.equal(pdfSelectionKeyIntent({ ...pointer, key, collapsed: false }), 'move');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'ArrowRight', collapsed: true, shiftKey: true }), 'move');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'PageDown', collapsed: true, shiftKey: true }), 'blocked');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'PageDown', collapsed: true, ctrlKey: true }), 'blocked');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'Escape', collapsed: true }), 'clear');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'c', collapsed: false, ctrlKey: true }), 'pass');
+  // Mid-drag contact and a focused handle still own the key.
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'PageDown', collapsed: true, contact: true }), 'blocked');
+  assert.equal(pdfSelectionKeyIntent({ ...pointer, key: 'PageDown', collapsed: true, target: 'handle' }), 'blocked');
+  // Keyboard-started selections never release.
+  assert.equal(pdfSelectionKeyIntent({ ...baseline, key: 'PageDown', started: true, origin: 'keyboard', collapsed: true }), 'blocked');
+  assert.equal(pdfSelectionKeyIntent({ ...baseline, key: 'ArrowRight', started: true, origin: 'keyboard', collapsed: true }), 'move');
+});
 test('toolbar/form focus releases selection key ownership; Ctrl/Cmd+C reaches native copy event', () => {
   for (const key of ['ArrowLeft', 'Home', 'Enter', 'Escape'])
     assert.equal(pdfSelectionKeyIntent({ ...baseline, key, started: true, target: 'other' }), 'pass');
