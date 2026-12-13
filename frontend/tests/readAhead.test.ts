@@ -30,6 +30,19 @@ test('a failed load surfaces at its own turn, after the earlier items were consu
   await wait(30); // Item 4 failed unobserved; the process must not crash on it.
 });
 
+test('a failed first item waits for the loads already started and starts no new ones', async () => {
+  const started: number[] = [], settled: number[] = [];
+  await assert.rejects(consumeInOrder([0, 1, 2, 3, 4, 5], async item => {
+    started.push(item);
+    if (item === 0) { await wait(1); throw new Error('load-0'); }
+    await wait(30); settled.push(item); return item;
+  }, () => undefined), /load-0/);
+  assert.deepEqual(started, [0, 1, 2], 'only the first three were started');
+  assert.deepEqual(settled.sort(), [1, 2], 'the call did not reject before the started loads settled');
+  await wait(50);
+  assert.deepEqual(started, [0, 1, 2]);
+});
+
 test('an empty list does nothing and a consume failure stops the rest', async () => {
   await consumeInOrder([], async () => { throw new Error('unused'); }, () => { throw new Error('unused'); });
   const seen: number[] = [];

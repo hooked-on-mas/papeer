@@ -79,7 +79,7 @@ export class NoteAppendSession {
   }
   private lastDestination: string | null = null;
   /** Where the previous append from this source went, so the next one can offer it first. */
-  lastDestinationId = () => this.lastDestination;
+  lastDestinationId = () => this.state.phase === 'accepted' && !this.state.error && this.state.destinationId ? this.state.destinationId : this.lastDestination;
   /** The next append from this source asks for a destination again. */
   forgetLastDestination = () => { this.lastDestination = null; this.update({}); };
   getSnapshot = () => this.state;

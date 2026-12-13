@@ -404,6 +404,14 @@ test('an accepted destination is remembered without dismissing, and can be forgo
   append.forgetLastDestination(); assert.equal(append.lastDestinationId(), null);
 });
 
+test('an accepted, not yet dismissed append already answers as the last destination', async () => {
+  const { append, root, input } = await setup();
+  await append.begin(input); assert.equal(append.lastDestinationId(), null);
+  assert.equal(await append.submit(root.id), true);
+  assert.equal(append.getSnapshot().phase, 'accepted');
+  assert.equal(append.lastDestinationId(), root.id);
+});
+
 test('a new note name never repeats an existing one', () => {
   assert.equal(uniqueNoteTitle('paper のメモ', ['other']), 'paper のメモ');
   assert.equal(uniqueNoteTitle('paper のメモ', ['paper のメモ']), 'paper のメモ 2');

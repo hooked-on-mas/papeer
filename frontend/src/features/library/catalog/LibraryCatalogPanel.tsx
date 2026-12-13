@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FilePlus2, FolderPlus, Loader2, MoreHorizontal, Paperclip, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
@@ -236,7 +237,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     if (owner) setSelectedFolderId(null); else if (folderId !== undefined) setSelectedFolderId(folderId);
     setCreateDraft({ title: defaultNoteTitle(owner?.title ?? null, siblings.map(item => item.title)), kind: 'markdown' });
   };
-  const startAttach = (ownerId: string) => { attachmentOwner.current = ownerId; chooseFile(attachmentInput.current); };
+  // The picker is never opened from an input inside an inert subtree (a closed sidebar): it may not open, and no change/cancel would release the hold.
+  const startAttach = (ownerId: string): boolean => {
+    const input = attachmentInput.current;
+    if (!input || input.closest('[inert]')) return false;
+    attachmentOwner.current = ownerId; chooseFile(input); return true;
+  };
   // The related panel asks for the same two actions as the row menu; it reads this ref so a stale closure is never used.
   const panelActions = useRef<CatalogActions>({ createAttachedNote: () => false, attachFile: () => false });
   const panelOwner = (ownerId: string) => {
@@ -245,7 +251,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   };
   panelActions.current = {
     createAttachedNote: ownerId => { if (!panelOwner(ownerId)) return false; startCreate(ownerId); return true; },
-    attachFile: ownerId => { if (!panelOwner(ownerId)) return false; startAttach(ownerId); return true; },
+    attachFile: ownerId => panelOwner(ownerId) && startAttach(ownerId),
   };
   useEffect(() => commands?.registerCatalogActions({}, {
     createAttachedNote: ownerId => panelActions.current.createAttachedNote(ownerId),
@@ -415,13 +421,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     event.preventDefault(); event.stopPropagation();
     void (event.shiftKey ? library.redo() : library.undo());
   }}>
-    <input ref={attachAttachment} type="file" className="hidden" aria-label="取り込む添付ファイル" disabled={!canEdit || formOpen}
-      onChange={event => {
-        const file = event.currentTarget.files?.[0], ownerId = attachmentOwner.current; event.currentTarget.value = '';
-        const token = chooser.current.current() ?? chooser.current.begin()!;
-        if (file && ownerId) void importAttachment(file, ownerId).finally(() => finishFile(token));
-        else finishFile(token);
-      }} />
+    {/* Outside the sidebar subtree, which is inert while the sidebar is closed. */}
+    {typeof document !== 'undefined' && createPortal(
+      <input ref={attachAttachment} type="file" className="hidden" aria-label="取り込む添付ファイル" disabled={!canEdit || formOpen}
+        onChange={event => {
+          const file = event.currentTarget.files?.[0], ownerId = attachmentOwner.current; event.currentTarget.value = '';
+          const token = chooser.current.current() ?? chooser.current.begin()!;
+          if (file && ownerId) void importAttachment(file, ownerId).finally(() => finishFile(token));
+          else finishFile(token);
+        }} />, document.body)}
     <input ref={attachPdf} type="file" accept="application/pdf,.pdf" className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
         const token = chooser.current.current() ?? chooser.current.begin()!;

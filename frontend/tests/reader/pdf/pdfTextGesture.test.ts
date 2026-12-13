@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDF_TEXT_HOLD_MS, decidePdfTextPending, movePdfTextPending, drainPdfPointerContacts,
   pdfContactTerminalEffect, settlePdfPointerContact, beginPdfLongPressMotion, observePdfLongPressMotion, movePdfTextPointerSelection, pdfHandleMotion, pdfHandleMovePoint, observePdfHandleMotion,
-  isPdfDoublePress, PDF_DOUBLE_PRESS_MS, PDF_DOUBLE_PRESS_SLOP_PX,
+  isPdfDoublePress, pdfMouseHitOutcome, PDF_DOUBLE_PRESS_MS, PDF_DOUBLE_PRESS_SLOP_PX,
   type PdfPointerPhase, type PdfTextPending } from '../../../src/features/reader/pdf/pdfTextGesture.ts';
 
 const pending = (): PdfTextPending => ({ startX: 10, startY: 20, x: 10, y: 20, maxDistance: 0, deadline: 100 + PDF_TEXT_HOLD_MS });
@@ -186,4 +186,14 @@ test('a double press is a second press soon and nearby, and nothing else', () =>
   assert.equal(isPdfDoublePress(first, { time: 1100, x: 200 + PDF_DOUBLE_PRESS_SLOP_PX, y: 300 }), true);
   assert.equal(isPdfDoublePress(first, { time: 1100, x: 200 + PDF_DOUBLE_PRESS_SLOP_PX + 1, y: 300 }), false, 'too far');
   assert.equal(isPdfDoublePress(first, { time: 900, x: 200, y: 300 }), false, 'a clock that moved backwards is not a double');
+});
+
+test('a mouse or pen press on a selection handle keeps the contact selecting and is not drained', () => {
+  for (const hit of ['anchor', 'focus'] as const) {
+    assert.deepEqual(pdfMouseHitOutcome(hit, true, false), { select: true, longPress: false, drain: false });
+    assert.deepEqual(pdfMouseHitOutcome(hit, false, false), { select: false, longPress: false, drain: true });
+  }
+  assert.deepEqual(pdfMouseHitOutcome('text', true, true), { select: true, longPress: true, drain: false });
+  assert.deepEqual(pdfMouseHitOutcome('text', true, false), { select: true, longPress: false, drain: false });
+  assert.deepEqual(pdfMouseHitOutcome('text', false, false), { select: false, longPress: false, drain: false });
 });

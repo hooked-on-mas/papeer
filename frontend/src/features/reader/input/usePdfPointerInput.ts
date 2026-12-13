@@ -11,7 +11,7 @@ import { horizontalEdges } from "../navigation/pageTurn";
 import { PDF_TEXT_HOLD_MS, decidePdfTextPending, movePdfTextPending,
   pdfContactTerminalEffect, settlePdfPointerContact, drainPdfPointerContacts, withSynchronousTerminalContinuation, isSoleTerminalSwipeContact,
   beginPdfLongPressMotion, observePdfLongPressMotion, movePdfTextPointerSelection, pdfHandleMovePoint, observePdfHandleMotion,
-  pdfPointerScopeIsDraining, pdfPointerDownDisposition, isPdfDoublePress, type PdfPress, drainPdfPointerScope, pdfPointerTargetBelongsToPane, releasePdfPointerCapture, isAdmittedPdfInkContact,
+  pdfPointerScopeIsDraining, pdfPointerDownDisposition, isPdfDoublePress, pdfMouseHitOutcome, type PdfPress, drainPdfPointerScope, pdfPointerTargetBelongsToPane, releasePdfPointerCapture, isAdmittedPdfInkContact,
   drainPdfPointerAfterCaptureLoss, isPdfPointerPhysicalTerminal, canContinueSamePanePinch, transferPdfFingerToPinch,
   type PdfTextPending, type PdfTextPointerPort, type PdfTextEndpoint, type PdfPointerPhase, type PdfLongPressMotion, type PdfInkGestureReadPort, type PdfHandleMotion } from '../pdf/pdfTextGesture';
 
@@ -274,9 +274,11 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
         const doublePress = e.pointerType === 'mouse' && hit === 'text' && isPdfDoublePress(lastMousePress.current, press);
         lastMousePress.current = e.pointerType === 'mouse' && hit === 'text' && !doublePress ? press : null;
         const started = hit === 'text' ? port.start(contact, doublePress ? 'longpress' : 'drag') : !!motion;
-        if (started) { contact.phase = 'text-selecting'; contact.endpoint = hit === 'anchor' ? 'anchor' : 'focus'; contact.handleMotion = motion ?? undefined; }
-        if (started && doublePress) { contact.longPressMotion = beginPdfLongPressMotion(contact); suppressClick.current = true; }
-        else if (hit !== 'text') drain(true);
+        const outcome = pdfMouseHitOutcome(hit, started, doublePress);
+        if (outcome.select) {
+          contact.phase = 'text-selecting'; contact.endpoint = hit === 'anchor' ? 'anchor' : 'focus'; contact.handleMotion = motion ?? undefined;
+          if (outcome.longPress) { contact.longPressMotion = beginPdfLongPressMotion(contact); suppressClick.current = true; }
+        } else if (outcome.drain) drain(true);
         if (started || hit !== 'text') { capture(e.pointerId); swipe.current.cancel(); e.preventDefault(); }
       }
       return;

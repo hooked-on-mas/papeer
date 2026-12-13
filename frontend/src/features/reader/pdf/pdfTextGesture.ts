@@ -112,6 +112,13 @@ export function isPdfDoublePress(previous: PdfPress | null, next: PdfPress): boo
   const elapsed = next.time - previous.time;
   return elapsed >= 0 && elapsed <= PDF_DOUBLE_PRESS_MS && Math.hypot(next.x - previous.x, next.y - previous.y) <= PDF_DOUBLE_PRESS_SLOP_PX;
 }
+/**
+ * What a mouse/pen press that hit the text layer does with its contact. `started` is whether a selection (text) or a
+ * handle drag (anchor/focus) began. A grabbed handle keeps the contact selecting; only a failed non-text hit drains it.
+ */
+export function pdfMouseHitOutcome(hit: 'text' | 'anchor' | 'focus', started: boolean, doublePress: boolean): Readonly<{ select: boolean; longPress: boolean; drain: boolean }> {
+  return { select: started, longPress: started && doublePress, drain: !started && hit !== 'text' };
+}
 export type PdfContactTerminalEffect = Readonly<{ clear: boolean; finishSelection: boolean; drain: boolean; maySwipe: boolean }>;
 export function pdfContactTerminalEffect(phase: PdfPointerPhase, type: string): PdfContactTerminalEffect {
   const released = type === 'pointerup';

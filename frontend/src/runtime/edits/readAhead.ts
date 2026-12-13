@@ -5,7 +5,7 @@ export const READ_AHEAD_BYTES = 64 * 1024 * 1024;
 /**
  * Starts the loads a few items ahead of the one being consumed, so a slow link is waited on once rather than once per
  * item, and hands the results to `consume` strictly in input order. Nothing starts while the byte budget is used up.
- * A failed load surfaces when its turn comes; loads started after it are left to finish unobserved.
+ * A failed load surfaces when its turn comes; loads already started after it are awaited (not abandoned) before it is rethrown.
  */
 export async function consumeInOrder<T, R>(items: readonly T[], load: (item: T, index: number) => Promise<R>,
   consume: (item: T, result: R, index: number) => Promise<void> | void,
@@ -20,13 +20,18 @@ export async function consumeInOrder<T, R>(items: readonly T[], load: (item: T, 
       started.set(index, { result, weight: size }); held += size;
     }
   };
-  fill();
-  for (let index = 0; index < items.length; index++) {
-    const entry = started.get(index);
-    if (!entry) throw new Error('read-ahead-order');
-    const result = await entry.result;
-    await consume(items[index], result, index);
-    started.delete(index); held -= entry.weight;
+  try {
     fill();
+    for (let index = 0; index < items.length; index++) {
+      const entry = started.get(index);
+      if (!entry) throw new Error('read-ahead-order');
+      const result = await entry.result;
+      await consume(items[index], result, index);
+      started.delete(index); held -= entry.weight;
+      fill();
+    }
+  } finally {
+    // On failure, nothing new starts, and the caller's pass does not end while the loads already started are still running.
+    await Promise.allSettled([...started.values()].map(entry => entry.result));
   }
 }
