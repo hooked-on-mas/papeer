@@ -68,3 +68,44 @@ test('Web account binding rejects A scope on B, invalidates old leases and rejec
   delayRead = () => session.signOut();
   await assert.rejects(current.pull(), /ログイン/);
 });
+
+const receiptStorage = (count: number, read: (id: string) => Promise<unknown>): { storage: DriveEditStorage; ids: string[] } => {
+  const ids = Array.from({ length: count }, (_, index) => `file-${index}`);
+  const storage: DriveEditStorage = {
+    assertCurrent() {},
+    async bindAccount() { return this; },
+    sharedEditFiles: async () => ids.map(id => ({ id, version: '1' })),
+    annotation: read,
+    saveSharedEdit: async () => undefined,
+    sharedResource: async () => { throw Error('unused'); },
+    saveSharedResource: async () => undefined,
+  };
+  return { storage, ids };
+};
+
+test('a first pull reads envelope bodies a few at a time and still reports them in listing order', async () => {
+  const bodies = new Map<string, { kind: string; batchId: string; peerId: string }>();
+  let active = 0, peak = 0;
+  const { storage, ids } = receiptStorage(20, async id => {
+    active++; peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, id === 'file-0' ? 20 : 2)); // The first body finishes last.
+    active--; return structuredClone(bodies.get(id));
+  });
+  for (const id of ids) bodies.set(id, { kind: 'import-receipt', batchId: crypto.randomUUID(), peerId: crypto.randomUUID() });
+  const pulled = await createDriveEditTransfer(storage, scope, 'folder').pull();
+  assert.deepEqual(pulled.imports, ids.map(id => ({ batchId: bodies.get(id)!.batchId, peerId: bodies.get(id)!.peerId })));
+  assert.ok(peak > 1, 'bodies are read concurrently');
+  assert.ok(peak <= 6, `no more than six reads at once (saw ${peak})`);
+});
+
+test('a failing body stops new reads and surfaces the first failure in listing order', async () => {
+  const started: string[] = [];
+  const { storage } = receiptStorage(30, async id => {
+    started.push(id);
+    await new Promise(resolve => setTimeout(resolve, 2));
+    if (id === 'file-3') throw new Error('drive-read-failed');
+    return { kind: 'import-receipt', batchId: crypto.randomUUID(), peerId: crypto.randomUUID() };
+  });
+  await assert.rejects(createDriveEditTransfer(storage, scope, 'folder').pull(), /drive-read-failed/);
+  assert.ok(started.length < 30, 'reads stop once one has failed');
+});

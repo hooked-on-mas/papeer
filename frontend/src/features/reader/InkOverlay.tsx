@@ -551,7 +551,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
     </div>}
     {textDraft && <div className="absolute z-20 max-w-full"
       style={{ left: `${Math.min(0.5, textDraft.at[0]) * 100}%`, top: `${Math.min(0.65, textDraft.at[1]) * 100}%` }}>
-      <AnnotationTextEditor label="書き込みテキスト" value={textDraft.text}
+      <AnnotationTextEditor label="書き込みテキスト" placeholder="書き込む文字を入力…（Ctrl+Enterで確定）" value={textDraft.text}
         onChange={text => { if (editor.text) editor.text.change(text); else setTextDraft({ ...textDraft, text }); }} onSave={saveText} onCancel={cancelText} />
     </div>}
   </div>;

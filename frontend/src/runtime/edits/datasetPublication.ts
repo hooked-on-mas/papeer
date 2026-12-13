@@ -1,7 +1,8 @@
-import { editSchema, type DatasetManifest, type DatasetPublication, type RepositoryCheckpoint } from './contracts.ts';
+import { editSchema, type DatasetManifest, type DatasetPublication, type RepositoryCheckpoint, type ResourceMetadata } from './contracts.ts';
 import { assertDatasetCheckpoint, assertDatasetManifest, checkpointHash, checkpointResourceIds } from './datasetManifest.ts';
 import { canonicalJson, EditRejected } from './editModel.ts';
 import { resourceHash } from './contentPublication.ts';
+import { consumeInOrder } from './readAhead.ts';
 import type { ContentRepository, EditScope } from './ports.ts';
 import type { EditTransferPort } from './replication.ts';
 import type { CheckpointPublicationPort } from './checkpointPublication.ts';
@@ -66,6 +67,7 @@ export async function readPublishedDataset(scope: EditScope, transfer: Pick<Edit
 export async function importPublishedDataset(repository: ContentRepository,
   transfer: Pick<EditTransferPort, 'pull' | 'downloadResource' | 'imported'>, manifestId: string, peerId: string, signal?: AbortSignal): Promise<DatasetManifest> {
   const { manifest, checkpoint } = await readPublishedDataset(repository.scope, transfer, manifestId, signal);
+  const missing: ResourceMetadata[] = [];
   for (const expected of manifest.resources) {
     signal?.throwIfAborted();
     const stored = await repository.resourceMetadata(expected.id);
@@ -75,10 +77,14 @@ export async function importPublishedDataset(repository: ContentRepository,
       if (!resource || resource.bytes.byteLength !== expected.byteLength || await resourceHash(resource.bytes) !== expected.sha256) throw new EditRejected('resource-hash');
       continue;
     }
-    const resource = await transfer.downloadResource(expected); signal?.throwIfAborted();
+    missing.push(expected);
+  }
+  // A few downloads run ahead of the store; each is checked and stored in manifest order.
+  await consumeInOrder(missing, expected => { signal?.throwIfAborted(); return transfer.downloadResource(expected); }, async (expected, resource) => {
+    signal?.throwIfAborted();
     if (canonicalJson(resource.metadata) !== canonicalJson(expected)) throw new EditRejected('resource-descriptor-changed');
     await repository.storeResource({ id: expected.id, sha256: expected.sha256, mediaType: expected.mediaType, bytes: resource.bytes, expected });
-  }
+  }, { weight: expected => expected.byteLength });
   signal?.throwIfAborted(); await repository.installDataset(manifest, checkpoint);
   for (const { batch } of checkpoint.edits) {
     signal?.throwIfAborted();

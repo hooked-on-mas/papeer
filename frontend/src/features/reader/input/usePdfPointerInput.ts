@@ -11,7 +11,7 @@ import { horizontalEdges } from "../navigation/pageTurn";
 import { PDF_TEXT_HOLD_MS, decidePdfTextPending, movePdfTextPending,
   pdfContactTerminalEffect, settlePdfPointerContact, drainPdfPointerContacts, withSynchronousTerminalContinuation, isSoleTerminalSwipeContact,
   beginPdfLongPressMotion, observePdfLongPressMotion, movePdfTextPointerSelection, pdfHandleMovePoint, observePdfHandleMotion,
-  pdfPointerScopeIsDraining, pdfPointerDownDisposition, drainPdfPointerScope, pdfPointerTargetBelongsToPane, releasePdfPointerCapture, isAdmittedPdfInkContact,
+  pdfPointerScopeIsDraining, pdfPointerDownDisposition, isPdfDoublePress, type PdfPress, drainPdfPointerScope, pdfPointerTargetBelongsToPane, releasePdfPointerCapture, isAdmittedPdfInkContact,
   drainPdfPointerAfterCaptureLoss, isPdfPointerPhysicalTerminal, canContinueSamePanePinch, transferPdfFingerToPinch,
   type PdfTextPending, type PdfTextPointerPort, type PdfTextEndpoint, type PdfPointerPhase, type PdfLongPressMotion, type PdfInkGestureReadPort, type PdfHandleMotion } from '../pdf/pdfTextGesture';
 
@@ -92,6 +92,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
   layout.current = { pageWidth, drawnWidth };
   const frame = useRef<number | null>(null);
   const suppressClick = useRef(false);
+  const lastMousePress = useRef<PdfPress | null>(null);
   const swipe = useRef(createTouchSwipe());
 
   const clearAnchor = () => { anchor.current = null; pendingRedraw.current = null; };
@@ -268,8 +269,13 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
       if ((e.pointerType === 'mouse' || e.pointerType === 'pen') && tipOrLeft && hit
         && (!hasOtherPdfPointerContact(pane, e.pointerId) || onlyLocalPalms) && port) {
         const motion = hit === 'text' ? undefined : port.startHandle(contact, hit);
-        const started = hit === 'text' ? port.start(contact, 'drag') : !!motion;
+        // The second press of a mouse double click selects the word, like a long press; a drag from there extends it.
+        const press: PdfPress = { time: e.timeStamp, x: e.clientX, y: e.clientY };
+        const doublePress = e.pointerType === 'mouse' && hit === 'text' && isPdfDoublePress(lastMousePress.current, press);
+        lastMousePress.current = e.pointerType === 'mouse' && hit === 'text' && !doublePress ? press : null;
+        const started = hit === 'text' ? port.start(contact, doublePress ? 'longpress' : 'drag') : !!motion;
         if (started) { contact.phase = 'text-selecting'; contact.endpoint = hit === 'anchor' ? 'anchor' : 'focus'; contact.handleMotion = motion ?? undefined; }
+        if (started && doublePress) { contact.longPressMotion = beginPdfLongPressMotion(contact); suppressClick.current = true; }
         else if (hit !== 'text') drain(true);
         if (started || hit !== 'text') { capture(e.pointerId); swipe.current.cancel(); e.preventDefault(); }
       }

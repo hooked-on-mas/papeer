@@ -19,6 +19,27 @@ export interface DriveEditStorage {
   saveSharedResource(namespace: string, folderId: string, resource: StoredResource): Promise<void>;
 }
 
+/** How many envelope bodies one pull reads at once. Drive allows far more; this keeps a slow link and the token lease calm. */
+const BODY_READS_AT_ONCE = 6;
+
+/**
+ * Reads bodies concurrently and keeps each outcome by id, so the caller can consume them in its own order and see the first
+ * failure in that order. After a failure no further reads start: every id listed before the failed one has already been picked.
+ */
+async function fetchBodies(ids: string[], read: (id: string) => Promise<unknown>) {
+  const results = new Map<string, { value: unknown } | { error: unknown }>();
+  let next = 0, failed = false;
+  const worker = async () => {
+    while (!failed && next < ids.length) {
+      const id = ids[next++];
+      try { results.set(id, { value: await read(id) }); }
+      catch (error) { failed = true; results.set(id, { error }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(BODY_READS_AT_ONCE, ids.length) }, worker));
+  return results;
+}
+
 /** Drive IDs, query syntax, authentication and upload framing stop at this adapter. */
 export function createDriveEditTransfer(session: DriveEditStorage, scope: EditScope, folderId: string): EditTransferPort & {
   uploadCheckpoint(checkpoint: RepositoryCheckpoint, objectId: string): Promise<void>;
@@ -63,7 +84,16 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       const checkpoints: RepositoryCheckpoint[] = [];
       const manifests: DatasetManifest[] = [];
       const resources = new Map<string, ResourceMetadata>();
-      for (const file of await session.sharedEditFiles(await namespace)) {
+      const listed = await session.sharedEditFiles(await namespace);
+      // A first pull reads every envelope, and each read costs a network round trip. Fetch the bodies a few at a time,
+      // then validate and record them one by one in listing order exactly as before.
+      const bodies = await fetchBodies(listed.filter(file => {
+        const previous = seen.get(file.id), kind = file.kind ?? previous?.kind;
+        const datasetObject = kind === 'dataset-manifest' || kind === 'repository-checkpoint';
+        if (datasetObject && !options?.dataset) return false;
+        return !(previous && previous.version === file.version && !datasetObject);
+      }).map(file => file.id), id => session.annotation(id));
+      for (const file of listed) {
         const previous = seen.get(file.id);
         const kind = file.kind ?? previous?.kind;
         const datasetObject = kind === 'dataset-manifest' || kind === 'repository-checkpoint';
@@ -74,7 +104,10 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
           value = pending.get(file.id);
           if (!value) continue;
         } else {
-          value = await session.annotation(file.id);
+          const body = bodies.get(file.id);
+          if (!body) throw new Error('drive-file-not-read');
+          if ('error' in body) throw body.error;
+          value = body.value;
           digest = await resourceHash(new TextEncoder().encode(canonicalJson(value)));
           if (previous && digest !== previous.digest) throw new Error('immutable-drive-file-changed');
         }

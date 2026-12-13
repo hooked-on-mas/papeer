@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDF_TEXT_HOLD_MS, decidePdfTextPending, movePdfTextPending, drainPdfPointerContacts,
   pdfContactTerminalEffect, settlePdfPointerContact, beginPdfLongPressMotion, observePdfLongPressMotion, movePdfTextPointerSelection, pdfHandleMotion, pdfHandleMovePoint, observePdfHandleMotion,
+  isPdfDoublePress, PDF_DOUBLE_PRESS_MS, PDF_DOUBLE_PRESS_SLOP_PX,
   type PdfPointerPhase, type PdfTextPending } from '../../../src/features/reader/pdf/pdfTextGesture.ts';
 
 const pending = (): PdfTextPending => ({ startX: 10, startY: 20, x: 10, y: 20, maxDistance: 0, deadline: 100 + PDF_TEXT_HOLD_MS });
@@ -175,4 +176,14 @@ test('origin restoration leaves no-motion, long-press and physical cancellation 
   assert.deepEqual(pdfContactTerminalEffect('text-selecting', 'pointercancel'),
     { clear: true, finishSelection: false, drain: true, maySwipe: false });
   }
+});
+
+test('a double press is a second press soon and nearby, and nothing else', () => {
+  const first = { time: 1000, x: 200, y: 300 };
+  assert.equal(isPdfDoublePress(null, first), false, 'the first press is never a double');
+  assert.equal(isPdfDoublePress(first, { time: 1000 + PDF_DOUBLE_PRESS_MS, x: 200, y: 300 }), true);
+  assert.equal(isPdfDoublePress(first, { time: 1000 + PDF_DOUBLE_PRESS_MS + 1, x: 200, y: 300 }), false, 'too slow');
+  assert.equal(isPdfDoublePress(first, { time: 1100, x: 200 + PDF_DOUBLE_PRESS_SLOP_PX, y: 300 }), true);
+  assert.equal(isPdfDoublePress(first, { time: 1100, x: 200 + PDF_DOUBLE_PRESS_SLOP_PX + 1, y: 300 }), false, 'too far');
+  assert.equal(isPdfDoublePress(first, { time: 900, x: 200, y: 300 }), false, 'a clock that moved backwards is not a double');
 });

@@ -20,6 +20,7 @@ import { BrowserAnnotationAppendDraftPort } from '../annotationAppendDrafts.ts';
 import { BrowserReaderStatePort } from '../readerState.ts';
 import { createOfflineVaultBroker } from './offline/offlineVaultBroker.ts';
 import { createOfflineEnrollmentCoordinator } from './offline/offlineEnrollmentCoordinator.ts';
+import { consumeInOrder } from '../../../runtime/edits/readAhead.ts';
 
 type Cache = Awaited<ReturnType<typeof acquireCloudProviderCache>>;
 type Selection = { principal: string; descriptor: { id: string; version: string; sha256: string; scope: ActiveLibraryProof['scope']; folderId?: string; title?: string } };
@@ -319,7 +320,8 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
         const published = await readPublishedDataset(descriptor.scope, transfer, captured.canonical.manifestId, signal);
         if (published.manifest.checkpointSha256 !== captured.canonical.checkpointSha256) throw new Error('provider-checkpoint-changed');
         const resources: StoredResource[] = [];
-        for (const metadata of published.manifest.resources) { signal.throwIfAborted(); resources.push(await transfer.downloadResource(metadata)); }
+        await consumeInOrder(published.manifest.resources, metadata => { signal.throwIfAborted(); return transfer.downloadResource(metadata); },
+          (_metadata, resource) => { signal.throwIfAborted(); resources.push(resource); }, { weight: metadata => metadata.byteLength });
         await issuer.resolve(grant, raw, descriptor.scope, signal);
         const identity = await owner(grant, signal, descriptor.scope.accountId);
         const plan = await prepareJoinedProviderLibrary({ ...identity, requestId, title: descriptor.title, folderId: descriptor.folderId,

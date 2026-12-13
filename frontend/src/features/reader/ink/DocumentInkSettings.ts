@@ -41,6 +41,16 @@ export class DocumentInkSettings {
     lastShape: SHAPE_KINDS.includes(tool) ? tool : this.state.lastShape,
     lastRange: ['region', 'lasso'].includes(tool) ? tool : this.state.lastRange });
   getVersion = () => this.state.version;
+  private lastOpenedId: string | null = null;
+  /**
+   * Opening another paper starts in reading, so a tool left over from a notebook cannot block selecting its text.
+   * Opening the same document again (a layout change remounts its view) keeps the tool in use.
+   */
+  openDocument = (documentId: string, startsReading: boolean) => {
+    const changed = this.lastOpenedId !== documentId;
+    this.lastOpenedId = documentId;
+    if (changed && startsReading && this.state.mode === 'ink' && this.state.tool !== 'select') this.setTool('select');
+  };
   setAnnotationMode = (mode: CanonicalAnnotationMode) => this.update({ mode, tool: 'select', version: this.state.version + 1 });
   setListOpen = (listOpen: boolean) => this.update({ listOpen });
   retryPersistence = () => {

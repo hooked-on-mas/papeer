@@ -333,3 +333,23 @@ test('a failed automatic reopen keeps the connection and its list', async () => 
   assert.equal(state.error, '前回のライブラリを開けませんでした。一覧から選んでください。'); assert.equal(h.calls.disconnected, 0);
   await h.session.close();
 });
+
+test('a failed Google sign-in window says what happened instead of blaming the account', async () => {
+  const cases: [string, RegExp][] = [
+    ['ログイン画面が閉じられたか、ポップアップがブロックされています。', /ポップアップのブロックを許可/],
+    ['Googleへの接続をキャンセルしました。', /キャンセルしました/],
+    ['Googleへの接続が時間切れになりました。もう一度ログインしてください。', /時間切れ/],
+    ['Googleのログイン画面を読み込み中です。通信を確認してもう一度お試しください。', /読み込み中/],
+  ];
+  for (const [message, expected] of cases) {
+    const h = harness(); h.facade.connect = () => { throw new Error(message); };
+    await h.session.prepare(); await h.session.connect();
+    const { error } = h.session.getSnapshot();
+    assert.match(error, expected); assert.doesNotMatch(error, /同じアカウント/);
+    await h.session.close();
+  }
+  const h = harness(); h.facade.connect = () => { throw new Error('something-else'); };
+  await h.session.prepare(); await h.session.connect();
+  assert.match(h.session.getSnapshot().error, /同じアカウントで再確認/, 'unknown failures keep the account hint');
+  await h.session.close();
+});

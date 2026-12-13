@@ -25,6 +25,8 @@ export function TranslationPdfImportControls({ controller, openPickerRef, showTr
   const attach = (node: HTMLInputElement | null) => { inputRef.current = node; chooser.attach(node); };
   if (openPickerRef) openPickerRef.current = () => { inputRef.current?.click(); };
   const { state } = controller;
+  // Only an explicit press fills the choices; pages without an original of the same number stay unselected for the person to decide.
+  const sameNumber = (pdfPage: number) => state.originalPages.find(original => original.pageNumber === pdfPage);
   const busy = state.phase === 'reading' || state.phase === 'submitting';
   const visible = showTrigger || state.phase !== 'idle' || !!state.error;
   return <section data-document-import-command aria-label="訳文PDFの取込"
@@ -42,7 +44,13 @@ export function TranslationPdfImportControls({ controller, openPickerRef, showTr
     {state.phase !== 'idle' && <>
       <p className="font-medium">{controller.name}</p>
       {state.pages.length > 0 && <>
-        <p className="text-muted-foreground">PDFのページ順から対応を推測しません。各ページの対応先を選んでください。</p>
+        <p className="text-muted-foreground">PDFのページ順から対応を自動では決めません。各ページの対応先を選ぶか、番号が同じページ同士なら下のボタンでまとめて選べます。</p>
+        <div>
+          <Button type="button" variant="outline" size="xs" disabled={busy || !controller.available || !state.pages.some(page => sameNumber(page.pdfPage))}
+            onClick={() => { state.pages.forEach((page, index) => { const original = sameNumber(page.pdfPage); if (original) controller.setMapping(index, original.pageId); }); }}>
+            ページ番号が同じもの同士で対応させる
+          </Button>
+        </div>
         <div className="flex flex-wrap gap-2">
           {state.pages.map((page, index) => <label key={page.pageId} className="inline-flex items-center gap-1.5">
             <span>訳文 {page.pdfPage}ページ →</span>

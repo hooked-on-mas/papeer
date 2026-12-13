@@ -4,6 +4,9 @@ import type { ContentRepository, StoredResource } from './ports.ts';
 import { batchResourceIds, publicationItem, publicationResourceIds } from './contentPublication.ts';
 import { assertEditRecord } from './editRecord.ts';
 import { assertDatasetAccess, datasetAccess } from './datasetControl.ts';
+import { consumeInOrder } from './readAhead.ts';
+
+const SUSPENDED = new Error('replication-suspended');
 
 export interface EditTransferPort {
   pull(options?: { dataset?: boolean }): Promise<{ edits: EditRecord[]; imports: { batchId: string; peerId: string }[]; resources?: ResourceMetadata[]; checkpoints?: RepositoryCheckpoint[]; manifests?: DatasetManifest[] }>;
@@ -52,6 +55,7 @@ export class EditReplication {
           assertBatch(batch);
           if (batch.libraryId !== this.repository.scope.libraryId) throw new Error('batch-scope');
         });
+        const missing: ResourceMetadata[] = [];
         for (const metadata of incoming.resources ?? []) {
           if (this.state.suspended) return;
           const stored = await this.repository.resourceMetadata(metadata.id);
@@ -59,12 +63,17 @@ export class EditReplication {
             if (canonicalJson(stored) !== canonicalJson(metadata)) throw new Error('resource-id-reused');
             continue;
           }
-          const resource = await this.transfer.downloadResource(metadata);
-          if (this.state.suspended) return;
-          if (canonicalJson(resource.metadata) !== canonicalJson(metadata)) throw new Error('resource-descriptor-changed');
-          await this.repository.storeResource({ id: metadata.id, sha256: metadata.sha256, mediaType: metadata.mediaType,
-            bytes: resource.bytes, expected: metadata });
+          missing.push(metadata);
         }
+        // Downloads run a few ahead of the store; each one is checked and stored in listing order, as before.
+        try {
+          await consumeInOrder(missing, metadata => this.transfer.downloadResource(metadata), async (metadata, resource) => {
+            if (this.state.suspended) throw SUSPENDED;
+            if (canonicalJson(resource.metadata) !== canonicalJson(metadata)) throw new Error('resource-descriptor-changed');
+            await this.repository.storeResource({ id: metadata.id, sha256: metadata.sha256, mediaType: metadata.mediaType,
+              bytes: resource.bytes, expected: metadata });
+          }, { weight: metadata => metadata.byteLength });
+        } catch (error) { if (error === SUSPENDED) return; throw error; }
         if (this.state.suspended) return;
         await this.repository.receiveRecords(incoming.edits);
         for (const batch of new Map(arrivals.map(batch => [batch.id, batch])).values()) {

@@ -103,6 +103,15 @@ export function drainPdfPointerScope<Pane, Contact extends PdfPointerContactFact
   for (const contacts of current) for (const [id, contact] of contacts) if (contact.pointerType === 'touch') contact.cancelTouchInk?.(id);
   for (const contacts of current) cancelReadingCandidates(contacts);
 }
+/** A mouse press that repeats the previous one soon and nearby is the second press of a double click: it selects the word under the pointer. */
+export const PDF_DOUBLE_PRESS_MS = 400;
+export const PDF_DOUBLE_PRESS_SLOP_PX = 5;
+export type PdfPress = Readonly<{ time: number; x: number; y: number }>;
+export function isPdfDoublePress(previous: PdfPress | null, next: PdfPress): boolean {
+  if (!previous) return false;
+  const elapsed = next.time - previous.time;
+  return elapsed >= 0 && elapsed <= PDF_DOUBLE_PRESS_MS && Math.hypot(next.x - previous.x, next.y - previous.y) <= PDF_DOUBLE_PRESS_SLOP_PX;
+}
 export type PdfContactTerminalEffect = Readonly<{ clear: boolean; finishSelection: boolean; drain: boolean; maySwipe: boolean }>;
 export function pdfContactTerminalEffect(phase: PdfPointerPhase, type: string): PdfContactTerminalEffect {
   const released = type === 'pointerup';

@@ -17,6 +17,10 @@ export interface WebPwaRuntimeState {
   canInstall: boolean;
   installApp(): void;
   applyUpdate(): void;
+  /** Tries to prepare the offline shell again after a failure. */
+  retryCache(): void;
+  /** Hides the failure notice until the next failure. */
+  dismissCacheNotice(): void;
 }
 
 export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
@@ -30,6 +34,8 @@ export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState('');
   const [cacheFailed, setCacheFailed] = useState(false);
+  const [cacheDismissed, setCacheDismissed] = useState(false);
+  const retryRegister = useRef<() => void>(() => {});
   const applyRequested = useRef(false);
   const canReloadRef = useRef(canReload);
   canReloadRef.current = canReload;
@@ -128,12 +134,14 @@ export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
     };
     const focus = () => { if (document.visibilityState === 'visible') check(); };
 
+    retryRegister.current = () => { setCacheDismissed(false); setCacheFailed(false); register(); };
     register();
     navigator.serviceWorker.addEventListener('controllerchange', controllerChanged);
     window.addEventListener('online', check);
     document.addEventListener('visibilitychange', focus);
     return () => {
       disposed = true;
+      retryRegister.current = () => {};
       registration?.removeEventListener('updatefound', updateFound);
       observedWaiting?.removeEventListener('statechange', inspect);
       navigator.serviceWorker.removeEventListener('controllerchange', controllerChanged);
@@ -178,16 +186,21 @@ export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
     waiting.postMessage({ type: 'PAPEER_APPLY_UPDATE' }, [channel.port2]);
   }, [waiting, applyingUpdate]);
 
+  const retryCache = useCallback(() => retryRegister.current(), []);
+  const dismissCacheNotice = useCallback(() => setCacheDismissed(true), []);
+
   return {
     online,
     standalone,
     updateReady: !!waiting,
     applyingUpdate,
     updateError,
-    cacheFailed,
+    cacheFailed: cacheFailed && !cacheDismissed,
     canInstall: !!install,
     installApp,
     applyUpdate,
+    retryCache,
+    dismissCacheNotice,
   };
 }
 
@@ -199,7 +212,11 @@ export function WebPwaBanner({ pwa }: { pwa: WebPwaRuntimeState }) {
         <WifiOff className="size-3.5 shrink-0" />
         オフラインです。保存済みのライブラリを開き、編集は端末に保持して復帰後に送信できます。
       </span>}
-      {pwa.cacheFailed && <span role="status">オフライン起動の準備を完了できませんでした。通信と空き容量を確認して再試行してください。</span>}
+      {pwa.cacheFailed && <span role="status" className="inline-flex flex-wrap items-center gap-2">
+        <span>オフライン用の準備ができませんでした（通常の利用には影響しません）。通信と空き容量を確認して再試行してください。</span>
+        <Button type="button" size="xs" variant="outline" onClick={pwa.retryCache}><RefreshCw className="size-3.5" />再試行</Button>
+        <Button type="button" size="xs" variant="ghost" onClick={pwa.dismissCacheNotice}>閉じる</Button>
+      </span>}
       {pwa.updateError && <span role="alert" className="text-destructive">{pwa.updateError}</span>}
     </div>
     {pwa.updateReady && <div className="flex items-center gap-2">

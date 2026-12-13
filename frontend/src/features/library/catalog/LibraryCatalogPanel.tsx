@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  FilePlus2, FolderPlus, MoreHorizontal, Paperclip, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
+  FilePlus2, FolderPlus, Loader2, MoreHorizontal, Paperclip, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
@@ -49,6 +49,20 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
   const localOnly = useLocalOnlyLibrary();
   const showSuspended = replication.suspended && !localOnly;
+  // A synced library lists nothing until its first receive finishes, so "no items" is not yet "empty".
+  const [firstReceiveDone, setFirstReceiveDone] = useState(false);
+  const sawReceiving = useRef(false);
+  useEffect(() => {
+    if (replication.running) sawReceiving.current = true;
+    else if (sawReceiving.current) setFirstReceiveDone(true);
+  }, [replication.running]);
+  useEffect(() => {
+    if (firstReceiveDone || replication.running) return;
+    // A receive that never starts (nothing to receive from) must not keep the list on "loading".
+    const timer = window.setTimeout(() => setFirstReceiveDone(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, [firstReceiveDone, replication.running]);
+  const awaitingFirstReceive = !localOnly && !firstReceiveDone && !replication.suspended && !replication.error;
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
   const [createDraft, setCreateDraft] = useState<{ title: string; kind: LibraryCreateInput['kind'] } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(() => display.query.scope !== 'metadata' || display.query.tag !== ''
@@ -430,11 +444,13 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         </div>
         <Button type="button" variant={filtersOpen || hasActiveFilters ? 'secondary' : 'ghost'} size="icon-sm"
           aria-label="検索・並び替え条件" title="検索・並び替え条件" aria-expanded={filtersOpen}
+          onKeyDown={event => { if (event.key === 'Escape' && filtersOpen) { event.stopPropagation(); setFiltersOpen(false); } }}
           onClick={() => setFiltersOpen(value => !value)}>
           <SlidersHorizontal className="size-3.5" />
         </Button>
       </div>
-      {filtersOpen && <div className="grid grid-cols-2 gap-1.5 rounded-md border bg-background p-2 text-xs">
+      {filtersOpen && <div className="grid grid-cols-2 gap-1.5 rounded-md border bg-background p-2 text-xs"
+        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setFiltersOpen(false); } }}>
         <label className="col-span-2 space-y-1">
           <span className="text-muted-foreground">検索範囲</span>
           <NativeSelect aria-label="資料の検索範囲" className="h-7 text-xs" value={display.query.scope}
@@ -464,12 +480,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <option value="position">手動の並び順</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option>
           </NativeSelect>
         </label>
-        <div className="flex items-end justify-between gap-2 pb-1">
-          <label className="inline-flex items-center gap-1.5">
+        <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1 pb-1">
+          <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             <input type="checkbox" aria-label="資料を降順に表示" checked={display.query.descending}
               onChange={event => { void library.query.setQuery({ descending: event.target.checked }); }} />降順
           </label>
-          <Button type="button" variant="ghost" size="xs" onClick={() => { void library.query.clear(); }}>表示条件を解除</Button>
+          <Button type="button" variant="ghost" size="xs" className="whitespace-nowrap" onClick={() => { void library.query.clear(); }}>表示条件を解除</Button>
         </div>
       </div>}
     </div>
@@ -619,7 +635,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </div>
     )}
 
-    {state.ready && state.selectedVersion && !state.items.length && (
+    {state.ready && state.selectedVersion && !state.items.length && awaitingFirstReceive && (
+      <p role="status" className="flex shrink-0 items-center justify-center gap-2 px-3 py-5 text-center text-xs text-muted-foreground">
+        <Loader2 className="size-3.5 animate-spin" />ライブラリを読み込んでいます…
+      </p>
+    )}
+    {state.ready && state.selectedVersion && !state.items.length && !awaitingFirstReceive && (
       <div className="shrink-0 space-y-2 px-3 py-5 text-center text-xs">
         <p className="text-muted-foreground">資料はまだありません。</p>
         <div className="flex flex-col gap-1.5">

@@ -39,3 +39,18 @@ test('another account, library or epoch cannot supply the document clipboard', (
   mutable.accountId = 'changed-after-creation';
   assert.deepEqual(settings.scope, scope);
 });
+
+test('opening another paper starts in reading, while reopening the same one keeps the tool in use', () => {
+  const settings = new DocumentInkSettings(scope);
+  settings.openDocument('notebook-1', false);
+  settings.setTool('region');
+  assert.equal(settings.getSnapshot().tool, 'region', 'a notebook keeps the tool that was picked in it');
+  settings.openDocument('paper-1', true);
+  assert.equal(settings.getSnapshot().tool, 'select', 'a paper opened after a notebook must allow selecting text');
+  settings.setTool('highlighter');
+  settings.openDocument('paper-1', true);
+  assert.equal(settings.getSnapshot().tool, 'highlighter', 'a layout change that remounts the same paper does not drop the tool');
+  settings.openDocument('paper-2', true);
+  assert.equal(settings.getSnapshot().tool, 'select');
+  assert.equal(settings.getSnapshot().lastPen, 'highlighter', 'the writing tool is still remembered for the 書き込み button');
+});

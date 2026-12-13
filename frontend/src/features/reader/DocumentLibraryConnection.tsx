@@ -381,6 +381,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     return () => { mounted = false; };
   }, [binding, session, loadAttempt]);
   useEffect(() => {
+    if (initialized) settings.openDocument(binding.documentId, kind === 'pdf');
+  }, [initialized, kind, settings, binding.documentId]);
+  useEffect(() => {
     // Reading leaves the select tool on, which draws nothing; a notebook opens ready to write.
     const current = settings.getSnapshot();
     if (!initialized || kind !== 'notebook' || current.mode !== 'ink' || current.tool !== 'select') return;

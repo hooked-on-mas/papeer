@@ -17,6 +17,11 @@ function explanation(error: unknown, fallback: string): string {
   if (reason.includes('cloud-cache-in-use')) return 'このブラウザーの別のタブでGoogle Driveのライブラリを開いています。そのタブを閉じてから再確認してください。';
   if (reason.includes('locks-unavailable')) return 'このブラウザーではGoogle Driveのライブラリを開けません。この端末のライブラリは引き続き使えます。';
   if (reason.includes('owner-write-required')) return 'このライブラリの所有者として読み書きできるGoogleアカウントで接続してください。';
+  // The sign-in window's own failures say what to do; the account hint in the fallback would mislead here.
+  if (reason.includes('ポップアップ')) return 'Googleのログイン画面を開けませんでした。ポップアップのブロックを許可して、もう一度接続を押してください。';
+  if (reason.includes('キャンセル')) return 'Googleへの接続をキャンセルしました。';
+  if (reason.includes('時間切れ')) return 'Googleへの接続が時間切れになりました。もう一度接続を押してください。';
+  if (reason.includes('読み込み中')) return 'Googleのログイン画面を読み込み中です。通信を確認して、少し待ってからもう一度接続を押してください。';
   return fallback;
 }
 
