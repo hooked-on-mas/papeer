@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev:web", "--", "--host", "127.0.0.1", "--port", "5174", "--strictPort", "--bypass-lock"],
+      "port": 5174
+    },
+    {
+      "name": "web-google",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev:web", "--", "--host", "localhost", "--port", "5173", "--strictPort"],
+      "port": 5173
+    }
+  ]
+}
