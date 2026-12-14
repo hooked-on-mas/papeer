@@ -4,7 +4,7 @@ import { CanonicalMarkdownToolbar, CanonicalMarkdownView, EmbeddedMarkdownView }
 import { CanonicalReaderFrame, ReaderSyncStatus } from '../../features/workspace/CanonicalReaderFrame';
 
 export function BrowserMarkdownLibraryView({ view }: { view: MarkdownLibraryView }) {
-  return <CanonicalReaderFrame title={view.title} rootRef={view.rootRef}
+  return <CanonicalReaderFrame title={view.title} onRename={view.rename} rootRef={view.rootRef}
     status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />} toolbar={<CanonicalMarkdownToolbar view={view} />}>
     <CanonicalMarkdownView view={view} />
   </CanonicalReaderFrame>;

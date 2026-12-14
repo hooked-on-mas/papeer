@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrowserHostContext } from './BrowserHostContext';
 import type { ContentNavigationSession } from './navigation/ContentNavigationSession';
 import { createBrowserHistoryBridge } from './navigation/browserHistoryBridge';
-import { hasOpenOverlay, isPlainEscape, isSaveShortcut, type EscapeAction } from './webConventionKeys';
+import { hasOpenOverlay, isPlainEscape, isSaveShortcut, isSearchShortcut, type EscapeAction } from './webConventionKeys';
 
 const APP_NAME = 'Papeer';
 const NOTICE_MS = 2500;
@@ -55,6 +55,21 @@ export function useSaveShortcutNotice(): ReactNode {
       <p role="status" className="rounded-md border bg-background px-3 py-2 text-sm text-foreground shadow-md">自動で保存しています。保存・同期の状態は右上に表示されます。</p>
     </div>
     : null;
+}
+
+/** "/" moves to the library search box, unless text is being typed or a dialog or menu is open. */
+export function useSearchShortcut(run: () => void): void {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event) || hasOpenOverlay(page)) return;
+      event.preventDefault();
+      latest.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 }
 
 /**

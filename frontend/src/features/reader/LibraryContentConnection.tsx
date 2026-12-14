@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, BookOpen, Maximize2, Minimize2, PanelLeft, PanelRight } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, BookOpen, Loader2, Maximize2, Minimize2, PanelLeft, PanelRight } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { WorkspaceHeader, WorkspaceRail, WorkspaceRoot, WorkspaceSidebar } from '../../components/WorkspaceChrome';
 import { assertLibraryScopeBinding, type LibraryScopeBinding, type DocumentLibraryBinding } from './DocumentLibraryBinding';
@@ -17,9 +17,20 @@ import { WorkspacePreferencesProvider, WorkspaceSettings, useWorkspacePreference
 import { RelatedContentPanel } from '../workspace/related/RelatedContentPanel';
 import { SummaryTabs } from '../workspace/related/SummaryTabs';
 import { escapeAction } from './webConventionKeys';
-import { useBrowserHistoryBridge, useDocumentTitle, useEscapeToCloseChrome, useSaveShortcutNotice } from './useWebConventions';
+import { useBrowserHistoryBridge, useDocumentTitle, useEscapeToCloseChrome, useSaveShortcutNotice, useSearchShortcut } from './useWebConventions';
 
 const emptySubscribe = () => () => {};
+
+const SEARCH_INPUT_ID = 'library-search-input';
+/** Focus the library search box with its text selected. The sidebar may still be opening, so a few frames are tried. */
+function focusLibrarySearch(framesLeft = 3): void {
+  const input = document.getElementById(SEARCH_INPUT_ID);
+  if (input instanceof HTMLInputElement) {
+    input.focus();
+    if (document.activeElement === input) { input.select(); return; }
+  }
+  if (framesLeft > 0) window.requestAnimationFrame(() => focusLibrarySearch(framesLeft - 1));
+}
 
 export type LibrarySwitcherProps = { name?: string; label: string; onSwitch(): void; error?: boolean; extra?: ReactNode };
 
@@ -190,6 +201,13 @@ function WorkspaceShell({
   useEscapeToCloseChrome(() => escapeAction({ narrow, catalogOpen, focused }), action => {
     if (action === 'close-catalog') { setCatalogOpen(false); catalogButton.current?.focus(); return; }
     if (!commands.setFocusMode(false)) setFocusError(true); else setFocusError(false);
+  });
+
+  useSearchShortcut(() => {
+    if (focused && !commands.setFocusMode(false)) { setFocusError(true); return; }
+    setFocusError(false);
+    if (!catalogOpen) setCatalogOpen(true);
+    focusLibrarySearch();
   });
 
   const [noteShown, setNoteShown] = useState(false);
@@ -382,6 +400,11 @@ function ContentLoader({ documentId, identity, error, retry }: { documentId: str
   useLayoutEffect(() => navigation?.registerCurrent(documentId, {
     prepareClose: async () => true, canClose: () => true,
   }, error ? 'error' : 'loading', identity), [navigation, documentId, error, identity]);
-  return error ? <div role="alert">{error}<button type="button" onClick={retry}>再試行</button></div>
-    : <p role="status">資料を開いています…</p>;
+  return error ? <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+    <span>{error}</span>
+    <Button type="button" variant="outline" size="sm" onClick={retry}>再試行</Button>
+  </div>
+    : <p role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />資料を開いています…
+    </p>;
 }

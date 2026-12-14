@@ -54,7 +54,7 @@ export type DocumentLibraryView = {
   filterPending: boolean; filterCandidateCount: number; retryFilter(): boolean;
   changeDisplay(mode: 'original' | 'translated' | 'split'): boolean;
   activateSurface(surface: 'original' | 'translated', origin?: SurfaceActivationOrigin): boolean; changeTranslatedOnly(value: boolean): boolean;
-  documentId: string; title: string; loading: boolean; error: string; status: string;
+  documentId: string; title: string; /** Renames this document; absent while the library cannot change. */ rename?: (title: string) => Promise<boolean>; loading: boolean; error: string; status: string;
   /** The error is a refused command: there is nothing to retry. */
   errorDismissOnly?: boolean;
   kind: 'pdf' | 'notebook'; placement: 'center' | 'right'; moveEditor(placement: 'center' | 'right'): Promise<boolean>;

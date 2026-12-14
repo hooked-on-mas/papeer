@@ -9,10 +9,10 @@ import { useNoteAutosave } from '../useNoteAutosave';
 import { useWorkspaceEditor, useWorkspaceFocusBlocker, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
 import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import { useContentNavigation } from '../../reader/navigation/ContentNavigationContext';
-import { useLibraryItemDeleted, useLibraryItemTitle } from '../../library/useLibraryItemTitle';
+import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../../library/useLibraryItemTitle';
 
 export type MarkdownLibraryView = {
-  binding: DocumentLibraryBinding; documentId: string; title: string; loading: boolean; error: string; status: string; syncDisabled: boolean;
+  binding: DocumentLibraryBinding; documentId: string; title: string; rename?: (title: string) => Promise<boolean>; loading: boolean; error: string; status: string; syncDisabled: boolean;
   setTemplateOpen(open: boolean): void;
   conflict: MarkdownConflictPort;
   session: MarkdownEditSession; state: MarkdownEditState;
@@ -54,6 +54,7 @@ function MarkdownLibraryState({ binding, render, embedded }: {
   const [title, setTitle] = useState('ノート'), [initialized, setInitialized] = useState(false);
   const [initiallyDeleted, setInitiallyDeleted] = useState(false);
   const displayedTitle = useLibraryItemTitle(binding, title);
+  const rename = useLibraryItemRename(binding);
   const deleted = useLibraryItemDeleted(binding, initiallyDeleted);
   const [loadError, setLoadError] = useState(''), [commandError, setCommandError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0), [pendingCount, setPendingCount] = useState<number | null>(null);
@@ -215,7 +216,7 @@ function MarkdownLibraryState({ binding, render, embedded }: {
     discardRejected: () => lifetime.current.active && binding.sessions.getSnapshot().active && !templateOpen.current
       ? session.discardRejectedResolution() : Promise.resolve(false),
   };
-  return render({ binding, setTemplateOpen, conflict, documentId: binding.documentId, title: displayedTitle, session, state, rootRef, owner: owner.current,
+  return render({ binding, setTemplateOpen, conflict, documentId: binding.documentId, title: displayedTitle, rename, session, state, rootRef, owner: owner.current,
     loading: !initialized || !registry.ready, error: loadError || commandError || bodyError || preferenceError || syncError, status, syncDisabled: replication.suspended,
     editable: initialized && !deleted && registry.active && binding.sessions.isScopeWritable() && state.ready && !state.editingBlocked && state.editorOwner === owner.current,
     scopeWriteHeld: !binding.sessions.isScopeWritable(),

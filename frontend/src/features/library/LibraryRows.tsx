@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, NotebookPen } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, NotebookPen, NotepadText } from "lucide-react";
 
 export const LIBRARY_FOCUS_RING = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:rounded-sm";
 type RowProps = ComponentPropsWithRef<"div"> & { level: number; selected?: boolean };
@@ -26,8 +26,8 @@ export function LibraryFolderRowView({ level, selected = false, chosen = selecte
 }
 
 export function LibraryPaperRowView({ level, selected = false, active = false, expanded = false, expandable = false,
-  notebook = false, icon, leading, label, detail, tags, trailing, onToggle, className = "", style, ...props }: RowProps & {
-  active?: boolean; expanded?: boolean; expandable?: boolean; notebook?: boolean; icon?: ReactNode; leading?: ReactNode; label: ReactNode;
+  notebook = false, markdown = false, icon, leading, label, detail, tags, trailing, onToggle, className = "", style, ...props }: RowProps & {
+  active?: boolean; expanded?: boolean; expandable?: boolean; notebook?: boolean; markdown?: boolean; icon?: ReactNode; leading?: ReactNode; label: ReactNode;
   detail?: ReactNode; tags?: ReactNode; trailing?: ReactNode; onToggle?(): void;
 }) {
   return <div {...props} data-library-row="paper"
@@ -41,7 +41,8 @@ export function LibraryPaperRowView({ level, selected = false, active = false, e
       {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
     </button>}
     {icon ?? (notebook ? <NotebookPen className="h-4 w-4 mr-1.5 mt-0.5 text-muted-foreground shrink-0" />
-      : <FileText className="h-4 w-4 mr-1.5 mt-0.5 text-muted-foreground shrink-0" />)}
+      : markdown ? <NotepadText className="h-4 w-4 mr-1.5 mt-0.5 text-muted-foreground shrink-0" />
+        : <FileText className="h-4 w-4 mr-1.5 mt-0.5 text-muted-foreground shrink-0" />)}
     <div className="flex-1 min-w-0">
       <div className="truncate leading-5">{label}</div>
       {detail && <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.75rem] leading-4 text-muted-foreground tabular-nums">{detail}</div>}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { Button } from '../../../components/ui/button';
+import { LIBRARY_FOCUS_RING } from '../LibraryRows';
 import { canonicalTreeFocus, canonicalTreeKey, paginateCanonicalLibraryRows, type CanonicalLibraryRow } from './canonicalLibraryTree';
 import type { LibraryTreeEntry, LibraryTreePlacement } from './canonicalLibraryReorder';
 
@@ -115,7 +116,7 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
       draggable={isDraggable}
       tabIndex={row.key === current ? 0 : -1}
       style={start === undefined ? undefined : { position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${start}px)` }}
-      className="group/row relative text-[0.8125rem] outline-none"
+      className={`group/row relative text-[0.8125rem] ${LIBRARY_FOCUS_RING}`}
       onFocus={() => focus(row.key)}
       onDragStart={event => {
         if (!event.dataTransfer) return;

@@ -38,6 +38,7 @@ export function LibraryFolderEditor({ draft, folders, targetsAvailable = true, b
     {naming && <label className="block space-y-1.5">
       <span className="text-xs font-medium text-muted-foreground">フォルダー名</span>
       <Input aria-label="フォルダー名" autoFocus value={draft.title} disabled={busy}
+        onFocus={draft.mode === 'rename' ? event => event.currentTarget.select() : undefined}
         onChange={event => { const title = event.currentTarget.value; change(current => ({ ...current, title })); }} />
     </label>}
     {needsParent && <label className="block space-y-1.5">

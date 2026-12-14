@@ -1,6 +1,6 @@
 import { isImeKey } from '../../lib/imeKeys.ts';
 
-/** Key decisions for the browser-style conventions of the workspace (Ctrl/Cmd+S, Esc). No React, no DOM globals. */
+/** Key decisions for the browser-style conventions of the workspace (Ctrl/Cmd+S, Esc, "/"). No React, no DOM globals. */
 type KeyLike = { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean; isComposing?: boolean; keyCode?: number };
 type ElementLike = { closest(selector: string): unknown; getClientRects?(): { length: number }; isContentEditable?: boolean };
 
@@ -27,6 +27,12 @@ export function hasOpenOverlay(root: { querySelectorAll(selector: string): Itera
 /** A plain Esc that nothing earlier has claimed. The caller still checks defaultPrevented after other handlers ran. */
 export function isPlainEscape(event: KeyLike & { defaultPrevented?: boolean; target?: unknown }): boolean {
   return event.key === 'Escape' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+    && !isImeKey(event) && !isEditableTarget(event.target);
+}
+
+/** A plain "/" (Shift is allowed: some layouts type it that way) that nothing claimed and that is not typed into a text field or an IME. */
+export function isSearchShortcut(event: KeyLike & { defaultPrevented?: boolean; target?: unknown }): boolean {
+  return event.key === '/' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
     && !isImeKey(event) && !isEditableTarget(event.target);
 }
 

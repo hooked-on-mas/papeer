@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FilePlus2, FolderPlus, Loader2, MoreHorizontal, Paperclip, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
@@ -21,6 +21,7 @@ import type { ContentNavigationSession } from '../../reader/navigation/ContentNa
 import type { LibraryCreateInput } from '../LibrarySession';
 import { LibraryChildRowView, LibraryFolderRowView, LibraryPaperRowView } from '../LibraryRows';
 import { defaultNoteTitle } from './defaultNoteTitle';
+import { titleHighlightParts } from './titleHighlight';
 import { LibraryTagEditor, type LibraryTagDraft } from './LibraryTagEditor';
 import { LibraryConflictPanel } from './LibraryConflictPanel';
 import { LibraryDeleteNotice, LibraryDropOverlay } from './LibraryDeleteNotice';
@@ -38,6 +39,16 @@ import { DeletedContentComparisonConnection, type DeletedContentComparisonReques
 /** 「p.3」。注釈の一致は「注釈 p.3」、翻訳側は「訳 p.3」。 */
 const snippetPlaceLabel = (snippet: LibrarySnippet) => snippet.place
   ? `${snippet.kind === 'annotation' ? '注釈 ' : ''}${snippet.place.surface === 'translated' ? '訳 ' : ''}p.${snippet.place.number}` : '';
+
+/** A pointer with hover (a mouse) usually means a keyboard is at hand; an iPad without one keeps the plain hint. */
+const hasFinePointer = () => typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+/** The name is selected so typing replaces it; a ".pdf" ending stays out of the selection. */
+const selectRenameTarget = (input: HTMLInputElement) => {
+  const value = input.value, end = /\.pdf$/i.test(value) ? value.length - 4 : value.length;
+  input.setSelectionRange(0, end > 0 ? end : value.length);
+};
 
 const readLibraryPdfText: LibraryPdfTextExtractor = async (...args) => (await import('../query/libraryPdfText')).readLibraryPdfText(...args);
 const guessPdfTitle = async (bytes: Uint8Array, fileName: string) => (await import('../pdfTitleReader')).guessPdfTitle(bytes, fileName);
@@ -85,6 +96,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(null), [relationDraft, setRelationDraft] = useState<LibraryRelationDraft | null>(null);
   const [bibliographyDraft, setBibliographyDraft] = useState<LibraryBibliographyDraft | null>(null);
   const [comparison, setComparison] = useState<DeletedContentComparisonRequest | null>(null);
+  // Right-click menu (PC only): the data stays after closing so the menu does not empty itself while it fades out.
+  const [contextMenu, setContextMenu] = useState<{ kind: 'item' | 'folder'; id: string; x: number; y: number; startMove?: () => void } | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextAnchor = useMemo(() => contextMenu ? { getBoundingClientRect: () => DOMRect.fromRect({ x: contextMenu.x, y: contextMenu.y, width: 0, height: 0 }) } : undefined,
+    [contextMenu]);
+  const [finePointer] = useState(hasFinePointer);
   // The notice after a delete; deletionId is absent when the record could not be found, so there is nothing to undo.
   const [deleteNotice, setDeleteNotice] = useState<{ seq: number; message: string; deletionId?: string; undoId?: string } | null>(null);
   const deleteNoticeSeq = useRef(0);
@@ -476,6 +493,55 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     if (restore) widened.current = false;
     void library.query.setQuery(restore ? { text, scope: 'metadata' } : { text });
   };
+  // Opens the row's menu at the pointer. Not for the checkbox or the snippet button, and not for events that only bubbled through React from a portaled menu.
+  const openContextMenu = (event: MouseEvent<HTMLElement>, kind: 'item' | 'folder', id: string, startMove?: () => void) => {
+    const target = event.target as Element;
+    if (!event.currentTarget.contains(target) || target.closest('input,[data-library-snippet]')) return;
+    event.preventDefault(); event.stopPropagation();
+    setContextMenu({ kind, id, x: event.clientX, y: event.clientY, startMove }); setContextOpen(true);
+  };
+  // The same items serve the "…" button and the right-click menu.
+  const renderFolderMenu = (folderId: string, startMove?: () => void) => <>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(null, folderId)}>このフォルダーにノートを作成</DropdownMenuItem>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: folderId })}>子フォルダーを作成</DropdownMenuItem>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
+      const folder = folderById.get(folderId);
+      if (folder) setFolderDraft({ mode: 'rename', id: folder.id, title: folder.title, expectedTitle: folder.title, parentId: folder.parentId });
+    }}>フォルダー名を変更</DropdownMenuItem>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
+      const folder = folderById.get(folderId);
+      if (folder) setFolderDraft({ mode: 'move-folder', id: folder.id, title: folder.title, parentId: folder.parentId });
+    }}>フォルダーを移動</DropdownMenuItem>
+    {startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
+    <DropdownMenuSeparator />
+    <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => {
+      const folder = folderById.get(folderId);
+      if (folder) setFolderDraft({ mode: 'remove', id: folder.id, title: folder.title, parentId: folder.parentId });
+    }}>フォルダーを削除（内容を残す）</DropdownMenuItem>
+  </>;
+  const renderItemMenu = (item: (typeof state.items)[number], startMove?: () => void) => <>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
+      {item.read ? '未読にする' : '既読にする'}
+    </DropdownMenuItem>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setRenaming({ itemId: item.id, title: item.title, expectedTitle: item.title })}>改名</DropdownMenuItem>
+    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => editTags('replace', [item.id])}>タグを編集</DropdownMenuItem>
+    {item.kind === 'pdf' && !item.ownerId && (
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setBibliographyDraft(createBibliographyDraft(item.id, item.title, item.metadata))}>書誌情報を編集</DropdownMenuItem>
+    )}
+    {!item.ownerId && item.kind !== 'attachment' && <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(item.id)}>付属ノートを作成</DropdownMenuItem>
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startAttach(item.id)}>ファイルを添付</DropdownMenuItem>
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => openLinkDraft([item.id])}>関連を追加</DropdownMenuItem>
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'move-items', ids: [item.id], title: '', parentId: item.folderId })}>フォルダーへ移動</DropdownMenuItem>
+    </>}
+    {item.ownerId !== null && (item.kind === 'markdown' || item.kind === 'notebook') && (
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { revealFolder(itemById.get(item.ownerId!)?.folderId ?? null); void library.detachNotes([item.id]); }}>独立したノートにする</DropdownMenuItem>
+    )}
+    {startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
+    <DropdownMenuSeparator />
+    <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => setRelationDraft({ mode: 'delete', ids: [item.id], childNotes: 'detach' })}>削除</DropdownMenuItem>
+  </>;
   // Once the new item has been opened, leaving it again does not bring the announcement back.
   const [openedCreatedId, setOpenedCreatedId] = useState<string | null>(null);
   if (state.createdId && state.createdId === selected.documentId && openedCreatedId !== state.createdId) setOpenedCreatedId(state.createdId);
@@ -520,7 +586,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       <div className="flex items-center gap-1">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" aria-label="資料の検索語" placeholder="資料を検索…" maxLength={1000} value={display.query.text}
+          <Input type="search" id="library-search-input" aria-label="資料の検索語" aria-keyshortcuts="/" placeholder={finePointer ? '資料を検索（/）' : '資料を検索…'} maxLength={1000} value={display.query.text}
             className="h-7 pl-7 pr-6 text-xs [&::-webkit-search-cancel-button]:appearance-none"
             onChange={event => { setSearchText(event.target.value); }} />
           {display.query.text && (
@@ -618,7 +684,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
               if (!selected.documentId) return;
               void library.query.reveal(selected.documentId); revealItems([selected.documentId]);
               setFocusedKey(canonicalItemKey(selected.documentId)); setFocusRequest(value => value + 1);
-            }}>表示中の資料を一覧で表示</DropdownMenuItem>
+            }}>開いている資料を一覧で探す</DropdownMenuItem>
             <DropdownMenuItem disabled={!enabled || state.busy || formOpen || !visibleIds.size} onClick={() => setChecked([...visibleIds])}>すべて選択</DropdownMenuItem>
             <DropdownMenuItem disabled={formOpen} onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>フォルダーの選択を解除</DropdownMenuItem>
             {checkedIds.length > 0 && <DropdownMenuItem disabled={formOpen} onClick={() => setChecked([])}>選択を解除</DropdownMenuItem>}
@@ -777,8 +843,9 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         <LibraryFolderRowView level={row.depth + 1} selected={row.id === selectedFolder?.id} expanded={row.expanded}
           count={folderCounts.get(row.id) ?? 0}
           onToggle={actions.toggle}
+          onContextMenu={event => openContextMenu(event, 'folder', row.id, actions.startMove)}
           onClick={() => { selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}
-          name={<button type="button" className="w-full truncate text-left font-medium" aria-label={`「${row.label}」を選択`}
+          name={<button type="button" className="w-full truncate text-left font-medium" aria-label={`「${row.label}」を選択`} title={row.label}
             onClick={event => { event.stopPropagation(); selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}>
             {row.label}
           </button>}
@@ -790,22 +857,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-max min-w-44" onClick={event => event.stopPropagation()}>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(null, row.id)}>このフォルダーにノートを作成</DropdownMenuItem>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: row.id })}>子フォルダーを作成</DropdownMenuItem>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
-                  const folder = folderById.get(row.id);
-                  if (folder) setFolderDraft({ mode: 'rename', id: folder.id, title: folder.title, expectedTitle: folder.title, parentId: folder.parentId });
-                }}>フォルダー名を変更</DropdownMenuItem>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
-                  const folder = folderById.get(row.id);
-                  if (folder) setFolderDraft({ mode: 'move-folder', id: folder.id, title: folder.title, parentId: folder.parentId });
-                }}>フォルダーを移動</DropdownMenuItem>
-                {actions.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => {
-                  const folder = folderById.get(row.id);
-                  if (folder) setFolderDraft({ mode: 'remove', id: folder.id, title: folder.title, parentId: folder.parentId });
-                }}>フォルダーを削除（内容を残す）</DropdownMenuItem>
+                {renderFolderMenu(row.id, actions.startMove)}
               </DropdownMenuContent>
             </DropdownMenu>
           } />
@@ -842,10 +894,13 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         const flatLocation = display.flat ? (item.ownerId ? `元の資料: ${itemById.get(item.ownerId)?.title ?? ''}`
           : item.folderId ? `フォルダー: ${folderById.get(item.folderId)?.title ?? ''}` : '未分類') : '';
         const snippet = display.flat ? display.snippets[item.id] : undefined;
+        // While a search lists the matches, the title wraps to two lines and shows which words matched.
+        const titleQuery = display.flat ? display.query.text.trim() : '';
         return <LibraryPaperRowView level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
           className={isCurrent && !isChecked ? 'bg-accent/50' : ''}
-          notebook={item.kind === 'notebook'} expandable={!!row?.expandable} expanded={!!row?.expanded}
+          notebook={item.kind === 'notebook'} markdown={item.kind === 'markdown'} expandable={!!row?.expandable} expanded={!!row?.expanded}
           onToggle={actions?.toggle}
+          onContextMenu={event => openContextMenu(event, 'item', item.id, actions?.startMove)}
           icon={item.kind === 'attachment' ? <Paperclip className="mr-1.5 mt-0.5 size-4 shrink-0 text-muted-foreground" /> : undefined}
           onClick={() => { if (enabled && !opening && (!selected.busy || navigation.isRestoring()) && !formOpen) void open(item.id); }}
           leading={
@@ -858,10 +913,16 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           label={
             <div className="flex items-center gap-1.5">
               {!item.read && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="未読" aria-label="未読" />}
-              <button type="button" className={`min-w-0 flex-1 truncate text-left ${item.read ? 'text-foreground/80' : 'font-medium text-foreground'}`}
+              <button type="button" className={`min-w-0 flex-1 text-left ${titleQuery ? '' : 'truncate'} ${item.read ? 'text-foreground/80' : 'font-medium text-foreground'}`}
+                title={item.title}
                 disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
                 aria-current={isCurrent ? 'page' : undefined}
-                onClick={event => { event.stopPropagation(); void open(item.id); }}>{item.title}</button>
+                onClick={event => { event.stopPropagation(); void open(item.id); }}>
+                {titleQuery ? <span className="line-clamp-2 whitespace-normal break-words">
+                  {titleHighlightParts(item.title, titleQuery).map((part, index) => part.hit
+                    ? <mark key={index} className="rounded-sm bg-primary/20 font-semibold text-foreground">{part.text}</mark> : part.text)}
+                </span> : item.title}
+              </button>
             </div>
           }
           detail={(flatLocation || pdfSummary) ? <>
@@ -893,27 +954,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
               </DropdownMenuTrigger>
               {/* The menu is portaled, but its clicks still bubble through the row in React and would open the item. */}
               <DropdownMenuContent align="end" className="w-max min-w-44" onClick={event => event.stopPropagation()}>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
-                  {item.read ? '未読にする' : '既読にする'}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setRenaming({ itemId: item.id, title: item.title, expectedTitle: item.title })}>改名</DropdownMenuItem>
-                <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => editTags('replace', [item.id])}>タグを編集</DropdownMenuItem>
-                {item.kind === 'pdf' && !item.ownerId && (
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setBibliographyDraft(createBibliographyDraft(item.id, item.title, item.metadata))}>書誌情報を編集</DropdownMenuItem>
-                )}
-                {!item.ownerId && item.kind !== 'attachment' && <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(item.id)}>付属ノートを作成</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startAttach(item.id)}>ファイルを添付</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => openLinkDraft([item.id])}>関連を追加</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'move-items', ids: [item.id], title: '', parentId: item.folderId })}>フォルダーへ移動</DropdownMenuItem>
-                </>}
-                {item.ownerId !== null && (item.kind === 'markdown' || item.kind === 'notebook') && (
-                  <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { revealFolder(itemById.get(item.ownerId!)?.folderId ?? null); void library.detachNotes([item.id]); }}>独立したノートにする</DropdownMenuItem>
-                )}
-                {actions?.startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={actions.startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => setRelationDraft({ mode: 'delete', ids: [item.id], childNotes: 'detach' })}>削除</DropdownMenuItem>
+                {renderItemMenu(item, actions?.startMove)}
               </DropdownMenuContent>
             </DropdownMenu>
           } />;
@@ -951,6 +992,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         })}
       </ul>
     </details>}
+
+    {/* The right-click menu: one controlled menu anchored at the pointer. The "…" buttons keep their own triggers. */}
+    <DropdownMenu open={contextOpen} onOpenChange={setContextOpen}>
+      <DropdownMenuContent anchor={contextAnchor} side="bottom" align="start" sideOffset={2} className="w-max min-w-44"
+        onClick={event => event.stopPropagation()}>
+        {contextMenu?.kind === 'folder' && folderById.has(contextMenu.id) ? renderFolderMenu(contextMenu.id, contextMenu.startMove)
+          : contextMenu?.kind === 'item' && itemById.has(contextMenu.id) ? renderItemMenu(itemById.get(contextMenu.id)!, contextMenu.startMove) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
 
     <Dialog open={!!createDraft} onOpenChange={open => { if (!open && !state.busy) closeCreate(); }}>
       <DialogContent className="sm:max-w-md">
@@ -998,7 +1048,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         }}>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-muted-foreground">資料の新しい名前</span>
-            <Input aria-label="資料の新しい名前" autoFocus value={renaming.title}
+            <Input aria-label="資料の新しい名前" autoFocus onFocus={event => selectRenameTarget(event.currentTarget)} value={renaming.title}
               disabled={state.busy || !!state.pendingId} onChange={event => setRenaming({ ...renaming, title: event.target.value })} />
           </label>
           <div className="flex justify-end gap-2 pt-2">

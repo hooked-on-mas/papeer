@@ -8,7 +8,7 @@ import { CanonicalDocumentSurface } from '../../features/reader/CanonicalDocumen
 import { DesktopAiControls } from './ai/DesktopAiControls';
 
 export function DesktopDocumentLibraryView({ view, binding }: { view: DocumentLibraryView; binding?: DocumentLibraryBinding }) {
-  return <CanonicalReaderFrame title={view.title} rootRef={view.rootRef}
+  return <CanonicalReaderFrame title={view.title} onRename={view.rename} rootRef={view.rootRef}
     overlay={<CanonicalAnnotationEditor annotation={view.annotation} description={`${view.activeSurface === 'original' ? '原文' : '訳文'}・${view.pageIndex + 1}ページ`} />}
     status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />}
     toolbar={<DocumentWritingToolbar view={view} aiControls={binding && <DesktopAiControls view={view} binding={binding} />} />}>

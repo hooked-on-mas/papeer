@@ -7,7 +7,7 @@ import { DocumentWorkspace } from '../../features/reader/DocumentWorkspace';
 import { CanonicalDocumentSurface } from '../../features/reader/CanonicalDocumentSurface';
 
 export function BrowserDocumentLibraryView({ view }: { view: DocumentLibraryView }) {
-  return <CanonicalReaderFrame title={view.title} rootRef={view.rootRef}
+  return <CanonicalReaderFrame title={view.title} onRename={view.rename} rootRef={view.rootRef}
     overlay={<CanonicalAnnotationEditor annotation={view.annotation} description={`${view.activeSurface === 'original' ? '原文' : '訳文'}・${view.pageIndex + 1}ページ`} />}
     status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />} toolbar={<DocumentWritingToolbar view={view} />}>
     <DocumentWorkspace view={view} renderSurface={surface => <CanonicalDocumentSurface view={surface} />} />

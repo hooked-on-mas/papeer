@@ -34,7 +34,7 @@ import { useDocumentOutput } from './output/useDocumentOutput';
 import { useTranslationPdfImport } from './translation/useTranslationPdfImport';
 import { readerTranslationPages } from './readerSurfaceModel';
 import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
-import { useLibraryItemDeleted, useLibraryItemTitle } from '../library/useLibraryItemTitle';
+import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../library/useLibraryItemTitle';
 import type { AnnotationLocationRequest } from './navigation/annotationLocation';
 import { useDocumentPdfAsset } from './useDocumentPdfAsset';
 import type { DocumentLibraryView, DocumentSurfaceView, DocumentPdfSelectionController, DocumentPdfSelectionSurface } from './DocumentLibraryView';
@@ -73,6 +73,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const [title, setTitle] = useState('文書'), [loadError, setLoadError] = useState('');
   const [initiallyDeleted, setInitiallyDeleted] = useState(false);
   const displayedTitle = useLibraryItemTitle(binding, title);
+  const rename = useLibraryItemRename(binding);
   const deleted = useLibraryItemDeleted(binding, initiallyDeleted);
   useLayoutEffect(() => { if (deleted) reader.invalidateReference('reference-document-deleted'); }, [deleted, reader]);
   const [kind, setKind] = useState<'pdf' | 'notebook'>('pdf');
@@ -717,7 +718,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const conflictAllowed = () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
     && binding.sessions.getSnapshot().ready && session.canNavigate() && append.canLeave() && translationCanLeave() && notebookCanLeave()
     && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current) && !isPdfPointerDraining(rootRef.current);
-  const view: DocumentLibraryView = { inputBundle, reference, referenceControls, documentId: binding.documentId, title: displayedTitle, kind, placement, moveEditor: workspaceMoveEditor,
+  const view: DocumentLibraryView = { inputBundle, reference, referenceControls, documentId: binding.documentId, title: displayedTitle, rename, kind, placement, moveEditor: workspaceMoveEditor,
     conflict: { heads: state.heads, busy: state.phase === 'saving' || state.inputActive, canDiscardRejected: session.canDiscardRejectedResolution(),
       compare: () => conflictAllowed() ? session.conflictVersions() : [],
       checkout: version => conflictAllowed() && session.checkout(version),
