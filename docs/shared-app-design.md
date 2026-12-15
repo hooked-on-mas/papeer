@@ -6,7 +6,7 @@
 
 現在の実装範囲・未接続箇所・試験結果は[実装記録](shared-app-implementation.md)を参照する。
 
-実装順序・検証・進捗は[計画書](shared-app-plan.md)、Solによる指摘と対応は[初回5名](shared-app-review.md)・[第2回3名](shared-app-review-2.md)・[第3回3名](shared-app-review-3.md)・[最終5名](shared-app-review-4.md)のレビューを参照する。[runtime-architecture.md](runtime-architecture.md)は既存の部分共通化の記録であり、本書とは現状／目標の関係にある。設計判断が異なる場合、今後の統合は本書を基準とする。
+実装順序・検証・進捗は[計画書](shared-app-plan.md)、Solによる指摘と対応は[初回5名](shared-app-review.md)・[第2回3名](shared-app-review-2.md)・[第3回3名](shared-app-review-3.md)・[最終5名](shared-app-review-4.md)のレビューを参照する。[runtime-architecture.md](archive/runtime-architecture.md)は既存の部分共通化の記録であり、本書とは現状／目標の関係にある。設計判断が異なる場合、今後の統合は本書を基準とする。
 
 ## 1. 要求と設計方針
 

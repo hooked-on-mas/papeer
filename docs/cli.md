@@ -120,7 +120,7 @@ papeer-cli organize --papers a1b2c3 d4e5f6 --yes
 papeer-cli organize "制御" --previous proposal.json --feedback "もっと粗く"
 ```
 
-ウィンドウの「AIでフォルダーに分ける」（[docs/organize.md](organize.md)）と同じ機能です。AI が作った案を表にして表示し、`[y/N]` で確認してから適用します。
+ウィンドウの「AIでフォルダーに分ける」（[docs/archive/organize.md](archive/organize.md)）と同じ機能です。AI が作った案を表にして表示し、`[y/N]` で確認してから適用します。
 
 - `FOLDER` を省略すると未分類を対象にします（`FOLDER` の直下の論文だけ。子フォルダーは含みません）。`--papers` で論文を直接指定すると、フォルダーの代わりにそれらを対象にします。
 - 対象は 300 件までです。

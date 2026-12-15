@@ -43,6 +43,6 @@ Web 版は Google と Drive API に直接接続し、トークンはメモリー
 
 Rust には Linux の依存経路で5件の警告が残る。glib の未修正の unsoundness も含み、cargo audit の終了コード0はこれらの解消を意味しない。Windows/macOSでは対象crateは非選択。対応状況と上流の制約は [rust-dependency-review.md](rust-dependency-review.md) を参照する。
 
-2026-10-18に全9公開ブランチの履歴を修復し、大学メール・個人Gmail・実名・個人パスを除去した。再取得した全ブランチとPR 1〜7のhead/merge参照で確認対象は0件。対応は [history-remediation.md](history-remediation.md)。古い履歴を祖先に持つローカルブランチをmerge/pushして再混入させない。旧SHA直接アクセスのキャッシュは残っており、GitHub Supportへの削除依頼が必要。
+2026-10-18に全9公開ブランチの履歴を修復し、大学メール・個人Gmail・実名・個人パスを除去した。再取得した全ブランチとPR 1〜7のhead/merge参照で確認対象は0件。対応は [history-remediation.md](archive/history-remediation.md)。古い履歴を祖先に持つローカルブランチをmerge/pushして再混入させない。旧SHA直接アクセスのキャッシュは残っており、GitHub Supportへの削除依頼が必要。
 
 配布形態・依存・サービス条件を変更したときは文書と実成果物を再確認する。本レビューは特許の非侵害調査、各論文の権利調査、個別契約確認を代替しない。

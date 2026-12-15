@@ -111,7 +111,7 @@ def main() -> int:
             if config.requires_secret and not config.client_secret:
                 raise ValueError("公式Windows版のGoogle接続にはデスクトップ用client_secretのビルド設定が必要です。"
                                  "PAPEER_GOOGLE_OAUTH_CONFIG_FILE または PAPEER_GOOGLE_DESKTOP_CLIENT_SECRET を設定してください。")
-            raise ValueError("公式配布にはGoogle接続のビルド設定が必要です。docs/google-drive-web.mdを確認してください。")
+            raise ValueError("公式配布にはGoogle接続のビルド設定が必要です。docs/archive/google-drive-web.mdを確認してください。")
         if args.write_bundle:
             write_bundle()
         print("Google接続設定: 組み込み可能" if configured else "Google接続設定: 未設定（このビルドでは新規接続は無効）")
