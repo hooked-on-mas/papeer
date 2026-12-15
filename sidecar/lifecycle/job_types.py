@@ -19,6 +19,7 @@ class JobKind(StrEnum):
     TRANSLATE = "translate"
     ARTICLE = "article"
     CHECK = "check"
+    SYNC = "sync"
 
 
 JobStatus = Literal["running", "succeeded", "failed", "cancelled"]
@@ -66,6 +67,26 @@ class ArticleResult(BaseModel):
     usage: Usage | None = None
 
 
+class SyncResult(BaseModel):
+    """sync: what one run of a Drive library's sync did (ProviderReplicationOwner.sync).
+
+    read: files read from Drive for the first time. applied: files accepted. uploaded: files written to Drive.
+    pending: records still waiting to be sent. complete: nothing left to receive or send (receive only: to
+    receive). timedOut/stopped: it ended at its time limit / because the replication was suspended or the job
+    cancelled.
+    """
+    library: str
+    passes: int
+    read: int
+    applied: int
+    uploaded: int
+    pending: int
+    more: bool
+    complete: bool
+    timedOut: bool
+    stopped: bool
+
+
 # check: the connection's answer as one line of text.
 CheckResult = str
 
@@ -73,11 +94,12 @@ RESULT_TYPES: dict[JobKind, Any] = {
     JobKind.TRANSLATE: TranslateResult,
     JobKind.ARTICLE: ArticleResult,
     JobKind.CHECK: CheckResult,
+    JobKind.SYNC: SyncResult,
 }
 
 # Which one belongs to which kind is RESULT_TYPES (and the frontend's JobResults); the union is only
 # the schema's answer to "what can a result be".
-JobResult = Union[TranslateResult, ArticleResult, CheckResult]
+JobResult = Union[TranslateResult, ArticleResult, SyncResult, CheckResult]
 
 _RESULT_ADAPTERS = {kind: TypeAdapter(result_type) for kind, result_type in RESULT_TYPES.items()}
 

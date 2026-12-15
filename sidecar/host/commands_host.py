@@ -3,7 +3,10 @@
 - reading(): every library, a Drive one offline and signed out too, through a read-only admission.
 - writing() to a local library: issue and admit, as for the window.
 - writing() to a Drive library the window has open: borrow the window replication's lease and admission.
-- writing() to a Drive library with no window: not yet (stage 3c, for a sidecar the CLI started).
+- writing() to a Drive library with no window: in a sidecar the CLI started, `connect` (sidecar/provider/headless.py)
+  opens it with the saved Google login; anywhere else it is refused (exit code 8).
+- Every write to a Drive library first receives what is on Drive (one receive-only sync of the replication it
+  uses), so the command builds on the latest version; if that cannot be done nothing is written.
 """
 from __future__ import annotations
 
@@ -22,9 +25,13 @@ from sidecar.provider.owner import ProviderCommitUnknown
 
 # This PC's settings (cli.defaultLibrary).
 SETTINGS_FILE = "settings.json"
-# verify_fresh's failures that only signing in again solves (papeer/drive/verifier.py).
+# verify_fresh's failures that only signing in again solves (papeer/drive/verifier.py), and a login of another
+# Google account than the library's (sidecar/provider/create_service.py open_installed).
 _LOGIN_FAILURES = ("drive-provider-not-connected", "drive-provider-auth-changed",
-                   "drive-principal-invalid", "drive-principal-changed")
+                   "drive-principal-invalid", "drive-principal-changed",
+                   "provider-plan-missing", "provider-principal-changed")
+# How long the receive before a write may take (the next run goes on where it stopped).
+RECEIVE_TIMEOUT = 300.0
 
 
 @contextmanager
@@ -87,6 +94,8 @@ def reading(authorization: str | None, selector: str | None) -> Iterator[tuple[d
 
 
 def _drive_failure(error: Exception) -> CommandError:
+    if isinstance(error, CommandError):
+        return error
     status = getattr(error, "status", None)
     code = getattr(error, "code", None)
     if status == 401 or str(error) in _LOGIN_FAILURES or code == "invalid_grant":
@@ -96,13 +105,63 @@ def _drive_failure(error: Exception) -> CommandError:
                         hint="ネットワークを確認してから、もう一度実行してください。")
 
 
+def _borrow(authorization: str | None, scope: dict[str, Any], hub, connect) -> tuple[str, str, Any]:
+    """(lease id, admission id, replication) of the open Drive replication of `scope`: the window's (`hub`), or
+    in a sidecar the CLI started the one `connect` opens. CommandError 8 when there is none."""
+    try:
+        borrowed = hub.live_admission(scope) if hub is not None else None
+        if borrowed is None and connect is not None:
+            borrowed = connect(authorization, scope)
+    except Exception as error:  # noqa: BLE001 - whatever the live permission check or the connection raises
+        raise _drive_failure(error) from None
+    if borrowed is None:
+        raise CommandError("drive-unavailable", "このライブラリは Google ドライブにあるため、今は書き込めません。",
+                           hint="アプリでそのライブラリを開いた状態で、もう一度実行してください。")
+    return borrowed
+
+
+def receive_first(replication: Any) -> None:
+    """One receive-only sync of `replication` (nothing is sent, no receipt is written); CommandError 8 when it
+    fails or does not get to the end, so that nothing is built on a list the other devices have changed."""
+    try:
+        outcome = replication.sync(send=False, timeout=RECEIVE_TIMEOUT)
+    except Exception as error:  # noqa: BLE001 - network, login, a changed file: all mean "not received"
+        raise _drive_failure(error) from None
+    if outcome["stopped"]:
+        raise CommandError("drive-unavailable", "Google ドライブとの接続が切り替わったため、書き込めませんでした。",
+                           hint="もう一度実行してください。")
+    if not outcome["complete"]:
+        raise CommandError("drive-unavailable", "Google ドライブの内容をまだ受け取りきれていないため、書き込めませんでした。",
+                           hint="`papeer-cli sync --pull-only` で受け取ってから、もう一度実行してください。",
+                           details={"read": outcome["read"], "more": outcome["more"]})
+
+
+def drive_replication(authorization: str | None, selector: str | None, *, hub=None,
+                      connect=None) -> tuple[dict[str, Any], Any | None]:
+    """(library row, its open replication) of the library `selector` names; (row, None) for a local one."""
+    with _lease(authorization) as lease:
+        library = libraries.choose(_libraries(authorization, lease), selector, prefix=False)
+        assert lease is not None
+        if library["storage"] != "google-drive":
+            return library, None
+        try:
+            _, scope = authority.admit_read_only(authorization, lease, library["id"])
+        except AuthorityError as error:
+            if str(error) == "unauthorized":
+                raise
+            raise _unavailable(error) from None
+        return library, _borrow(authorization, scope, hub, connect)[2]
+
+
 @contextmanager
-def writing(authorization: str | None, selector: str | None, *,
-            hub=None) -> Iterator[tuple[dict[str, Any], SqliteEditRepository]]:
+def writing(authorization: str | None, selector: str | None, *, hub=None,
+            connect=None) -> Iterator[tuple[dict[str, Any], SqliteEditRepository]]:
     """(library row, repository) to write to the library `selector` names (never the start of an id).
 
     `hub`: the window's NativeProviderHub if it has made one; its open replication lends the permission to
-    write a Drive library. Each repository transaction proves that permission again.
+    write a Drive library. `connect(authorization, scope)`: in a sidecar the CLI started, opens the Drive library
+    with the saved login. A Drive library is received first (receive_first). Each repository transaction proves
+    that permission again.
     """
     with _lease(authorization) as lease:
         library = libraries.choose(_libraries(authorization, lease), selector, prefix=False)
@@ -114,16 +173,9 @@ def writing(authorization: str | None, selector: str | None, *,
                 bound = authority.bind_repository(authorization, lease, admission)
             else:
                 _, scope = authority.admit_read_only(authorization, lease, library["id"])
-                try:
-                    borrowed = hub.live_admission(scope) if hub is not None else None
-                except Exception as error:  # noqa: BLE001 - whatever the live permission check raises
-                    raise _drive_failure(error) from None
-                if borrowed is None:
-                    # Stage 3c: a sidecar the CLI started connects by itself here (and receives before writing).
-                    raise CommandError(
-                        "drive-unavailable", "このライブラリは Google ドライブにあるため、今は書き込めません。",
-                        hint="アプリでそのライブラリを開いた状態で、もう一度実行してください。")
-                window_lease, window_admission, _ = borrowed
+                borrowed = _borrow(authorization, scope, hub, connect)
+                window_lease, window_admission, replication = borrowed
+                receive_first(replication)
                 bound = authority.bind_repository(authorization, window_lease, window_admission)
             yield library, SqliteEditRepository(bound, scope)
         except ProviderCommitUnknown:

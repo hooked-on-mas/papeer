@@ -386,6 +386,17 @@ class NativeProviderHub:
             self._assert_open(); self._replications[token] = (lease, operation, replication)
         return {'replicationId': token}
 
+    @property
+    def authority(self):
+        return self._authority
+
+    def open_library(self, authorization, lease, operation, request_id):
+        """open_installed, inspect and open_replication in one go, for the sidecar's own connection
+        (sidecar/provider/headless.py): the replication of the library installed by `request_id`."""
+        opened = self._create.open_installed(operation, authorization, lease, request_id)
+        proof = self._authority.inspect_handle(authorization, lease, opened['handleId'])
+        return self.open_replication(authorization, lease, operation, proof['admissionId'])
+
     def replication(self, authorization, lease, operation, token):
         self._operations.resolve(operation, authorization, lease)
         with self._lock:

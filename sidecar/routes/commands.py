@@ -19,7 +19,9 @@ from papeer.infra import paths
 from sidecar import deps
 from sidecar.host import commands_host
 from sidecar.lifecycle import instance
+from sidecar.provider import headless, sync_jobs
 from sidecar.routes import provider_owner
+from sidecar.errors import log
 
 router = APIRouter(prefix="/api/commands", dependencies=[Depends(deps.verify_token)], include_in_schema=False)
 
@@ -137,6 +139,11 @@ class RegisterTranslationRequest(ItemRequest):
     replace: bool = False
 
 
+class SyncRequest(InLibrary):
+    timeout: float = 600.0
+    pullOnly: bool = False
+
+
 def answer(data: Any, warnings: Iterable[str] = (), sync: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"data": data, "sync": sync or {"state": "none", "pending": 0}, "warnings": list(dict.fromkeys(warnings))}
 
@@ -148,15 +155,37 @@ def _read(authorization: str | None, library: str | None, command: Callable[[Cat
         return answer(data, catalog.warnings)
 
 
+def _drive_access() -> tuple[Any, Any]:
+    """(hub, connect) for commands_host: with a window (or a development sidecar) the window's hub, whose open
+    Drive library a command borrows; in a sidecar the CLI started (no window can use its library) the headless
+    connection, made on demand (sidecar/provider/headless.py)."""
+    if instance.launcher() == "cli":
+        return None, headless.for_hub(provider_owner.hub()).connect
+    return provider_owner.current_hub(), None
+
+
 def _write(authorization: str | None, library: str | None, command: Callable[[Any], Any]) -> dict[str, Any]:
-    """command(repository) on a library open for writing; what a Drive library still has to upload is in "sync"."""
-    with commands_host.writing(authorization, library, hub=provider_owner.current_hub()) as (row, repository):
+    """command(repository) on a library open for writing; what a Drive library still has to upload is in "sync".
+
+    In a sidecar the CLI started a job sends it in the background (the window sends by itself every few seconds).
+    """
+    hub, connect = _drive_access()
+    warnings: list[str] = []
+    with commands_host.writing(authorization, library, hub=hub, connect=connect) as (row, repository):
         data = command(repository)
         sync = None
         if row["storage"] == "google-drive":
             pending = len(repository.pending_records())
-            sync = {"state": "pending" if pending else "uploaded", "pending": pending}
-        return answer(data, sync=sync)
+            sync = {"state": "pending" if pending else "uploaded", "pending": pending, "library": row["id"]}
+    if sync is not None and sync["pending"] and connect is not None:
+        try:
+            replication = headless.for_hub(provider_owner.hub()).replication(row["id"])
+            if replication is not None:
+                sync_jobs.start(replication, row["id"], send=True, timeout=sync_jobs.BACKGROUND_TIMEOUT)
+        except Exception as error:  # noqa: BLE001 - the write is saved; only its sending did not start
+            log.warning("送信ジョブを始められませんでした: %s", type(error).__name__)
+            warnings.append("Google ドライブへの送信を始められませんでした。`papeer-cli sync` で送ってください。")
+    return answer(data, warnings, sync=sync)
 
 
 def _text_cache():
@@ -308,7 +337,8 @@ def prepare_source(body: PrepareSourceRequest, authorization: str | None = Heade
                                          pages=body.pages, replace=body.replace)
     if data["action"] != "none":
         # Before any AI work: the library must be one the result can be saved to now.
-        with commands_host.writing(authorization, library["id"], hub=provider_owner.current_hub()):
+        hub, connect = _drive_access()
+        with commands_host.writing(authorization, library["id"], hub=hub, connect=connect):
             pass
     if data["action"] == "generate":
         problem = deps.provider_for(deps.settings_for_run(body.model, body.effort)).configuration_problem()
@@ -328,3 +358,19 @@ def register_translation(body: RegisterTranslationRequest,
 def save_summary(body: ItemRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _write(authorization, body.library, lambda repository: ai_results.save_summary(
         repository, deps.get_data_dir(), body.id))
+
+
+# --- sync ---
+
+@router.post("/sync")
+def sync(body: SyncRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """Start (or join) the sync job of one Drive library: receive and send, or with pullOnly receive only. The CLI
+    follows the job (GET /api/jobs/{id}); its result is job_types.SyncResult. A local library has no job."""
+    hub, connect = _drive_access()
+    library, replication = commands_host.drive_replication(authorization, body.library, hub=hub, connect=connect)
+    if replication is None:
+        return answer({"id": library["id"], "title": library["title"], "jobId": None, "joined": False},
+                      [f"「{library['title']}」はこの PC のライブラリなので、同期しません。"])
+    job_id, joined = sync_jobs.start(replication, library["id"], send=not body.pullOnly,
+                                     timeout=min(max(body.timeout, 1.0), 86400.0))
+    return answer({"id": library["id"], "title": library["title"], "jobId": job_id, "joined": joined})

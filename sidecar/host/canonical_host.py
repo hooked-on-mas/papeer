@@ -316,6 +316,20 @@ class NativeAuthority:
             return [profile for profile in profiles
                     if profile['remote'] is not None or profile['identity']['accountId'] == namespace]
 
+    def provider_request_id(self, authorization, lease_id, scope):
+        """The request id a Drive library of this PC was installed with (what open_installed opens it by), or
+        None when `scope` has no stored Drive profile. For the sidecar's own connection (sidecar/provider/headless.py)."""
+        with self._lock:
+            lease = self._lease(authorization, lease_id)
+            with _existing(lease['path'], False) as db:
+                if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
+                row = db.execute('SELECT request_id,payload FROM canonical_profiles WHERE identity=?',
+                                 (canonical_json([scope['accountId'], scope['libraryId']]),)).fetchone()
+        try:
+            return row[0] if row and row[0] and json.loads(row[1])['remote'] is not None else None
+        except (KeyError, TypeError, ValueError):
+            raise AuthorityError('recovery-required') from None
+
     def admit_read_only(self, authorization, lease_id, library_id):
         """A local or Drive library for reading only (offline and signed out too); never a write.
 

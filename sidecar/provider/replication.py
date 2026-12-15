@@ -101,22 +101,25 @@ class ProviderReplicationOwner:
                 finally:
                     with self._lock: self._state['running'] = False; self._idle.set()
 
-    def sync(self, *, send=True, timeout=600.0):
+    def sync(self, *, send=True, timeout=600.0, should_stop=None, on_pass=None):
         """Passes again and again while one made progress (it read a file for the first time, marked one
         accepted or uploaded one), until a pass makes none or `timeout` seconds are over. A big library is
         received and sent in as many passes as it takes; what a stopped sync saved is not read again.
 
+        `should_stop()` is asked before each pass (a job's cancel); `on_pass(totals)` is called after each one.
         Returns {'passes', 'read', 'applied', 'uploaded', 'pending', 'more', 'complete', 'timedOut', 'stopped'};
         complete means the last pass found nothing left to receive and nothing left to send (send=False: to receive).
         Errors of a pass are raised; a suspended replication ends the sync with `stopped`."""
         deadline = time.monotonic() + timeout
         total = {'passes': 0, 'read': 0, 'applied': 0, 'uploaded': 0, 'pending': 0, 'more': False, 'complete': False, 'timedOut': False, 'stopped': False}
         while True:
+            if should_stop is not None and should_stop(): total['stopped'] = True; return total
             result = self.flush(send=send, deadline=deadline)
             if result is None: total['stopped'] = True; return total
             total['passes'] += 1
             for key in ('read', 'applied', 'uploaded'): total[key] += result.get(key, 0)
             total['pending'], total['more'] = result.get('pending', 0), bool(result.get('more'))
+            if on_pass is not None: on_pass(dict(total))
             if not (result.get('read') or result.get('applied') or result.get('uploaded')):
                 total['timedOut'] = total['more'] and time.monotonic() >= deadline
                 total['complete'] = not total['more'] and (not send or total['pending'] == 0)

@@ -1793,7 +1793,7 @@ export interface components {
              */
             cancelled: boolean;
             /** Result */
-            result: components["schemas"]["TranslateResult"] | components["schemas"]["ArticleResult"] | string | null;
+            result: components["schemas"]["TranslateResult"] | components["schemas"]["ArticleResult"] | components["schemas"]["SyncResult"] | string | null;
             /** Error */
             error: string | null;
         };
@@ -1802,7 +1802,7 @@ export interface components {
          * @description The kinds of background jobs; the names are what the frontend receives.
          * @enum {string}
          */
-        JobKind: "translate" | "article" | "check";
+        JobKind: "translate" | "article" | "check" | "sync";
         /**
          * JobStarted
          * @description The answer of a route that starts a job: follow it with GET /api/jobs/{job_id}.
@@ -2119,6 +2119,37 @@ export interface components {
             api_key: string | null;
             /** Unknown Keys */
             unknown_keys: string[];
+        };
+        /**
+         * SyncResult
+         * @description sync: what one run of a Drive library's sync did (ProviderReplicationOwner.sync).
+         *
+         *     read: files read from Drive for the first time. applied: files accepted. uploaded: files written to Drive.
+         *     pending: records still waiting to be sent. complete: nothing left to receive or send (receive only: to
+         *     receive). timedOut/stopped: it ended at its time limit / because the replication was suspended or the job
+         *     cancelled.
+         */
+        SyncResult: {
+            /** Library */
+            library: string;
+            /** Passes */
+            passes: number;
+            /** Read */
+            read: number;
+            /** Applied */
+            applied: number;
+            /** Uploaded */
+            uploaded: number;
+            /** Pending */
+            pending: number;
+            /** More */
+            more: boolean;
+            /** Complete */
+            complete: boolean;
+            /** Timedout */
+            timedOut: boolean;
+            /** Stopped */
+            stopped: boolean;
         };
         /** TranslateRequest */
         TranslateRequest: {

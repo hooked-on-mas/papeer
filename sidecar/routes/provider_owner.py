@@ -8,6 +8,9 @@ from sidecar.provider.hub import create_native_provider_hub
 from sidecar.host.canonical_host import AuthorityError
 
 router = APIRouter(prefix='/api/edits/provider-owner', dependencies=[Depends(deps.verify_token)])
+# The window's flush goes on, pass after pass, while a pass makes progress (a big library is received in passes
+# of at most 500 files) but for no longer than this; the window asks again every few seconds.
+FLUSH_TIMEOUT = 60.0
 _lock = threading.RLock()
 _hub = None
 _shutdown = False
@@ -284,7 +287,7 @@ def replication_status(body: Replication, context=Depends(owner)):
 def replication_flush(body: Replication, context=Depends(owner)):
     authorization, lease, operation = context
     replication = hub().replication(authorization, lease, operation, body.replicationId)
-    replication.flush(); return replication.snapshot()
+    replication.sync(timeout=FLUSH_TIMEOUT); return replication.snapshot()
 
 
 @router.post('/replication/suspend')

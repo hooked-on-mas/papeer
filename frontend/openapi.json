@@ -9302,6 +9302,9 @@
                 "$ref": "#/components/schemas/ArticleResult"
               },
               {
+                "$ref": "#/components/schemas/SyncResult"
+              },
+              {
                 "type": "string"
               },
               {
@@ -9344,7 +9347,8 @@
         "enum": [
           "translate",
           "article",
-          "check"
+          "check",
+          "sync"
         ],
         "title": "JobKind",
         "description": "The kinds of background jobs; the names are what the frontend receives."
@@ -10085,6 +10089,65 @@
         ],
         "title": "SettingsResponse",
         "description": "GET /api/settings: every field, and what settings.json holds that this version does not know."
+      },
+      "SyncResult": {
+        "properties": {
+          "library": {
+            "type": "string",
+            "title": "Library"
+          },
+          "passes": {
+            "type": "integer",
+            "title": "Passes"
+          },
+          "read": {
+            "type": "integer",
+            "title": "Read"
+          },
+          "applied": {
+            "type": "integer",
+            "title": "Applied"
+          },
+          "uploaded": {
+            "type": "integer",
+            "title": "Uploaded"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "timedOut": {
+            "type": "boolean",
+            "title": "Timedout"
+          },
+          "stopped": {
+            "type": "boolean",
+            "title": "Stopped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "library",
+          "passes",
+          "read",
+          "applied",
+          "uploaded",
+          "pending",
+          "more",
+          "complete",
+          "timedOut",
+          "stopped"
+        ],
+        "title": "SyncResult",
+        "description": "sync: what one run of a Drive library's sync did (ProviderReplicationOwner.sync).\n\nread: files read from Drive for the first time. applied: files accepted. uploaded: files written to Drive.\npending: records still waiting to be sent. complete: nothing left to receive or send (receive only: to\nreceive). timedOut/stopped: it ended at its time limit / because the replication was suspended or the job\ncancelled."
       },
       "TranslateRequest": {
         "properties": {
