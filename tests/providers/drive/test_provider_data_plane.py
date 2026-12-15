@@ -208,6 +208,12 @@ def _receipt_value():
     return {'kind': 'import-receipt', 'batchId': str(uuid.uuid4()), 'peerId': str(uuid.uuid4())}
 
 
+def _dump_without_received(owner):
+    """The whole database but the table of received files, which a pass fills with progress as it reads."""
+    import sqlite3
+    with sqlite3.connect(owner._path) as db: return [line for line in db.iterdump() if 'canonical_provider_received' not in line]
+
+
 def test_pull_cache_reuses_only_body_and_returns_complete_detached_log(context, monkeypatch):
     from papeer.drive.verifier import FIELDS
     host, owner, plan, admit, put, _http = context; admit()
@@ -221,7 +227,7 @@ def test_pull_cache_reuses_only_body_and_returns_complete_detached_log(context, 
     assert storage.pull()['imports'] == expected
     assert trace['bodies'][descriptor_id] > first_freshness, 'warm hits still perform real descriptor media freshness reads'
     assert trace['bodies']['one'] == trace['bodies']['two'] == 1
-    assert len(storage._envelope_cache) == 2
+    assert set(storage._received.load()) == {'one', 'two'}
     returned = storage.pull(); returned['imports'][0]['peerId'] = 'altered-return-only'
     assert storage.pull()['imports'] == expected
     # Direct reads never use the pull cache, including their admission fences.
@@ -242,16 +248,19 @@ def test_pull_cache_changed_complete_header_requires_validated_body(context, mon
 def test_pull_cache_changed_content_preserves_immutable_seen_anchor(context, monkeypatch):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); value = _receipt_value(); put('one', value); storage.pull()
-    seen = deepcopy(storage._seen)
+    seen, saved = deepcopy(storage._seen), storage._received.load()
     put('one', {**value, 'peerId': str(uuid.uuid4())}); http['files']['one']['metadata']['version'] = '9007199254740994'
     with pytest.raises(ValueError, match='immutable-drive-file-changed'): storage.pull()
-    assert storage._envelope_cache == {} and storage._seen == seen and trace['bodies']['one'] == 2
+    # The anchor (also the saved one, which a new process starts from) stays what the first read saw.
+    assert storage._seen == seen and storage._received.load() == saved and trace['bodies']['one'] == 2
+    with pytest.raises(ValueError, match='immutable-drive-file-changed'): host.edit_storage(owner).pull()
 
 
 @pytest.mark.parametrize('damage', ['missing-version', 'invalid-version', 'missing-capabilities', 'denied', 'scope', 'parent', 'duplicate'])
 def test_pull_cache_incomplete_or_denied_list_row_falls_back_without_dropping(context, monkeypatch, damage):
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); value = _receipt_value(); put('one', value); storage.pull()
+    saved = storage._received.load()
     def change(rows):
         rows = deepcopy(rows); row = next(item for item in rows if item['id'] == 'one')
         if damage == 'missing-version': row.pop('version')
@@ -267,59 +276,78 @@ def test_pull_cache_incomplete_or_denied_list_row_falls_back_without_dropping(co
     assert actual and all(item == {'batchId': value['batchId'], 'peerId': value['peerId']} for item in actual)
     assert len(actual) == (2 if damage == 'duplicate' else 1)
     assert trace['bodies']['one'] == (3 if damage == 'duplicate' else 2)
-    assert 'one' not in storage._envelope_cache
+    assert storage._received.load() == saved  # what a damaged list row cannot confirm is neither replaced nor dropped
 
 
-def test_pull_cache_actual_owner_denial_does_not_return_cached_body(context, monkeypatch):
+def test_pull_actual_owner_denial_does_not_return_the_saved_body(context, monkeypatch):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); storage.pull()
     http['files']['one']['metadata']['ownedByMe'] = False
     with pytest.raises(ValueError, match='owner-write-required'): storage.pull()
-    assert storage._envelope_cache == {} and trace['bodies']['one'] == 1
+    assert trace['bodies']['one'] == 1
 
 
-def test_pull_cache_failed_pull_clears_only_cache_then_retry_reads_all(context, monkeypatch):
+def test_pull_failed_pull_keeps_what_it_saved_and_retry_goes_on(context, monkeypatch):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); first, second = _receipt_value(), _receipt_value()
     put('one', first); storage.pull(); seen = deepcopy(storage._seen); references = deepcopy(storage._references)
+    saved = storage._received.load()
     put('two', {**second, 'unexpected': True})
     with pytest.raises(ValueError, match='invalid-edit-envelope'): storage.pull()
-    assert storage._envelope_cache == {} and storage._seen == seen and storage._references == references
+    assert storage._seen == seen and storage._references == references and storage._received.load() == saved
     put('two', second); http['files']['two']['metadata']['version'] = '9007199254740994'
     assert len(storage.pull()['imports']) == 2
-    assert trace['bodies']['one'] == 2 and trace['bodies']['two'] == 2
+    assert trace['bodies']['one'] == 1 and trace['bodies']['two'] == 2  # one was not read again, two had to be
 
 
-def test_pull_cache_cancel_clears_and_renew_retries_without_new_credentials(context, monkeypatch):
+def test_pull_cancel_keeps_the_saved_files_and_renew_goes_on_without_new_credentials(context, monkeypatch):
     from papeer.drive.request_group import ProviderRequestCancelled
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); storage.pull(); seen = deepcopy(storage._seen)
     trace['after_list'] = storage.cancel
     with pytest.raises(ProviderRequestCancelled): storage.pull()
-    assert storage._envelope_cache == {} and storage._seen == seen
+    assert storage._seen == seen and set(storage._received.load()) == {'one'}
     trace['after_list'] = None; storage.renew()
-    assert len(storage.pull()['imports']) == 1 and trace['bodies']['one'] == 2
+    assert len(storage.pull()['imports']) == 1 and trace['bodies']['one'] == 1
     storage.finish()
 
 
-def test_pull_cache_cold_and_disappeared_entries_require_body_again(context, monkeypatch):
+def test_pull_a_new_process_starts_from_the_saved_files_and_forgets_those_that_left_the_folder(context, monkeypatch):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); value = _receipt_value(); put('one', value); storage.pull()
-    assert len(host.edit_storage(owner).pull()['imports']) == 1 and trace['bodies']['one'] == 2
-    saved = http['files'].pop('one'); assert storage.pull()['imports'] == [] and storage._envelope_cache == {}
-    http['files']['one'] = saved; storage.pull(); assert trace['bodies']['one'] == 3
+    assert len(host.edit_storage(owner).pull()['imports']) == 1 and trace['bodies']['one'] == 1  # not read again, still handed over
+    saved = http['files'].pop('one'); assert storage.pull()['imports'] == [] and storage._received.load() == {}
+    http['files']['one'] = saved; storage.pull(); assert trace['bodies']['one'] == 2
 
 
-@pytest.mark.parametrize('budget', ['bytes', 'entries'])
-def test_pull_cache_memory_budget_falls_back_without_truncating_log(context, monkeypatch, budget):
+def test_pull_stops_at_the_file_limit_and_the_next_pass_goes_on(context, monkeypatch):
     from papeer.drive import data_plane
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
-    trace = _cache_http(monkeypatch); put('one', _receipt_value()); put('two', _receipt_value())
-    monkeypatch.setattr(data_plane, 'MAX_ENVELOPE_CACHE_BYTES' if budget == 'bytes' else 'MAX_ENVELOPE_CACHE_ENTRIES', 1)
-    assert len(storage.pull()['imports']) == len(storage.pull()['imports']) == 2
-    assert len(storage._envelope_cache) == (0 if budget == 'bytes' else 1)
-    assert trace['bodies']['two'] == 2
-    assert sum(len(header) + len(raw) for header, raw in storage._envelope_cache.values()) <= data_plane.MAX_ENVELOPE_CACHE_BYTES
+    trace = _cache_http(monkeypatch); values = [_receipt_value() for _ in range(5)]
+    for index, value in enumerate(values): put('file-%d' % index, value)
+    pairs = [{'batchId': value['batchId'], 'peerId': value['peerId']} for value in values]
+    monkeypatch.setattr(data_plane, 'MAX_PULL_FILES', 2)
+    first = storage.pull(); assert (first['read'], first['more'], first['imports']) == (2, True, pairs[:2])
+    storage.acknowledge_pull(first, [], [(p['batchId'], p['peerId']) for p in first['imports']], [])
+    second = storage.pull(); assert (second['read'], second['more'], second['imports']) == (2, True, pairs[2:4])
+    storage.acknowledge_pull(second, [], [(p['batchId'], p['peerId']) for p in second['imports']], [])
+    third = storage.pull(); assert (third['read'], third['more'], third['imports']) == (1, False, pairs[4:])
+    assert all(trace['bodies']['file-%d' % index] == 1 for index in range(5))
+    # An unacknowledged file is handed over again from the saved copy, a file the pass has not got to is not lost.
+    assert storage.pull()['imports'] == pairs[4:] and (storage.pull()['read'], storage.pull()['more']) == (0, False)
+
+
+def test_pull_new_bytes_limit_counts_only_what_was_read_now(context, monkeypatch):
+    from papeer.drive import data_plane
+    host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
+    _cache_http(monkeypatch)
+    for index in range(4): put('file-%d' % index, _receipt_value())
+    size = len(canonical_json(_receipt_value()).encode('utf8'))
+    monkeypatch.setattr(data_plane, 'MAX_PULL_BYTES', size * 2 + 10)
+    seen = []
+    for _ in range(3):  # two new files fit each time; those saved before are handed over without counting
+        incoming = storage.pull(); seen.append((incoming['read'], incoming['more'], len(incoming['imports'])))
+    assert seen == [(2, True, 2), (2, False, 4), (0, False, 4)]
 
 
 @pytest.mark.parametrize('revocation', ['descriptor-version', 'folder-permission'])
@@ -328,7 +356,7 @@ def test_pull_cache_all_hits_still_fail_outer_post_freshness(context, monkeypatc
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); storage.pull()
     descriptor_id = plan['descriptor']['id']
     descriptor_reads = trace['bodies'][descriptor_id]
-    cache_before = deepcopy(storage._envelope_cache); seen_before = deepcopy(storage._seen)
+    saved_before = storage._received.load(); seen_before = deepcopy(storage._seen)
     at_list = {}
     def revoke_after_fresh_list():
         at_list['descriptorReads'] = trace['bodies'][descriptor_id]
@@ -343,9 +371,8 @@ def test_pull_cache_all_hits_still_fail_outer_post_freshness(context, monkeypatc
     trace['after_list'] = revoke_after_fresh_list
     with pytest.raises((AuthorityError, ValueError), match='descriptor-changed|owner-write-required'):
         storage.pull()
-    assert cache_before and storage._envelope_cache == {}
-    assert storage._seen == seen_before
-    assert trace['bodies']['one'] == 1, 'the failed second pull used an envelope cache hit'
+    assert saved_before and storage._seen == seen_before
+    assert trace['bodies']['one'] == 1, 'the failed second pull used a saved file'
     assert trace['bodies'][descriptor_id] > descriptor_reads, 'fresh pre-check still fetched actual descriptor bytes'
     if revocation == 'descriptor-version':
         assert trace['bodies'][descriptor_id] > at_list['descriptorReads'], 'post-check fetched changed descriptor bytes'
@@ -354,10 +381,9 @@ def test_pull_cache_all_hits_still_fail_outer_post_freshness(context, monkeypatc
 
 @pytest.mark.parametrize('revocation', ['descriptor-version', 'folder-permission'])
 def test_cold_pull_misses_reject_remote_revocation_before_return(context, monkeypatch, revocation):
-    import sqlite3
     host, owner, plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); put('two', _receipt_value())
-    with sqlite3.connect(owner._path) as db: before = list(db.iterdump())
+    before = _dump_without_received(owner)
     def revoke(file_id):
         if file_id != 'one': return
         if revocation == 'descriptor-version': http['files'][plan['descriptor']['id']]['metadata']['version'] = '8'
@@ -366,29 +392,26 @@ def test_cold_pull_misses_reject_remote_revocation_before_return(context, monkey
     with pytest.raises((AuthorityError, ValueError), match='descriptor-changed|owner-write-required'):
         storage.pull()
     # Batch freshness detects remote revocation at the outer post-check: individually
-    # authorized later GETs may finish, but no result/cache or Core write escapes.
+    # authorized later GETs may finish, but no result or Core write escapes (the saved files are progress only).
     assert trace['bodies']['one'] == trace['bodies']['two'] == 1
-    assert storage._envelope_cache == {}
-    with sqlite3.connect(owner._path) as db: assert list(db.iterdump()) == before
+    assert _dump_without_received(owner) == before
     with pytest.raises((AuthorityError, ValueError)): storage.pull()
 
 
 @pytest.mark.parametrize('loss', ['lease', 'group'])
 def test_cold_pull_misses_reject_local_lease_loss_or_group_cancel(context, monkeypatch, loss):
-    import sqlite3
     from papeer.drive.request_group import ProviderRequestCancelled
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); put('two', _receipt_value())
-    with sqlite3.connect(owner._path) as db: before = list(db.iterdump())
+    before = _dump_without_received(owner)
     def cancel(file_id):
         if file_id != 'one': return
         if loss == 'group': storage.cancel()
         else: owner._registry.release(owner._authorization, owner._lease_id)
     trace['after_body'] = cancel
     with pytest.raises((AuthorityError, ValueError, ProviderRequestCancelled)): storage.pull()
-    assert storage._envelope_cache == {}
     if loss == 'group': assert 'two' not in trace['bodies']
-    with sqlite3.connect(owner._path) as db: assert list(db.iterdump()) == before
+    assert _dump_without_received(owner) == before
 
 
 def test_direct_json_read_keeps_fresh_guard_before_body(context, monkeypatch):
@@ -412,7 +435,7 @@ def test_incremental_pull_only_after_identity_bound_ack_and_dataset_remains_full
     storage.acknowledge_pull(second, [], [pair], [])
     assert storage.pull()['imports'] == []
     assert storage.pull(True)['imports'] == first['imports']
-    assert host.edit_storage(owner).pull()['imports'] == first['imports']
+    assert host.edit_storage(owner).pull()['imports'] == []  # the acknowledgement is saved: a new process does not hand it over again
 
 
 def test_incremental_pull_cancel_renew_and_unknown_header_replay(context, monkeypatch):
@@ -424,7 +447,7 @@ def test_incremental_pull_cancel_renew_and_unknown_header_replay(context, monkey
         storage.cancel()
         from papeer.drive.request_group import ProviderRequestCancelled
         with pytest.raises(ProviderRequestCancelled): storage.acknowledge_pull(first, [], [pair], [])
-        storage.renew(); assert storage.pull()['imports'] == [{'batchId': pair[0], 'peerId': pair[1]}]
+        storage.renew(); assert storage.pull()['imports'] == []  # what the repository accepted before the cancel stays accepted
         # Damage LIST only: GET continues to validate actual full metadata.
         trace = _cache_http(monkeypatch)
         def missing_version(rows):
@@ -448,18 +471,16 @@ def test_incremental_pull_unhandled_import_and_ack_failure_replay(context):
     with pytest.raises(AuthorityError): storage.pull()
 
 
-def test_incremental_pull_eviction_replays_and_revocation_still_denies(context, monkeypatch):
-    import papeer.drive.data_plane as plane
+def test_incremental_pull_saved_acknowledgement_is_progress_and_revocation_still_denies(context):
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
-    one, two = _receipt_value(), _receipt_value(); put('incremental-cap-one', one)
+    one, two = _receipt_value(), _receipt_value(); put('incremental-saved-one', one)
     first = storage.pull(); pair = (one['batchId'], one['peerId']); storage.acknowledge_pull(first, [], [pair], [])
-    assert storage.pull()['imports'] == []
-    monkeypatch.setattr(plane, 'MAX_ENVELOPE_CACHE_ENTRIES', 0)
-    assert storage.pull()['imports'] == [{'batchId': pair[0], 'peerId': pair[1]}]
-    put('incremental-cap-two', two)
-    assert len(storage.pull()['imports']) == 2
-    owner.invalidate()
-    with pytest.raises(AuthorityError): storage.pull()
+    cold = host.edit_storage(owner)
+    assert cold.pull()['imports'] == []
+    put('incremental-saved-two', two)
+    assert cold.pull()['imports'] == [{'batchId': two['batchId'], 'peerId': two['peerId']}]
+    owner.invalidate()  # a saved file is not a permission: the revoked owner is denied before anything is returned
+    with pytest.raises(AuthorityError): cold.pull()
 
 
 def test_incremental_pull_ack_failure_does_not_consume_delivery(context, monkeypatch):
@@ -552,6 +573,7 @@ def test_actual_sync_resource_ack_preserves_bytes_and_validates_duplicate_metada
     finally:
         del http['files']['incremental-resource-conflict']
     assert repository.read_resource(resource_id) == {'metadata': metadata, 'bytes': body}
-    # Failed pull clears the cache: the original must be replayed, not lost.
-    assert storage.pull()['resources'] == [metadata]
+    # The failed pull lost nothing: the repository holds the resource, and its blob id is still known from the saved file.
+    assert storage.pull()['resources'] == []
     assert storage.download_resource(metadata) == {'metadata': metadata, 'bytes': body}
+    assert host.edit_storage(owner).pull()['resources'] == []

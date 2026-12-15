@@ -16,6 +16,7 @@ from papeer.store.edits.dataset_control import assert_dataset_control_plan, asse
 from papeer.store.edits.datasets import assert_dataset_checkpoint
 from papeer.store.edits.provider_binding_decision import assert_live_provider_binding, assert_provider_plan
 from papeer.store.edits.provider_descriptor_bytes import read_provider_descriptor_bytes
+from papeer.store.provider import received
 
 
 def upgrade_provider_metadata(db):
@@ -25,6 +26,7 @@ def upgrade_provider_metadata(db):
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_artifacts (owner TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_resource_bytes (owner TEXT NOT NULL, request_id TEXT NOT NULL, resource_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(owner,request_id,resource_id))')
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_acknowledgements (owner TEXT NOT NULL, request_id TEXT NOT NULL, PRIMARY KEY(owner,request_id))')
+    db.execute(received.CREATE)
     assert_provider_schema(db)
 
 
@@ -40,6 +42,9 @@ def assert_provider_schema(db):
         info = db.execute('PRAGMA table_info("' + table + '")').fetchall()
         primary = tuple(row[1] for row in sorted((row for row in info if row[5]), key=lambda row: row[5]))
         if tuple(row[1] for row in info) != columns or primary != key: reject('provider-schema-invalid')
+    # Added later than the five above: a library from before it has no such table until the next connect
+    # upgrades it, and it must still open offline, so it is checked only when present.
+    received.assert_received_schema(db)
 
 
 def _identity(scope):

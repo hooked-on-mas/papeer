@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 
 from papeer.drive.edit_drive import DriveEditStorage, scope_namespace
 from papeer.store.model import canonical_json
@@ -16,14 +17,18 @@ from papeer.store.contracts import validate_repositorycheckpoint
 from papeer.store.edits.records import assert_edit_record
 from papeer.store.edits.datasets import assert_dataset_manifest, assert_dataset_checkpoint, checkpoint_hash
 from papeer.store.edits.resources import assert_resource_metadata
+from papeer.store.provider import received
 from papeer.drive.transport import DriveProviderHttpError, _id
 from papeer.drive.verifier import FIELDS, _validated_metadata
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_RESOURCE_BYTES = 128 * 1024 * 1024
+# One pass reads at most this many bytes / files it has not read before (what an earlier pass saved is not
+# counted); the rest is left for the next pass. A read of the whole folder (dataset) has no state to continue from.
 MAX_PULL_BYTES = 128 * 1024 * 1024
-MAX_ENVELOPE_CACHE_BYTES = 16 * 1024 * 1024
-MAX_ENVELOPE_CACHE_ENTRIES = 1000
+MAX_PULL_FILES = 500
+# A pass hands over resource descriptors first: a record may only be received once the resources it names are.
+_PULL_ORDER = {'resource': 0, 'dataset-manifest': 1, 'repository-checkpoint': 1, 'edit-record': 2, 'import-receipt': 3}
 _UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
 
@@ -74,11 +79,12 @@ class _ProviderDriveStorage(DriveEditStorage):
         if type(owner) is not ProviderOperationOwner: raise ValueError('provider-owner-required')
         self._host, self._owner, self._writable = host, owner, writable
         self._io_lock = threading.Lock(); self._io_group = None; self._active_groups = set(); self._io_cancelled = False
+        # _seen: file id -> SHA-256 of its normalized envelope, the immutable-file anchor (a writable storage also
+        # starts from the digests it saved). _references: resource id -> descriptor and blob ids, rebuilt by every pass.
         self._seen, self._uploads, self._references = {}, {}, {}
-        self._envelope_cache = {}
-        self._applied = {}
         self._delivery = None
         self._delivery_generation = 0
+        self._received = None
         with self.pass_scope(), owner.provider_guard(host):
             if not writable: owner.verify_fresh()
             descriptor, evidence = owner.descriptor(), owner.live_evidence()
@@ -86,12 +92,14 @@ class _ProviderDriveStorage(DriveEditStorage):
             self._scope = deepcopy(descriptor['scope']); self.namespace = scope_namespace(self._scope)
             self.folder_id = _id(evidence['folderId'])
             if writable and owner.assert_admitted() != self._scope: raise ValueError('provider-admission-required')
+            if writable:
+                from sidecar.provider.received_state import ReceivedState
+                self._received = ReceivedState(owner, self._scope, self.folder_id)
 
     def cancel(self):
         with self._io_lock:
             self._io_cancelled = True
-            self._envelope_cache = {}
-            self._applied = {}; self._delivery = None; self._delivery_generation += 1
+            self._delivery = None; self._delivery_generation += 1
             groups = set(self._active_groups)
             if self._io_group is not None: groups.add(self._io_group)
         for group in groups: group.cancel()
@@ -176,8 +184,9 @@ class _ProviderDriveStorage(DriveEditStorage):
         self._seen[file_id] = digest
         return deepcopy(value), after
 
-    def _cache_header(self, value, file_id):
-        """Pure eligibility check; incomplete/denied list data uses the GET path."""
+    def _stable_header(self, value, file_id):
+        """The canonical text of a complete, allowed header of this folder, else None (a row we cannot
+        compare is read again every time). Pure eligibility check; incomplete/denied list data uses the GET path."""
         try:
             header = _validated_metadata(value, file_id)
             required = {'id', 'name', 'mimeType', 'version', 'size', 'ownedByMe', 'trashed', 'capabilities', 'properties', 'parents'}
@@ -188,9 +197,21 @@ class _ProviderDriveStorage(DriveEditStorage):
                     or header['mimeType'] != 'application/json' or not isinstance(header['size'], str)
                     or not re.fullmatch(r'[0-9]+', header['size']) or not 1 <= int(header['size']) <= MAX_JSON_BYTES):
                 return None
-            return canonical_json(header).encode('utf8')
+            return canonical_json(header)
         except (ValueError, TypeError, KeyError):
             return None
+
+    def _stored_value(self, row):
+        """The envelope a saved row carries, checked again (it is progress, not permission), else None."""
+        body = row['body']
+        if body is None: return None
+        try:
+            raw = body.encode('utf8')
+            if hashlib.sha256(raw).hexdigest() != row['digest']: return None
+            value = _envelope(_json(raw), self._scope)
+        except (ValueError, UnicodeError):
+            return None
+        return value if value['kind'] == row['kind'] else None
 
     def read_resource(self, metadata, blob_id):
         assert_resource_metadata(metadata)
@@ -250,12 +271,50 @@ class _ProviderDriveStorage(DriveEditStorage):
                                 {'papeer': 'edits-resource-v1', 'sha256': metadata['sha256']}, retained_blob_id)
             self.upload_json(metadata['id'], {'kind': 'resource', 'metadata': metadata, 'blobId': blob_id}, retained_descriptor_id)
 
-    def pull(self, dataset=False):
-        result = {'edits': [], 'imports': [], 'resources': [], 'checkpoints': [], 'manifests': []}
-        resources, all_resources, total, cache_bytes, candidate, physical = {}, {}, 0, 0, {}, {}
+    def pull(self, dataset=False, *, send=True, deadline=None):
+        """List the folder and hand over what the repository has not accepted yet.
+
+        A dataset read (join, activation) reads every file and keeps nothing. A normal pass of a writable
+        storage keeps what it reads in library.sqlite3 file by file, reads only files whose listed header is
+        new or changed, and stops when it has read MAX_PULL_FILES / MAX_PULL_BYTES new data or `deadline`
+        (time.monotonic) is over: the result then has `more` set and the next pass goes on. With
+        send=False (receive only) a file accepted by an earlier receive-only pass is not handed over again.
+        """
+        incremental = bool(self._writable and not dataset)
+        result: dict = {'edits': [], 'imports': [], 'resources': [], 'checkpoints': [], 'manifests': []}
+        resources, all_resources, delivered = {}, {}, {}
+        total = new_bytes = new_files = 0
+        more, listed_ids = False, set()
         with self._io_lock:
             self._delivery_generation += 1; generation = self._delivery_generation
             self._delivery = None
+
+        def take(value, file_id, header, deliver):
+            """Fold one envelope into the pass; `header` is what a later acknowledgement must still find saved."""
+            kind = value['kind']
+            if kind == 'edit-record':
+                if deliver:
+                    result['edits'].append(value['record'])
+                    if header is not None: delivered[file_id] = (header, ('edit', value['record']['batch']['id']))
+            elif kind == 'import-receipt':
+                if deliver:
+                    result['imports'].append({key: value[key] for key in ['batchId', 'peerId']})
+                    if header is not None: delivered[file_id] = (header, ('import', (value['batchId'], value['peerId'])))
+            elif kind == 'resource':
+                metadata = value['metadata']; old = all_resources.get(metadata['id'])
+                if old is not None and old != metadata: raise ValueError('resource-id-reused')
+                all_resources[metadata['id']] = metadata
+                if deliver:
+                    resources[metadata['id']] = metadata
+                    if header is not None: delivered[file_id] = (header, ('resource', metadata['id']))
+                entry = self._references.setdefault(metadata['id'], {'metadata': metadata, 'blobIds': []})
+                if entry['metadata'] != metadata: raise ValueError('resource-id-reused')
+                if value['blobId'] not in entry['blobIds']: entry['blobIds'].append(value['blobId'])
+            elif dataset: result['manifests' if kind == 'dataset-manifest' else 'checkpoints'].append(value['manifest' if kind == 'dataset-manifest' else 'checkpoint'])
+
+        def settled(applied):
+            return applied == received.APPLIED_YES or (applied == received.APPLIED_RECEIPT_OWED and not send)
+
         try:
             with self._guard():
                 # File.version changes on every server change (Drive v3 File).
@@ -265,65 +324,84 @@ class _ProviderDriveStorage(DriveEditStorage):
                 for row in files:
                     file_id = row.get('id') if isinstance(row, dict) else None
                     if isinstance(file_id, str): counts[file_id] = counts.get(file_id, 0) + 1
-                with self._io_lock:
-                    previous = dict(self._envelope_cache); applied = dict(self._applied)
+                known = {}
+                if incremental:
+                    files = sorted(files, key=self._pull_order)
+                    known = self._saved().load()
+                    for file_id, saved in known.items(): self._seen.setdefault(file_id, saved['digest'])
                 for file in files:
-                    file_id = _id(file['id'])
-                    listed = self._cache_header(file, file_id) if counts[file_id] == 1 else None
-                    cached = previous.get(file_id)
-                    if listed is not None and cached is not None and cached[0] == listed:
-                        header, raw = cached
-                        value = _json(raw)
-                    else:
-                        value, after = self._read_json_in_pull_guard(file_id)
-                        raw = canonical_json(value).encode('utf8')
-                        header = self._cache_header(after, file_id)
-                        # A list/GET race may be valid for this pull, but not cacheable.
-                        if header != listed: header = None
-                    total += len(raw)
-                    if total > MAX_PULL_BYTES: raise ValueError('drive-pull-budget')
-                    if header is not None and file_id not in candidate:
-                        size = len(header) + len(raw)
-                        if len(candidate) < MAX_ENVELOPE_CACHE_ENTRIES and cache_bytes + size <= MAX_ENVELOPE_CACHE_BYTES:
-                            candidate[file_id] = (header, raw); cache_bytes += size
-                    kind = value['kind']
-                    entry = candidate.get(file_id)
-                    skip = bool(self._writable and not dataset and entry is not None and applied.get(file_id) == entry)
-                    if kind == 'edit-record':
-                        physical[file_id] = ('edit', value['record']['batch']['id'])
-                        if not skip: result['edits'].append(value['record'])
-                    elif kind == 'import-receipt':
-                        physical[file_id] = ('import', (value['batchId'], value['peerId']))
-                        if not skip: result['imports'].append({key: value[key] for key in ['batchId', 'peerId']})
-                    elif kind == 'resource':
-                        metadata = value['metadata']; old = all_resources.get(metadata['id'])
-                        if old is not None and old != metadata: raise ValueError('resource-id-reused')
-                        all_resources[metadata['id']] = metadata
-                        physical[file_id] = ('resource', metadata['id'])
-                        if not skip: resources[metadata['id']] = metadata
-                        entry = self._references.setdefault(metadata['id'], {'metadata': metadata, 'blobIds': []})
-                        if entry['metadata'] != metadata: raise ValueError('resource-id-reused')
-                        if value['blobId'] not in entry['blobIds']: entry['blobIds'].append(value['blobId'])
-                    elif dataset: result['manifests' if kind == 'dataset-manifest' else 'checkpoints'].append(value['manifest' if kind == 'dataset-manifest' else 'checkpoint'])
+                    file_id = _id(file['id']); listed_ids.add(file_id)
+                    if not incremental:
+                        value, _after = self._read_json_in_pull_guard(file_id)
+                        total += len(canonical_json(value).encode('utf8'))
+                        if total > MAX_PULL_BYTES: raise ValueError('drive-pull-budget')
+                        take(value, file_id, None, True)
+                        continue
+                    listed = self._stable_header(file, file_id) if counts[file_id] == 1 else None
+                    saved = known.get(file_id)
+                    if listed is not None and saved is not None and saved['header'] == listed:
+                        done = settled(saved['applied'])
+                        if done and saved['kind'] != 'resource': continue  # nothing to hand over, nothing to remember
+                        value = self._stored_value(saved)
+                        if value is not None:
+                            take(value, file_id, listed, not done); continue
+                        # The saved body is missing or damaged: read the file again.
+                    size = file.get('size') if isinstance(file.get('size'), str) and file['size'].isdigit() else '0'
+                    if (more or new_files >= MAX_PULL_FILES or new_bytes + int(size) > MAX_PULL_BYTES
+                            or (deadline is not None and time.monotonic() >= deadline)):
+                        more = True; continue
+                    value, after = self._read_json_in_pull_guard(file_id)
+                    canonical = canonical_json(value)
+                    new_bytes += len(canonical.encode('utf8')); new_files += 1
+                    stable = self._stable_header(after, file_id)
+                    # A list/GET race may be valid for this pass, but not saved (nor acknowledged).
+                    if stable is not None and stable == listed:
+                        digest = hashlib.sha256(canonical.encode('utf8')).hexdigest()
+                        # The same content under a newer header (Drive bumps `version` after an upload) is still accepted.
+                        applied = saved['applied'] if saved is not None and saved['digest'] == digest else received.APPLIED_NO
+                        # Manifests and checkpoints are only read by a dataset read: nothing to hand over here.
+                        if value['kind'] in ('dataset-manifest', 'repository-checkpoint'): applied = received.APPLIED_YES
+                        keep = not (applied == received.APPLIED_YES and value['kind'] != 'resource')
+                        self._saved().put(file_id, value['kind'], stable, digest, applied, canonical if keep else None)
+                        take(value, file_id, stable, not settled(applied))
+                    else: take(value, file_id, None, True)
+                    self.progress()
                 result['resources'] = list(resources.values())
             # Publish only after the outer admission/credential post-check succeeds.
+            if incremental: self._saved().prune(listed_ids)
             with self._io_lock:
                 if self._io_cancelled:
                     from papeer.drive.request_group import ProviderRequestCancelled
                     raise ProviderRequestCancelled('provider-io-cancelled')
                 if generation != self._delivery_generation: raise ValueError('provider-delivery-stale')
-                self._envelope_cache = candidate
-                self._applied = {key: value for key, value in self._applied.items() if candidate.get(key) == value}
                 returned = deepcopy(result)
-                if self._writable and not dataset:
-                    self._delivery = (returned, generation, {key: (candidate[key], logical) for key, logical in physical.items() if key in candidate})
+                if incremental:
+                    returned['read'] = new_files; returned['more'] = more
+                    self._delivery = (returned, generation, delivered)
             return returned
         except BaseException:
-            with self._io_lock:
-                self._envelope_cache = {}; self._applied = {}; self._delivery = None
+            with self._io_lock: self._delivery = None
             raise
 
-    def acknowledge_pull(self, incoming, edits, imports, resources):
+    @staticmethod
+    def _pull_order(file):
+        properties = file.get('properties') if isinstance(file, dict) else None
+        kind = properties.get('editKind') if isinstance(properties, dict) else None
+        return _PULL_ORDER.get(kind, 4) if isinstance(kind, str) else 4
+
+    def _saved(self):
+        if self._received is None: raise ValueError('provider-read-only')
+        return self._received
+
+    def progress(self):
+        """A file or a step of the pass is done: the no-progress time limit counts from now."""
+        group = self._host._request_group()
+        if group is not None: group.progress()
+
+    def acknowledge_pull(self, incoming, edits, imports, resources, *, send=True):
+        """The repository accepted `edits`, `imports` and `resources` (logical ids) of this delivery: save that.
+        With send=False an accepted edit is only half done: its import receipt is still owed to the peers.
+        Returns how many files were marked."""
         # Identity and generation tie a successful Core result to one validated pull.
         with self._guard():
             with self._io_lock:
@@ -331,13 +409,15 @@ class _ProviderDriveStorage(DriveEditStorage):
                 if self._io_cancelled or not delivery or delivery[0] is not incoming or delivery[1] != self._delivery_generation:
                     raise ValueError('provider-delivery-stale')
             self._owner.assert_current()
+        allowed = {'edit': set(edits), 'import': set(imports), 'resource': set(resources)}
+        marks = [(file_id, header, received.APPLIED_RECEIPT_OWED if (not send and kind == 'edit') else received.APPLIED_YES)
+                 for file_id, (header, (kind, logical)) in delivery[2].items() if logical in allowed[kind]]
+        changed = self._saved().mark(marks)
         with self._io_lock:
             if self._io_cancelled or self._delivery is not delivery or delivery[1] != self._delivery_generation:
                 raise ValueError('provider-delivery-stale')
-            allowed = {'edit': set(edits), 'import': set(imports), 'resource': set(resources)}
-            for key, (entry, (kind, logical)) in delivery[2].items():
-                if logical in allowed[kind] and self._envelope_cache.get(key) == entry: self._applied[key] = entry
             self._delivery = None
+        return changed
 
     def download_resource(self, metadata):
         entry = self._references.get(metadata['id'])
