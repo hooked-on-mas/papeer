@@ -1,3 +1,5 @@
+> **廃止。実行しないこと。** ソースから `tools/migrate_legacy_data.py` を動かすと開発用の `%LOCALAPPDATA%\PapeerDev` を見るため、手順中のバックアップは実データを保存しません（移行は [構成の整理](../restructure-cli.md) の §5 で行います）。
+
 # M4 データ移行・バックアップ／復元手順（1枚版）
 
 旧 PC 版のデータ（`%LOCALAPPDATA%\Papeer` 等）は**一切書き換えずに読み取り専用で変換**し、新形式（`%LOCALAPPDATA%\.Papeer-shared-app\content.sqlite3`）へ取り込みます。失敗時はバックアップからそのまま旧環境へ戻せます。
