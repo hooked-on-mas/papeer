@@ -19,6 +19,7 @@
 ## 記録
 
 ### 2026-12-15
+- 構成の整理 Stage 3a 前半（画面は変更なし）：CLI 用の `/api/commands/*`（読み取りと検索）と `papeer/commands`、書き込みの土台（`commit_built`・`publish_built`、読み取り専用の許可、ウィンドウが開いている Drive ライブラリの許可の借用）を追加。書き込みコマンドと CLI 本体はこれから。
 - 構成の整理 Stage 2（移動と改名だけ）：`papeer/core`・`papeer/providers` を `infra`・`store`・`drive`・`ai`（`backends`）・`assets`・`pdf` に分け、sidecar は `host/canonical_host.py` と `routes/bootstrap.py` に。互換用の旧モジュールは置いていない。
 - 構成の整理 Stage 1d・1e：旧ライブラリ・旧同期・旧移行のモジュール、`/api/edits/drive/*`、画面が使っていなかった `/ws/events`、旧ツールとそのテストを削除し、README などの旧機能の説明を削った。残す機能のテストは `tests/_papers.py`（AI キャッシュを使う小さな準備役）に載せ替え。
 - 構成の整理 Stage 1a（docs のみ）・1b・1c：到達不能なコードを削除し、sidecar の旧ルートと CLI の旧コマンドを外して、残すコードが旧モジュールを import しない状態にした（旧モジュール本体の削除は 1d）。CLI は status・job・server stop・setup-path だけ。

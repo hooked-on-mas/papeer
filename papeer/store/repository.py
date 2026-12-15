@@ -535,6 +535,51 @@ class SqliteEditRepository:
         edits = self._edits(db, target_id)
         return EditGraph({"version": 1, "libraryId": self.scope["libraryId"], "root": root, "batches": [edit["batch"] for edit in edits]}), edits
 
+    def _current(self, db, target_id):
+        """(heads, the state at each head) of one target; the states are frozen (deepcopy before changing)."""
+        graph, _ = self._graph(db, target_id)
+        heads = graph.view["heads"]
+        return heads, [graph.states[head] for head in heads]
+
+    def read_current(self, target_ids):
+        """{target: (heads, states)} of several targets in one read. A target without content is left out."""
+        with self._transaction('read') as db:
+            found = {target: self._current(db, target) for target in target_ids if self._root(db, target) is not None}
+        self.authority.assert_current()
+        return found
+
+    def commit_built(self, target_id, build):
+        """Read, build and save one batch on `target_id` in a single write transaction.
+
+        build(current) returns the batch, or None to write nothing; current(id) gives (heads, states) of any
+        target as of this transaction (ValueError "missing-target" without content). Unlike commit(), a refusal
+        is raised (the transaction is rolled back), so what build raises reaches the caller. build runs while
+        the database is locked: no network and nothing slow in it (store resources before).
+        """
+        with self._transaction('commit') as db:
+            self._access(db, 'edit')
+            batch = build(lambda target: self._current(db, target))
+            if batch is None:
+                return None
+            assert_edit_record({"batch": batch})
+            if batch["libraryId"] != self.scope["libraryId"] or batch["targetId"] != target_id:
+                reject("batch-scope")
+            return self._commit_in(db, batch)
+
+    def publish_built(self, build):
+        """commit_built() for a publication: a new item and its library batch (build as above)."""
+        with self._transaction('publish') as db:
+            self._access(db, 'edit')
+            publication = build(lambda target: self._current(db, target))
+            if publication is None:
+                return None
+            publication_item(publication)
+            batch = publication["libraryBatch"]
+            if batch["libraryId"] != self.scope["libraryId"]:
+                reject("batch-scope")
+            assert_edit_record({"batch": batch, "publication": publication})
+            return self._publish_in(db, publication)
+
     def initialize(self, root):
         assert_snapshot(root)
         with self._transaction('initialize') as db:
@@ -606,31 +651,36 @@ class SqliteEditRepository:
             assert_edit_record({"batch": batch, "publication": publication, **({"history": history} if history is not None else {})})
             with self._transaction('publish') as db:
                 self._access(db, 'edit')
-                edits = self._edits(db)
-                old = next((edit for edit in edits if edit["batch"]["id"] == batch["id"]), None)
-                if old:
-                    if old.get("publication") != publication:
-                        reject("publication-id-reused")
-                    if history is not None and old.get("history") != history:
-                        reject("history-id-reused")
-                    return {"status": "durable", "receipt": old["receipt"]}
-                if any("publication" in edit and publication_item(edit["publication"])["id"] == item["id"] for edit in edits):
-                    reject("publication-item-reused")
-                graph, _ = self._graph(db, batch["targetId"])
-                parent = graph.states.get(batch["parents"][0])
-                if not parent or parent["kind"] != "library" or any(value["id"] == item["id"] for value in parent["items"]):
-                    reject("publication-item-exists")
-                if self._root(db, item["id"]) is not None:
-                    reject("publication-content-exists")
-                resource = self._resource(db, item["resourceId"]) if item.get("resourceId") else None
-                if item["kind"] == "pdf" and (not resource or resource["mediaType"] != "application/pdf"):
-                    reject("publication-pdf-required")
-                if publication.get("content"):
-                    root = publication["content"]
-                    self._install_root(db, root)
-                return self._commit_in(db, batch, history, publication)
+                return self._publish_in(db, publication, history)
         except (ValueError, sqlite3.Error) as exc:
             return {"status": "aborted", "reason": str(exc)}
+
+    def _publish_in(self, db, publication, history=None):
+        item = publication_item(publication)
+        batch = publication["libraryBatch"]
+        edits = self._edits(db)
+        old = next((edit for edit in edits if edit["batch"]["id"] == batch["id"]), None)
+        if old:
+            if old.get("publication") != publication:
+                reject("publication-id-reused")
+            if history is not None and old.get("history") != history:
+                reject("history-id-reused")
+            return {"status": "durable", "receipt": old["receipt"]}
+        if any("publication" in edit and publication_item(edit["publication"])["id"] == item["id"] for edit in edits):
+            reject("publication-item-reused")
+        graph, _ = self._graph(db, batch["targetId"])
+        parent = graph.states.get(batch["parents"][0])
+        if not parent or parent["kind"] != "library" or any(value["id"] == item["id"] for value in parent["items"]):
+            reject("publication-item-exists")
+        if self._root(db, item["id"]) is not None:
+            reject("publication-content-exists")
+        resource = self._resource(db, item["resourceId"]) if item.get("resourceId") else None
+        if item["kind"] == "pdf" and (not resource or resource["mediaType"] != "application/pdf"):
+            reject("publication-pdf-required")
+        if publication.get("content"):
+            root = publication["content"]
+            self._install_root(db, root)
+        return self._commit_in(db, batch, history, publication)
 
     def commit(self, batch, history=None):
         try:

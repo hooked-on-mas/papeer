@@ -72,6 +72,12 @@ def hub():
         return _hub
 
 
+def current_hub():
+    """The hub the window has made, or None; never creates one (the sidecar's own commands borrow from it)."""
+    with _lock:
+        return None if _shutdown else _hub
+
+
 def start_lifetime():
     global _shutdown, _closing
     with _lock:

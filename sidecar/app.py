@@ -23,7 +23,7 @@ from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
-from sidecar.routes import ai, bootstrap, edits, provider_owner, settings, system
+from sidecar.routes import ai, bootstrap, commands, edits, provider_owner, settings, system
 from sidecar.host.canonical_host import AuthorityError
 from sidecar.edit_schema import add_edit_schemas
 
@@ -58,7 +58,8 @@ async def canonical_authority_error(request: Request, error: AuthorityError):
     return JSONResponse(status_code=403, content={'detail':'canonical-authority-denied'}, headers={'Cache-Control':'no-store'})
 
 class CanonicalNoStore:
-    """Cache-Control: no-store on every answer under /api/edits/ (edit data, leases, previews).
+    """Cache-Control: no-store on every answer under /api/edits/ (edit data, leases, previews) and
+    /api/commands/ (the library's content).
 
     A plain ASGI middleware, not @app.middleware("http"): BaseHTTPMiddleware wraps receive so that
     request.is_disconnected() never sees the client leave, and the Notebook preview would keep reading
@@ -70,7 +71,7 @@ class CanonicalNoStore:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope.get("path", "").startswith("/api/edits/"):
+        if scope["type"] != "http" or not scope.get("path", "").startswith(("/api/edits/", "/api/commands/")):
             await self.app(scope, receive, send)
             return
 
@@ -122,7 +123,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (edits, bootstrap, provider_owner, system, settings, ai):
+for module in (edits, bootstrap, provider_owner, system, settings, ai, commands):
     app.include_router(module.router)
 app.include_router(system.public)
 

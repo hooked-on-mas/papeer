@@ -78,6 +78,10 @@ def expected_response(exc: Exception) -> JSONResponse | None:
         content = {"detail": exc.message}
         if exc.code:
             content["code"] = exc.code
+        # What a command's failure adds for the CLI (papeer/commands/errors.CommandError).
+        for name in ("hint", "details"):
+            if getattr(exc, name, None):
+                content[name] = getattr(exc, name)
         return JSONResponse(status_code=exc.status_code, content=content)
     if user_value_error(exc):
         return JSONResponse(status_code=400, content={"detail": str(exc)})

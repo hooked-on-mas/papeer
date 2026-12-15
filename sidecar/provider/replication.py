@@ -20,6 +20,7 @@ class ProviderReplicationOwner:
         scope = owner.assert_admitted()
         if scope != proof['scope']: raise AuthorityError('provider-admission-invalid')
         self._owner, self._scope, self._peer = owner, scope, proof['peer']['peerId']
+        self._lease_id, self._admission_id = lease, admission_id
         self._repository = SqliteEditRepository(SyncAuthority(registry, authorization, lease, admission_id, owner, scope), scope)
         self._storage = host.edit_storage(owner)
         self._transfer_ids = TransferIds(owner, host)
@@ -33,6 +34,17 @@ class ProviderReplicationOwner:
 
     def snapshot(self):
         with self._lock: return dict(self._state)
+
+    def borrow(self):
+        """(lease id, admission id) for a local write beside this replication's passes; None while suspended.
+
+        The Drive permission is verified now (verify_fresh); the stored binding and that the window still holds
+        the admission are checked too (AuthorityError when it released it). The caller never releases them.
+        """
+        if self._stopped.is_set(): return None
+        self._owner.verify_fresh()
+        self._repository.authority.assert_current()
+        return self._lease_id, self._admission_id
 
     def suspend(self):
         with self._lock:

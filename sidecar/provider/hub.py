@@ -393,6 +393,23 @@ class NativeProviderHub:
         if not row or row[0] != lease or row[1] != operation: raise AuthorityError('provider-replication-invalid')
         return row[2]
 
+    def live_admission(self, scope):
+        """Borrow the window's open replication of `scope`: (lease id, admission id, replication), else None.
+
+        For the sidecar's own commands (sidecar/host/commands_host.py), which bind a repository to them, so every
+        transaction proves the live binding again and the window's release, suspend or disconnect ends the
+        borrow. Network errors of the permission check are raised.
+        """
+        with self._lock:
+            if self._closed or self._disconnecting: return None
+            replications = [row[2] for row in self._replications.values()]
+        for replication in reversed(replications):  # the newest first
+            if replication.scope != scope: continue
+            try: borrowed = replication.borrow()
+            except AuthorityError: continue  # released or revoked; an older one may still be open
+            if borrowed is not None: return (*borrowed, replication)
+        return None
+
     def replication_for_cancel(self, authorization, lease, operation, token):
         # Stop requests must not wait on the host lock held by the HTTP request
         # they are about to cancel. This path never admits reads or writes.

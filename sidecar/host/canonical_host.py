@@ -150,7 +150,8 @@ def _schema_state(db):
         raise AuthorityError('recovery-required')
     return 'ready'
 
-def _proof(db, namespace, library, *, allow_provider=False):
+def _proof(db, namespace, library, *, allow_provider: bool | None = False):
+    """allow_provider: False a local library only, True a Drive library only, None either (read-only admissions)."""
     identity = {'accountId':namespace,'libraryId':library}
     key = canonical_json([namespace,library])
     profile_row = db.execute('SELECT account,library,payload FROM canonical_profiles WHERE identity=?', (key,)).fetchone()
@@ -160,7 +161,8 @@ def _proof(db, namespace, library, *, allow_provider=False):
     try:
         profile = json.loads(profile_row[2]); peer = json.loads(peer_row[0]); control = json.loads(control_row[0])
         assert_canonical_profile(profile); validate_canonicaldevicepeer(peer); assert_dataset_control(control,identity)
-        if (profile['remote'] is not None) != allow_provider: raise AuthorityError('provider-admission-required')
+        if allow_provider is not None and (profile['remote'] is not None) != allow_provider:
+            raise AuthorityError('provider-admission-required')
         if profile_row[:2] != (namespace,library) or profile['identity'] != identity or peer['accountId'] != namespace:
             raise AuthorityError('recovery-required')
         active = control['active']; access = dataset_access(control)
@@ -175,6 +177,18 @@ def _proof(db, namespace, library, *, allow_provider=False):
         return {'scope':scope,'profile':profile,'peer':peer,'control':control,'manifest':active}
     except (KeyError, TypeError, ValueError):
         raise AuthorityError('recovery-required') from None
+
+
+def _stored_account(db, namespace, library):
+    """The account a library is stored under: this device's, or its own for a Drive library joined from
+    another device (read-only admissions only)."""
+    accounts = [row[0] for row in db.execute('SELECT account FROM canonical_profiles WHERE library=?', (library,))]
+    return namespace if namespace in accounts or len(accounts) != 1 else accounts[0]
+
+
+def _read_only_proof(db, namespace, account, library):
+    # Another account's library can only be a Drive library.
+    return _proof(db, account, library, allow_provider=None if account == namespace else True)
 
 
 def _provider_proof(db, owner, scope):
@@ -283,14 +297,46 @@ class NativeAuthority:
 
     def admit(self, authorization, lease_id, library_id):
         """The requested library is merely a selector; evidence comes from DB."""
+        return self._admit_stored(authorization, lease_id, library_id, read_only=False)
+
+    def stored_profiles(self, authorization, lease_id):
+        """Every library of this PC: the local ones and the Drive ones, those of another account included
+        (discover() leaves every Drive library out)."""
+        with self._lock:
+            lease = self._lease(authorization, lease_id)
+            namespace = lease['grant']['namespaceId']
+            with _existing(lease['path'], False) as db:
+                if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
+                rows = db.execute('SELECT payload FROM canonical_profiles ORDER BY library').fetchall()
+            try:
+                profiles = [json.loads(row[0]) for row in rows]
+                for profile in profiles: assert_canonical_profile(profile)
+            except (KeyError, TypeError, ValueError):
+                raise AuthorityError('recovery-required') from None
+            return [profile for profile in profiles
+                    if profile['remote'] is not None or profile['identity']['accountId'] == namespace]
+
+    def admit_read_only(self, authorization, lease_id, library_id):
+        """A local or Drive library for reading only (offline and signed out too); never a write.
+
+        For the sidecar's own commands (sidecar/host/commands_host.py): the stored state is proved as in admit(),
+        without a live Drive permission, so transaction() refuses every operation that is not a read.
+        """
+        return self._admit_stored(authorization, lease_id, library_id, read_only=True)
+
+    def _admit_stored(self, authorization, lease_id, library_id, *, read_only):
         with self._lock:
             lease = self._lease(authorization,lease_id)
             with _existing(lease['path'],False) as db:
                 if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
-                proof = _proof(db,lease['grant']['namespaceId'],library_id)
+                namespace = lease['grant']['namespaceId']
+                if read_only:
+                    proof = _read_only_proof(db, namespace, _stored_account(db, namespace, library_id), library_id)
+                else:
+                    proof = _proof(db, namespace, library_id)
             self._lease(authorization,lease_id)
             admission_id = secrets.token_urlsafe(32)
-            self._admissions[admission_id] = {'lease_id':lease_id,'proof':deepcopy(proof)}
+            self._admissions[admission_id] = {'lease_id':lease_id,'proof':deepcopy(proof),'read_only':read_only}
             return admission_id, deepcopy(proof['scope'])
 
     def admit_provider(self, authorization, lease_id, owner, scope):
@@ -471,12 +517,18 @@ class NativeAuthority:
                 if not admission or admission['lease_id'] != lease_id or scope != admission['proof']['scope']:
                     raise AuthorityError('operation-denied')
                 library_id = admission['proof']['scope']['libraryId']  # == scope['libraryId'], checked above
+            # A read-only admission may hold a Drive library: prove it the same way again, and never write.
+            read_only = bool(admission and admission.get('read_only'))
+            if read_only and operation not in _READ: raise AuthorityError('operation-denied')
             def check(db):
                 self._lease(authorization,lease_id)
                 if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
                 if _schema_state(db) != 'ready': raise AuthorityError('recovery-required')
-                if admission and _proof(db,lease['grant']['namespaceId'],library_id) != admission['proof']:
-                    raise AuthorityError('admission-changed')
+                if not admission: return
+                namespace = lease['grant']['namespaceId']
+                proof = (_read_only_proof(db, namespace, admission['proof']['scope']['accountId'], library_id) if read_only
+                         else _proof(db, namespace, library_id))
+                if proof != admission['proof']: raise AuthorityError('admission-changed')
             with _existing(lease['path'],write) as db:
                 check(db)
                 yield db
