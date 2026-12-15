@@ -3,8 +3,7 @@
 It no longer decides whether a translation is reused: translations are keyed by what the
 model receives (papeer.translation.translation.TranslationKey), so editing this code only
 redraws PDFs from the saved translations. The hash is recorded in translation reports and
-shown in the status bar, and `just build-app` checks it against the bundled sidecar. It also
-keys the pages needing translation that each PC keeps (translation_review.ReviewPagesCache).
+shown in the status bar, and `just build-app` checks it against the bundled sidecar.
 """
 from __future__ import annotations
 
@@ -16,12 +15,11 @@ import re
 import sys
 
 
-# Explicit scope: extraction, layout and PDF drawing, and which pages need translation
-# (core/translation_review.py: editing it works the kept pages out again). UI, viewing, Windows
-# integration, library management and AI communication are left out. Every module in RENDER_DIRECTORIES
-# must be listed here or in RENDER_EXCLUDED (tests/test_code_version.py checks it).
+# Explicit scope: extraction, layout and PDF drawing. UI, viewing, Windows integration and AI
+# communication are left out. Every module in RENDER_DIRECTORIES must be listed here or in
+# RENDER_EXCLUDED (tests/test_code_version.py checks it).
 RENDER_SOURCES = (
-    "core/service.py", "core/translation_review.py", "core/translation_run.py",
+    "core/service.py", "core/translation_run.py",
     "layout/algorithm_layout.py", "layout/figure_layout.py", "layout/math_layout.py", "layout/ocr_pages.py",
     "layout/reading_flow.py", "layout/reference_layout.py", "layout/table_layout.py",
     # OCR of scanned and garbled pages (off unless turned on in the settings): regions, engines, blocks from the text.
@@ -34,8 +32,6 @@ RENDER_EXCLUDED = {
     "layout/page_selection.py": "入力されたページ範囲の解釈",
     "pdf/__init__.py": "パッケージ定義のみ",
     "pdf/bibliography.py": "書誌情報の読み取り（描画には使わない）",
-    "pdf/pdf_capture.py": "読書メモ用の切り抜き画像",
-    "pdf/pdf_ink.py": "書き込みの保存と書き出し",
     "pdf/pdf_viewer.py": "ビューアーのページ画像",
     "translation/__init__.py": "パッケージ定義のみ",
     # Translation inputs are keyed by TranslationKey (units, prompt, provider/model and the

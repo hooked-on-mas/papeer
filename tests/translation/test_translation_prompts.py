@@ -12,7 +12,7 @@ import pytest
 from papeer.core import prompts
 from papeer.core.config import Settings
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.layout.reading_flow import unit_pages
 from papeer.pdf.pdf_engine import extract_pdf, translation_units
@@ -193,7 +193,7 @@ class RecordingProvider:
 
 def test_translation_sends_the_paper_without_changing_the_cache_key(tmp_path):
     def translate(folder_name, context):
-        library = Library(tmp_path / folder_name)
+        library = Papers(tmp_path / folder_name)
         identity, _ = library.import_pdf(titled_paper(tmp_path / "titled.pdf"))
         provider = RecordingProvider()
         with patch("papeer.core.translation_run.paper_context", wraps=context):

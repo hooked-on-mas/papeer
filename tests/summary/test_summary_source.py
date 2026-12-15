@@ -9,7 +9,7 @@ import pymupdf as fitz
 import pytest
 
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.core.summary.source import summary_source_text
 
 
@@ -22,7 +22,7 @@ def test_table_cell_boundaries_reach_both_generation_and_original_source_review(
         page.insert_text((260, 50), "3.8")
         page.insert_text((320, 50), "0.04")
         pdf.save(source)
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(source)
     document = copy.deepcopy(library.document(identity))
     flattened = "Constraint violation [%]35.583.80.04"

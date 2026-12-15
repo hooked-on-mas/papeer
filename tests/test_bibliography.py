@@ -1,13 +1,8 @@
-import tempfile
 import unittest
-from pathlib import Path
 
 import pymupdf as fitz
 
-from papeer.core.bibliography import paper_display_name, typed_doi
-from papeer.core.storage import Library
 from papeer.pdf.bibliography import clean_arxiv_id, clean_doi, extract_bibliography, extract_identifiers
-from _legacy_library import mark_unversioned
 
 
 class BibliographyTests(unittest.TestCase):
@@ -88,57 +83,9 @@ class BibliographyTests(unittest.TestCase):
         for typed, expected in [("https://doi.org/10.1016/0021-9991(81)90145-5.", "10.1016/0021-9991(81)90145-5"),
                                 ("doi:10.1000/xyz123)", "10.1000/xyz123"), ("10.1000", ""), ("not a doi", "")]:
             self.assertEqual(clean_doi(typed), expected)
-        # Typed, a DOI must be whole: what clean_doi would cut short is refused.
-        self.assertEqual(typed_doi(" https://doi.org/10.1000/xyz123. "), "10.1000/xyz123")
-        self.assertEqual(typed_doi("  "), "")
-        for typed in ["10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O", "10.1000/a b", "10.1000/{x}", "xyz"]:
-            with self.assertRaises(ValueError):
-                typed_doi(typed)
         for typed, expected in [("arXiv:2101.00001v3", "2101.00001"), ("https://arxiv.org/abs/hep-th/9901001", "hep-th/9901001"),
                                 ("https://arxiv.org/pdf/2101.00001v1.pdf", "2101.00001"), ("2101", "")]:
             self.assertEqual(clean_arxiv_id(typed), expected)
-
-    def test_labels(self):
-        for author, year, expected in [("Smith", "2021", "Smith (2021) Title"),
-                                       ("", "2021", "(2021) Title"),
-                                       ("Smith", "", "Smith Title"), ("", "", "Title")]:
-            self.assertEqual(paper_display_name(dict(title="Title", first_author=author, publication_year=year)), expected)
-
-    def test_import_migration_and_manual_edits(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "paper.pdf"
-            with fitz.open() as doc:
-                doc.new_page().insert_text((72, 72), "Published 2021\nExample paper\ndoi:10.1000/example.7")
-                doc.set_metadata({"author": "Jane Smith; John Doe"})
-                doc.save(source)
-            library = Library(root / "library")
-            identity, _ = library.import_pdf(source)
-            self.assertEqual(library.paper(identity)["first_author"], "Jane Smith")
-            self.assertEqual(library.paper(identity)["doi"], "10.1000/example.7")
-            with library.connection() as db:
-                for name in ("first_author", "publication_year", "bibliography_version"):
-                    db.execute(f"ALTER TABLE papers DROP COLUMN {name}")
-                mark_unversioned(db)  # as saved by a version before schema versioning
-            library = Library(library.root)
-            self.assertEqual(library.paper(identity)["publication_year"], "2021")
-            library.update(identity, first_author="山田", publication_year="2020")
-            library = Library(library.root)
-            self.assertEqual(library.papers("山田")[0]["id"], identity)
-            self.assertEqual(library.papers("2020")[0]["id"], identity)
-            library.rename_paper(identity, "New title")
-            self.assertEqual(paper_display_name(library.paper(identity)), "山田 (2020) New title")
-            with self.assertRaises(ValueError):
-                library.update(identity, publication_year="abcd")
-            library.update(identity, doi=" https://doi.org/10.1000/XYZ.1 ", arxiv_id="arXiv:2101.00001v2",
-                           venue="  Journal of\n Examples ")
-            paper = library.paper(identity)
-            self.assertEqual((paper["doi"], paper["arxiv_id"], paper["venue"]), ("10.1000/XYZ.1", "2101.00001", "Journal of Examples"))
-            for field, value in [("doi", "xyz"), ("arxiv_id", "12345"), ("venue", "x" * 301)]:
-                with self.assertRaises(ValueError):
-                    library.update(identity, **{field: value})
-            library.update(identity, doi=" ", arxiv_id="", venue="")
-            self.assertEqual([library.paper(identity)[name] for name in ("doi", "arxiv_id", "venue")], ["", "", ""])
 
 
 if __name__ == "__main__":

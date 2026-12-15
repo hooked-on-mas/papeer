@@ -5,7 +5,7 @@ import type { BatchReceipt } from '../../src/runtime/edits/ports.ts';
 import { scenario } from '../lib/app.ts';
 import { isListening, SIDECAR_PORT, waitFor } from '../lib/processes.ts';
 
-scenario('実際の終了要求は保存結果不明を保護し、再試行後に終了する', { seed: false, guardExit: false, timeout: 300_000 }, async (app, t) => {
+scenario('実際の終了要求は保存結果不明を保護し、再試行後に終了する', { guardExit: false, timeout: 300_000 }, async (app, t) => {
   const { page } = app;
   t.diagnostic('phase: ordinary startup and isolated Library creation');
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();

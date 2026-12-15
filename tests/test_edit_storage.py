@@ -1,35 +1,12 @@
-"""Canonical native staging must leave the raw legacy source byte-for-byte unchanged."""
-from copy import deepcopy
+"""The native edit API leaves an old library folder beside canonical storage untouched."""
 import json
 from pathlib import Path
 
-from native_core_test_authority import core_repository
-from papeer.core.edit_storage import canonical_edit_connection, edit_storage_root
-from papeer.core.migrations.legacy_backup import NativeLegacyBackup
 from _native_owner_api import TOKEN, owner_api
 from sidecar import deps
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/shared-edits.json").read_text("utf-8"))
 SCOPE = {"accountId": "fixture", "libraryId": FIXTURE["libraryId"], "epoch": "separate-native"}
-
-
-def test_target_staging_and_process_reopen_preserve_the_entire_raw_legacy_observation(tmp_path):
-    source = tmp_path / "legacy"
-    source.mkdir()
-    (source / "library.sqlite3").write_bytes(b"input must not be opened/recovered as a database")
-    (source / ".notebook-change.json").write_text('{"pending":true}', "utf-8")
-    backup = NativeLegacyBackup(source)
-    plan = backup.inventory("00000000-0000-0000-0000-000000009980")
-    backup.capture(plan)
-    repository = core_repository(canonical_edit_connection(source), SCOPE)
-    repository.initialize(FIXTURE["document"])
-    batch = deepcopy(FIXTURE["batches"][0])
-    assert repository.commit(batch)["status"] == "durable"
-    restarted = core_repository(canonical_edit_connection(source), SCOPE)
-    assert restarted.read(FIXTURE["document"]["id"])["heads"] == [batch["id"]]
-    backup.assert_current(plan)
-    assert (edit_storage_root(source) / "content.sqlite3").is_file()
-    assert (source / "library.sqlite3").read_bytes() == b"input must not be opened/recovered as a database"
 
 
 def test_default_native_api_does_not_depend_on_legacy_library_initialization(tmp_path, monkeypatch):

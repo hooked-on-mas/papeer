@@ -11,7 +11,7 @@ from papeer.layout.math_layout import LAYOUT_VERSION, MATH_TOKEN, _math_ranges, 
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf, translation_units
 from papeer.core.service import PaperService
 from papeer.translation.translation import validate_translations
-from papeer.core.storage import Library
+from _papers import Papers
 from test_workflow import FakeProvider
 
 
@@ -524,7 +524,7 @@ class MathLayoutTests(unittest.TestCase):
         self.assertTrue(any("x+2" in value for value in protected))
 
     def test_legacy_extraction_is_refreshed_and_markdown_has_no_tokens(self):
-        library = Library(self.root / "library")
+        library = Papers(self.root / "library")
         identity, _ = library.import_pdf(self.source)
         path = library.folder(identity) / "document.json"
         old = json.loads(path.read_text("utf-8"))

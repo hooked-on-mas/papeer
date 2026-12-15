@@ -4,7 +4,7 @@
   code when it has one ({"detail": ..., "code": "summary_scope_required"}).
 - A ValueError the core raises for the user (user_value_error): 400 with its message, the core's older
   way of saying the input is wrong. That is a plain ValueError or one of the core's own subclasses
-  (InsufficientSpaceError, NewerSchemaError, LibraryMissingError, RetryLimitExceeded, ...); the
+  (InsufficientSpaceError, RetryLimitExceeded, ...); the
   subclasses other libraries raise (json.JSONDecodeError, UnicodeDecodeError, pydantic's
   ValidationError) carry English text and the values that failed, and count as bugs.
 - Anything else is a bug: the traceback goes to the log, and the screen gets a general message in

@@ -9,8 +9,9 @@ import pymupdf as fitz
 
 from papeer.core import prompts
 from papeer.core.config import Settings
+from papeer.core.fileio import atomic_write_json
+from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService, stored_translations
-from papeer.core.storage import Library
 from papeer.core.terminology import apply_glossary, save_global_glossary
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.layout.reading_flow import unit_pages
@@ -19,6 +20,7 @@ from papeer.providers.common import wrap_document_prompt
 from papeer.translation.translation import (MAX_BLOCK_RETRIES, TranslationKey, page_fingerprint, shared_translations,
                                              standalone_source)
 from papeer.translation.translation_context import contextual_units, request_payload, request_text
+from _papers import Papers
 
 
 TOKEN = "[[PD_MATH_p1b2_0]]"
@@ -155,15 +157,14 @@ def test_pieces_of_sentences_are_translated_in_their_place():
 
 
 def test_revised_translations_apply_to_their_own_paragraph_only(tmp_path):
-    from papeer.core.reading_tools import save_revision_history
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(headed_paper(tmp_path / "headed.pdf"))
     folder = library.folder(identity)
     heads = [u["id"] for u in translation_units(library.document(identity)) if u["text"] == HEADER]
     PaperService(library, RecordingProvider(), threading.Event()).translate(identity, {1})
-    # Adopting a revision, as the revision route does: translate with it, then record it.
+    # Adopting a revision: translate with it, then record it in the paper's revision history.
     PaperService(library, RecordingProvider(), threading.Event()).translate(identity, {1}, replacements={heads[0]: "修正した柱。"})
-    save_revision_history(folder, heads[0], f"訳{heads[0]}。", "修正した柱。")
+    atomic_write_json(PaperFiles(folder).translation_revisions, [{"unit_id": heads[0]}])
 
     def cached():
         return stored_translations(json.loads((folder / "translation-cache.json").read_text("utf-8")))
@@ -208,7 +209,7 @@ class RecordingProvider:
 
 
 def test_running_head_is_translated_once_per_paper_and_saved_for_every_page(tmp_path):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(headed_paper(tmp_path / "headed.pdf"))
     save_global_glossary(library.root, GLOSSARY)
     provider = RecordingProvider()
@@ -237,7 +238,7 @@ def test_running_head_is_translated_once_per_paper_and_saved_for_every_page(tmp_
 
 
 def test_copies_are_given_up_with_the_unit_sent_for_them(tmp_path):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(headed_paper(tmp_path / "headed.pdf"))
     provider = RecordingProvider(drop=HEADER)
     report = PaperService(library, provider, threading.Event()).translate(identity)

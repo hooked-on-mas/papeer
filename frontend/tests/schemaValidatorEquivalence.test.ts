@@ -246,7 +246,7 @@ test('boundary inputs: 0 / 1 / 2 matches, const null, enum with null, integer vs
 
 // ------------------------------------------------------------------------------------------------------------------ differential tests
 function fixtureDocuments(): unknown[] {
-  const names = ['shared-edits.json', 'canonical-bootstrap.json', 'canonical-local-owner-grant.json', 'shared-legacy-drive.json', 'shared-migration-ids.json',
+  const names = ['shared-edits.json', 'canonical-bootstrap.json', 'canonical-local-owner-grant.json', 'shared-migration-ids.json',
     'synthetic-provider-owner-plan.json', 'provider-descriptor-bytes.json', 'provider/principal-vectors.json'];
   return names.map(name => JSON.parse(read(`tests/fixtures/${name}`)) as unknown);
 }

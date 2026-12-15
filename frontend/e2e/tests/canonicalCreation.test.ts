@@ -5,7 +5,7 @@ import type { BatchReceipt, EditScope } from '../../src/runtime/edits/ports.ts';
 import { scenario } from '../lib/app.ts';
 import { isListening, SIDECAR_PORT, waitFor } from '../lib/processes.ts';
 
-scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求を回復して終了する', { seed: false, guardExit: false, timeout: 300_000 }, async (app, t) => {
+scenario('作成結果不明では実Tauriの終了を拒否し、同じ要求を回復して終了する', { guardExit: false, timeout: 300_000 }, async (app, t) => {
   const { page } = app;
   t.diagnostic('phase: ordinary empty startup and local setup');
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();

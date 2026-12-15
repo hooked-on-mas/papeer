@@ -16,7 +16,7 @@ from papeer.core.config import Settings
 from papeer.providers import AnswerRejected, Cancelled, TransientError, create_provider
 from papeer.providers.openai_compat import API_RETRIES
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.translation.translation import MAX_UNANSWERED_SENDS, RetryState, translate_batches
 from papeer.translation.translation_preview import translated_page_numbers
 from test_workflow import FakeProvider
@@ -444,7 +444,7 @@ class ParallelPaperTranslationTests(unittest.TestCase):
                 for number in range(1, 4):
                     pdf.new_page().insert_text((40, 70), f"Original content on page {number}.", fontsize=12)
                 pdf.save(source)
-            library = Library(root / "library")
+            library = Papers(root / "library")
             identity, _ = library.import_pdf(source)
 
             class ParallelProvider(FakeProvider):
@@ -477,7 +477,7 @@ class ParallelPaperTranslationTests(unittest.TestCase):
                 for number in range(1, 6):
                     pdf.new_page().insert_text((40, 70), f"Original content on page {number}.", fontsize=12)
                 pdf.save(source)
-            library = Library(root / "library")
+            library = Papers(root / "library")
             identity, _ = library.import_pdf(source)
             sent = []
 
@@ -560,7 +560,7 @@ class CancelAfterAnswerTests(unittest.TestCase):
                 for number in range(1, 5):
                     pdf.new_page().insert_text((40, 70), f"Original content on page {number}.", fontsize=12)
                 pdf.save(source)
-            library = Library(root / "library")
+            library = Papers(root / "library")
             identity, _ = library.import_pdf(source)
 
             cancel = threading.Event()

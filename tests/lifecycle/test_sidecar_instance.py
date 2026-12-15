@@ -15,7 +15,6 @@ import urllib.request
 
 from fastapi.testclient import TestClient
 import pytest
-from starlette.websockets import WebSocketDisconnect
 
 from papeer import __version__
 from papeer.core import instance as discovery
@@ -394,26 +393,11 @@ def test_once_closing_every_request_is_answered_503_and_the_app_is_not_reached(c
     assert reached == []
 
 
-def test_the_event_stream_is_counted_while_it_is_open(client):
-    with client.websocket_connect(f"/ws/events?token={TOKEN}"):
-        deadline = time.monotonic() + 5
-        while instance.activity.sockets != 1:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-    deadline = time.monotonic() + 5
-    while instance.activity.sockets != 0:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-
-
-def test_a_closing_sidecar_refuses_http_and_the_event_stream(client):
+def test_a_closing_sidecar_refuses_http(client):
     assert instance.activity.close_if_idle(0, lambda: False)
     for path in ("/health", "/api/jobs"):
         answer = client.get(path, headers=AUTH)
         assert answer.status_code == 503 and answer.json()["code"] == "sidecar_closing"
-    with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect(f"/ws/events?token={TOKEN}"):
-            pass
 
 
 def test_a_real_request_through_the_app_is_counted_and_a_health_check_is_not(client, clock):
@@ -458,11 +442,6 @@ def test_a_running_job_a_request_or_an_open_stream_keeps_the_sidecar(clock, exit
     instance.activity.end_request()  # Its end is activity: the timer starts over.
     assert instance.leave_if_idle(10) is False
     clock.now += 10
-    assert instance.activity.open_socket()
-    assert instance.leave_if_idle(10) is False
-    instance.activity.close_socket()
-    assert instance.leave_if_idle(10) is False
-    clock.now += 10
     assert exits == []
     assert instance.leave_if_idle(10) is True and exits == [True]
 
@@ -471,8 +450,7 @@ def test_a_request_cannot_be_admitted_once_the_sidecar_decided_to_leave(clock, e
     clock.now += 100
     assert instance.activity.close_if_idle(10, lambda: False)
     assert instance.activity.begin_request() is False
-    assert instance.activity.open_socket() is False
-    assert instance.activity.requests == 0 and instance.activity.sockets == 0
+    assert instance.activity.requests == 0
 
 
 def test_the_watch_thread_leaves_by_itself(clock, exits, root, monkeypatch):

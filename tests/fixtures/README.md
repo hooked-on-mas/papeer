@@ -5,7 +5,7 @@ their own work and may be publicly distributed. The original two-page synthetic
 test document is retained. It uses the PDF standard Helvetica font by reference,
 without embedding a downloaded font file. No replacement fixture is needed.
 
-OCR fixture images in `ocr/` are synthesized by `tools/make_ocr_fixtures.py`.
+OCR fixture images in `ocr/` are synthetic (made for these tests, not taken from a publication).
 Other JSON fixtures contain test cases maintained in the repository.
 
 ## PC・Web編集契約の共通fixture
@@ -30,12 +30,4 @@ Other JSON fixtures contain test cases maintained in the repository.
 
 `shared-edits.json`の`annotations`は、付箋・本文highlightの共通契約です。文字offsetが既知/未索引の場合、分類/コメント/引用、未知の日時/色、UTC日付境界と最大6桁の秒小数、壊れたrange/quad/metadata/ID/色を含みます。TypeScriptとPythonで同じvalid/invalid値を検証します。
 
-`frontend/e2e/fixtures/legacyAnnotations.py`は専用の一時libraryだけへ旧APIで2pageと全注釈を作り、read-only SQLで元記録を読み出します。SQLiteのrects JSON文字列・UTC日時・64bit IDとNotebook安定page IDを実際の形式で共通変換へ渡します。新保存/再起動/Undo/Redo後も旧table行・fileが変化しないことを検証します。これは本番の全領域backup/停止gateの代用ではありません。
-
-`legacyBackup`はraw入力退避plan/manifestのPython生成golden値です。空body/container、WAL/journal、階層key、Unicode scalar順（補助平面文字とU+E000の順差）と同じinventory digestをTS/Pythonで確認します。native試験は実SQLite WAL/SHMの別コピーでの回復、失敗/並行capture/応答消失と固定planを検証します。browser試験は実IndexedDBのabort/reload・欠落bodyとの原子的判定・破損検出と、localStorageの未送信/ack/壊れたJSON/UTF-16保全を確認します。nativeのsourceには一時test libraryだけを渡し、APIのfixtureもdata directoryと新保存接続を隔離します。
-
-`shared-legacy-drive.json`は同じbuilderから生成するGET専用のDrive入力catalogです。実sample.pdfのbytes、公開manifestと元ledger JSON、空/入れ子folder、旧blob、公開folder外の参照file・ink/note操作・note blob、属性のない場所へ移動したnote本文、不正JSON、別libraryの除外対象、binary64で丸められるint64のversion文字列を含みます。`tools/legacy_drive_fixture.py`とbrowser HTTP fixtureは同じcatalogを2件ずつpaginationして返し、実ユーザーのGoogleへ接続しません。共通collectorをPCの実HTTP/file storeとChromium/WebKitの実IndexedDBへ渡し、固定plan・部分失敗/応答消失/再起動、後着操作・account変更を検証します。Driveのraw body取得は操作の採用や全領域変換の証跡とは区別します。
-
 `legacyMigrationHolds`は起動admission recordのTS/Python共通corpusです。UUID/newline、versionのboolean/別値、欠落field、不明なautoReleaseを両言語で同じく拒否します。実UI試験は両本番entryを使い、recordの確認前に旧composition/storeをimportしないこと、元のlocalStorageとsession grantが変わらないこと、IDB v1 artifactの保持・hold追加abort/reload/競合を検証します。recordがあることを、起動済みwriterの停止完了や全領域移行の証跡にはしません。
-
-`legacyMigrationInputs`は明示した参加端末/sourceと全backup planを固定する共通corpusです。欠落/重複/余分なsource、順序、run IDのbackupへの転用、未知field、boolean version、同じDrive sourceを見た端末間の一致/不一致をTS/Pythonで検証します。実HTTPと両browserはhold確認、入力集合の耐久化前abort・応答消失、部分capture、同一IDでの再起動/再開、後着データ拒否と元入力の不変性を確認します。未申告端末の発見や全writer停止を完了したfixtureではありません。

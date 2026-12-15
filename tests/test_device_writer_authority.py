@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from papeer.core import cloud_drive, cloud_drive_auth, config, device_authority as device
-from papeer.core import drive_sync, file_lock, local_history, ocr, paths, storage_location
+from papeer.core import cloud_drive_auth, config, device_authority as device
+from papeer.core import file_lock, paths
 from papeer.core.instance import LibraryLock
 
 
@@ -40,20 +40,14 @@ def test_nested_writer_uses_one_handle_and_exception_releases_actual_os_lock(mon
         file_lock.unlock(handle)
 
 
-@pytest.mark.parametrize('mutation', ['settings', 'ocr', 'history', 'location', 'credentials', 'drive', 'folder-sync'])
+@pytest.mark.parametrize('mutation', ['settings', 'credentials'])
 def test_retained_device_authority_refuses_actual_cross_library_global_mutators(library, monkeypatch, mutation):
     other = library.with_name('library-B')
     other.mkdir()
-    (other / 'library.sqlite3').write_bytes(b'only schedule existence is needed')
     monkeypatch.setattr(cloud_drive_auth, '_protect', lambda body, **_kwargs: body)
     action = {
         'settings': lambda: config.Settings().save(other),
-        'ocr': lambda: ocr.save_ocr_settings('ask', 'auto', 'auto'),
-        'history': lambda: local_history.save_history_settings(2, 2),
-        'location': lambda: storage_location._save({'path': str(other)}),
         'credentials': lambda: cloud_drive_auth._save({'access_token': 'synthetic-never-log'}),
-        'drive': lambda: cloud_drive.save_state(other, {'folder_id': 'synthetic'}),
-        'folder-sync': lambda: drive_sync.save_state(other, {'folder': 'synthetic'}),
     }[mutation]
     lease = device.reserve_maintenance()
     try:

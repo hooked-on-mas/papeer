@@ -1,5 +1,4 @@
 """Native transport interoperates with the Web wire format; it owns no replication policy."""
-import base64
 from copy import deepcopy
 import hashlib
 import io
@@ -7,13 +6,9 @@ import json
 from pathlib import Path
 import re
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.edit_drive import DriveEditStorage, scope_namespace
-from sidecar import deps
-from sidecar.app import app
-from sidecar.routes import edits
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE = json.loads((FIXTURES / "shared-edits.json").read_text("utf-8"))
@@ -110,34 +105,6 @@ def test_lost_resource_response_retry_and_damage_never_rebind_or_delete():
     with pytest.raises(ValueError, match="resource-hash"):
         storage.save_resource(METADATA, b"wrong")
     assert len(drive.objects) == before
-
-
-def test_native_transport_authentication_and_payload_validation(monkeypatch):
-    # D2 closes the seven Drive endpoints at the route dependency until a provider grant exists ("provider-unconfigured").
-    # The wire round trip is exercised on the transport itself; the authenticated routes must never reach it.
-    drive = MemoryDrive()
-    monkeypatch.setattr(edits, "drive_storage", lambda body: DriveEditStorage(body.scope.model_dump(), body.folderId, drive))
-    storage = DriveEditStorage(SCOPE, "folder", drive)
-    storage.save_resource(METADATA, DATA)
-    file_id = storage.files()[0]["id"]
-    descriptor = storage.read_json(file_id)
-    assert storage.read_resource(METADATA, descriptor["blobId"]) == DATA
-    saved = deepcopy(drive.objects)
-    body = {"scope": SCOPE, "folderId": "folder", "leaseId": "fixture-lease"}
-    with TestClient(app) as client:
-        assert client.post("/api/edits/drive/files", json=body).status_code == 401
-        monkeypatch.setattr(deps, "get_auth_token", lambda: "drive-route-token")
-        auth = {"Authorization": "Bearer drive-route-token"}
-        requests = [("save-resource", {**body, "metadata": METADATA, "dataBase64": base64.b64encode(DATA).decode("ascii")}),
-                    ("files", body), ("read-json", {**body, "fileId": file_id}),
-                    ("read-resource", {**body, "metadata": METADATA, "blobId": descriptor["blobId"]}),
-                    ("files", {**body, "folderId": "bad'query"}), ("read-json", {**body, "fileId": "../outside"}),
-                    ("save-json", {**body, "editId": "bad", "value": {}}), ("lease", {"scope": SCOPE, "folderId": "folder"}),
-                    ("check-lease", body)]
-        for route, payload in requests:
-            response = client.post("/api/edits/drive/" + route, json=payload, headers=auth)
-            assert response.status_code == 403 and response.json() == {"detail": "provider-unconfigured"}, route
-    assert drive.objects == saved
 
 
 @pytest.mark.parametrize("scope", [{}, {**SCOPE, "extra": "no"}, {**SCOPE, "epoch": ""}])

@@ -9,12 +9,11 @@ import pytest
 
 from papeer.core.config import Settings
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
-from papeer.core import search
 from papeer.core.terminology import (apply_glossary, glossary_warnings, kept_glossary_warnings, matching_terms,
                                      missing_renderings, save_global_glossary)
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.translation.translation import page_fingerprint
+from _papers import Papers
 
 
 def found(source: str, text: str) -> bool:
@@ -159,7 +158,7 @@ def test_translation_report_lists_paragraphs_without_the_rendering_until_revised
         for text in ["The adaptive controller keeps the world stable.", "Nothing to check on this page."]:
             pdf.new_page().insert_text((72, 72), text)
         pdf.save(source)
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(source)
     save_global_glossary(library.root, [{"source": "adaptive controller", "target": "適応制御器"},
                                         {"source": "RL", "target": "強化学習"}])
@@ -179,26 +178,6 @@ def test_translation_report_lists_paragraphs_without_the_rendering_until_revised
     assert service.translate(identity, {2})["glossary_warnings"] == []
 
 
-def test_search_of_the_translation_reads_saved_translations_once_for_all_pages(tmp_path, monkeypatch):
-    source = tmp_path / "paper.pdf"
-    with fitz.open() as pdf:
-        for number in range(1, 4):
-            pdf.new_page().insert_text((72, 72), f"The adaptive controller of page {number}.")
-        pdf.save(source)
-    library = Library(tmp_path / "library")
-    identity, _ = library.import_pdf(source)
-    save_global_glossary(library.root, [{"source": "adaptive controller", "target": "適応制御器"}])
-    PaperService(library, Provider(), threading.Event()).translate(identity)
-    # Without translation.md, each page's text comes from the saved translations.
-    (library.folder(identity) / "translation.md").unlink()
-    calls = []
-    original = search.cached_page_texts
-    monkeypatch.setattr(search, "cached_page_texts", lambda *args: calls.append(args) or original(*args))
-    found = search.search_paper(library, identity, "訳", "translated")
-    assert [item["page"] for item in found["results"]] == [1, 2, 3]
-    assert len(calls) == 1
-
-
 DOMAIN_TERMS = [
     {"source": "cell", "target": "セル", "domain": "電池"},
     {"source": "policy", "target": "方策", "domain": "強化学習"},
@@ -210,7 +189,7 @@ DOMAIN_TERMS = [
 
 def domain_library(tmp_path):
     from papeer.core.terminology import save_paper_domains
-    lib = Library(tmp_path / "lib")
+    lib = Papers(tmp_path / "lib")
     save_global_glossary(lib.root, DOMAIN_TERMS)
     return lib.root, lambda paper, domains, by="user": save_paper_domains(lib.root, paper, domains, None, by, ["電池", "強化学習", "生物"])
 
@@ -250,7 +229,7 @@ def test_domains_are_recorded_only_when_written_and_the_user_choice_stays(tmp_pa
 def test_a_domain_does_not_change_what_a_translation_is_cached_by(tmp_path):
     from papeer.core.terminology import glossary_for_folder, save_paper_domains, paper_domains, save_paper_scope, glossary_scope_key
     plain = [{"source": t["source"], "target": t["target"]} for t in DOMAIN_TERMS[:3]]
-    root = Library(tmp_path / "lib").root
+    root = Papers(tmp_path / "lib").root
     units = [{"id": "a", "page": 1, "text": "The cell policy uses control."}]
     before = [dict(u) for u in units]
     apply_glossary(before, plain)
@@ -261,16 +240,3 @@ def test_a_domain_does_not_change_what_a_translation_is_cached_by(tmp_path):
     apply_glossary(after, glossary_for_folder(root / "papers" / "p1"))
     assert after == before and after[0]["glossary"] == plain
     assert page_fingerprint(after) == page_fingerprint(before)
-
-
-def test_validate_terms_takes_a_domain_and_repeats_by_domain():
-    from papeer.core.glossary.glossary_draft import validate_terms
-    assert validate_terms([{"source": "cell", "target": "セル", "domain": " 電池 "}, {"source": "Cell", "target": "細胞"},
-                           {"source": "cell2", "target": "細胞", "domain": "共通"}]) == [
-        {"source": "cell", "target": "セル", "domain": "電池"}, {"source": "Cell", "target": "細胞"},
-        {"source": "cell2", "target": "細胞"}]
-    for bad in ([{"source": "a", "target": "b"}, {"source": "A", "target": "c", "domain": ""}],
-                [{"source": "a", "target": "b", "domain": "x"}, {"source": "A", "target": "c", "domain": "x"}],
-                [{"source": "a", "target": "b", "domain": "d" * 41}], [{"source": "a", "target": "b", "domain": None}]):
-        with pytest.raises(ValueError):
-            validate_terms(bad)

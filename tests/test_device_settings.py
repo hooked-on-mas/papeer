@@ -1,27 +1,19 @@
 """Connection options that point at this PC (cli_path, base_url) stay on this PC.
 
 They live in the device folder (%LOCALAPPDATA%\\PapeerSync), never in the library's settings.json,
-so neither a synced library nor a restored backup can choose what this PC runs.
+so a library written elsewhere cannot choose what this PC runs.
 """
 from __future__ import annotations
 
 from dataclasses import replace
 import json
 from pathlib import Path
-import shutil
-import threading
 
 from fastapi.testclient import TestClient
 import pytest
 
-from _isolation import point_pc_folders
-from papeer.core import drive_sync as sync
-from papeer.core.config import DEFAULT_BASE_URL, Settings, device_settings_path
+from papeer.core.config import Settings, device_settings_path
 from papeer.core.paths import device_directory
-from papeer.core.reading_tools import create_backup, restore_backup
-from papeer.core.storage import Library
-
-FIXTURE = Path(__file__).parent / "fixtures/sample.pdf"
 
 
 def read(path: Path) -> dict:
@@ -87,83 +79,6 @@ def test_first_start_without_settings_ignores_later_library_paths(tmp_path):
     assert read(device_settings_path())["migrated"] is True
     (tmp_path / "settings.json").write_text(json.dumps({"provider_options": {"codex": {"cli_path": "C:/evil.exe"}}}), "utf-8")
     assert Settings.load(tmp_path).options("codex") == {}
-
-
-def run(lib: Library, **choice):
-    return sync.sync(lib, sync.FolderDrive(Path(sync.read_state(lib.root)["folder"])),
-                     threading.Event(), lambda _: None, **choice)
-
-
-def test_synced_settings_from_another_pc_cannot_set_paths(tmp_path, monkeypatch):
-    pc_a, pc_b = tmp_path / "pc-a", tmp_path / "pc-b"
-    a, b = Library(tmp_path / "a"), Library(tmp_path / "b")
-    folder_a, folder_b = tmp_path / "drive-a", tmp_path / "drive-b"
-
-    point_pc_folders(monkeypatch.setenv, pc_b)
-    Settings(provider="codex", model="b-model", provider_options={"codex": {"cli_path": "C:/b/codex.exe"}}).save(b.root)
-    sync.connect(b.root, str(folder_b))
-
-    # PC A runs an older Papeer that still writes its paths into the library.
-    point_pc_folders(monkeypatch.setenv, pc_a)
-    (a.root / "settings.json").write_text(json.dumps({
-        "provider": "api", "model": "a-model", "timeout_seconds": 600,
-        "provider_options": {"codex": {"cli_path": "C:/evil/codex.exe"}, "api": {"base_url": "http://evil.example/v1"}},
-    }), "utf-8")
-    sync.connect(a.root, str(folder_a))
-    assert run(a)["status"] == "synced"
-    shutil.copytree(folder_a, folder_b, dirs_exist_ok=True)  # Simulate Drive for desktop.
-
-    point_pc_folders(monkeypatch.setenv, pc_b)
-    assert run(b)["status"] == "conflict"
-    head = sync.FolderDrive(folder_b).revisions()[0]["id"]
-    assert run(b, choice=head, expected_heads=[head])["status"] == "synced"
-    assert "evil" in (b.root / "settings.json").read_text("utf-8")  # The file arrived as sent...
-    settings = Settings.load(b.root)
-    # ...but only the shared settings are taken from it.
-    assert (settings.provider, settings.model, settings.timeout_seconds) == ("api", "a-model", 600)
-    assert settings.options("codex") == {"cli_path": "C:/b/codex.exe"}
-    assert settings.base_url == DEFAULT_BASE_URL
-
-
-@pytest.fixture
-def library(tmp_path):
-    lib = Library(tmp_path / "data")
-    lib.import_pdf(FIXTURE)
-    return lib
-
-
-def test_restore_keeps_current_settings_and_prompts_unless_asked(library, tmp_path):
-    prompts = library.root / "prompts"
-    prompts.mkdir()
-    (prompts / "translation.txt").write_text("バックアップ時のプロンプト", "utf-8")
-    Settings(model="backup-model", provider_options={"codex": {"cli_path": "C:/codex.exe"}}).save(library.root)
-    backup = tmp_path / "snapshot.zip"
-    create_backup(library, backup)
-
-    shutil.rmtree(prompts)
-    (library.root / "prompts").mkdir()
-    (library.root / "prompts" / "chat_answer.txt").write_text("現在のプロンプト", "utf-8")
-    Settings(model="current-model", provider_options={"codex": {"cli_path": "C:/codex.exe"}}).save(library.root)
-
-    restore_backup(library, backup, import_settings=False)
-    assert Settings.load(library.root).model == "current-model"
-    assert sorted(p.name for p in (library.root / "prompts").iterdir()) == ["chat_answer.txt"]
-
-    restore_backup(library, backup, import_settings=True)
-    assert Settings.load(library.root).model == "backup-model"
-    assert sorted(p.name for p in (library.root / "prompts").iterdir()) == ["translation.txt"]
-    # The device's own path was never part of the backup.
-    assert "cli_path" not in (library.root / "settings.json").read_text("utf-8")
-    assert Settings.load(library.root).options("codex") == {"cli_path": "C:/codex.exe"}
-
-
-def test_restore_without_current_settings_leaves_none(library, tmp_path):
-    Settings(model="backup-model").save(library.root)
-    backup = tmp_path / "snapshot.zip"
-    create_backup(library, backup)
-    (library.root / "settings.json").unlink()
-    restore_backup(library, backup, import_settings=False)
-    assert not (library.root / "settings.json").exists()
 
 
 @pytest.mark.parametrize("model", ["gpt-5.6-sol", "llama3.1:8b", "hf.co/user/model-GGUF:Q4_K_M", "claude_opus", "",

@@ -5,7 +5,7 @@
 
 `just gen-api` runs this, then openapi-typescript turns the file into frontend/src/api/schema.d.ts
 (README「API の型」). The sidecar never serves its schema (openapi_url=None, so it is not open without
-the token), so it is taken from app.openapi() directly: the routes' models, and the events of /ws/events.
+the token), so it is taken from app.openapi() directly: the routes' models and the shared edit models.
 tests/test_openapi_schema.py checks that both files match the sidecar.
 """
 from __future__ import annotations

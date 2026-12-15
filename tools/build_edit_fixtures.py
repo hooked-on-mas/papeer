@@ -227,15 +227,6 @@ def main():
     invalid_annotation("highlight-color-trailing-newline", highlight, lambda annotation: annotation.update(color=annotation["color"] + "\n"))
     invalid_annotation("highlight-background-id-trailing-newline", highlight, lambda annotation: annotation.update(backgroundRevision=annotation["backgroundRevision"] + "\n"))
     import base64
-    backup_inputs = [(key, value.encode("utf-8")) for key, value in [([".notebook-change.json"], '{"pending":true}'),
-                     (["drafts", "a"], "未送信"), (["drafts", "😀"], "broken\u0000draft"), (["drafts", "\ue000"], ""),
-                     (["library.sqlite3-wal"], "raw WAL bytes"), (["papers", "古い", "original.pdf"], "%PDF-synthetic")]]
-    backup_entries = sorted([{"key": key, "sha256": hashlib.sha256(value).hexdigest(), "byteLength": len(value)} for key, value in backup_inputs], key=lambda entry: entry["key"])
-    backup_manifest = {"version": 1, "id": identity(9980), "source": {"kind": "desktop-library", "id": "frozen-fixture"},
-                       "entries": backup_entries, "containers": [["drafts"], ["empty"], ["papers"], ["papers", "古い"]]}
-    backup_manifest["inventorySha256"] = edit_content_hash({key: backup_manifest[key] for key in ("source", "entries", "containers")})
-    backup_fixture = {"plan": {"manifest": backup_manifest, "observationSha256": edit_content_hash(["fixture-observation-v1", 1])},
-                      "bodies": [{"sha256": hashlib.sha256(value).hexdigest(), "dataBase64": base64.b64encode(value).decode()} for _, value in backup_inputs]}
     image_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1kAAAAASUVORK5CYII=")
     image_metadata = {"id": identity(800), "sha256": hashlib.sha256(image_bytes).hexdigest(), "mediaType": "image/png", "byteLength": len(image_bytes)}
     image_binding = {"resourceId": image_metadata["id"], "sha256": image_metadata["sha256"]}
@@ -254,8 +245,6 @@ def main():
                                 "translation": {"root": translation_root, "batches": [translated_ink, translation_update]}, "intents": intents,
                                 "editRecords": [request, inverse, redo], "datasetManifest": dataset_manifest,
                                 "contentHashes": content_hashes, "datasetControls": control_fixture, "annotations": annotations,
-                                "legacyBackup": backup_fixture,
-                                "legacyMigrationInputs": migration_input_fixture(backup_fixture),
                                 "legacyMigrationHolds": [{"valid": True, "value": {"version": 1, "runId": identity(9981)}},
                                     {"valid": False, "value": {"version": True, "runId": identity(9981)}},
                                     {"valid": False, "value": {"version": 1, "runId": identity(9981) + "\n"}},
@@ -263,94 +252,6 @@ def main():
                                     {"valid": False, "value": {"version": 2, "runId": identity(9981)}},
                                     {"valid": False, "value": {"version": 1, "runId": identity(9981), "autoRelease": True}},
                                     {"valid": False, "value": None}]}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    build_legacy_drive_fixture()
-
-
-def build_legacy_drive_fixture():
-    """Raw source catalog shared by native HTTP and browser migration acceptance; no real Drive I/O."""
-    import base64
-    root = Path(__file__).resolve().parents[1]
-    folder, library = "legacy-folder", "legacy-manifest"
-    objects = {}
-
-    def add(identity, name, data=None, *, parents=None, properties=None, checksum=True):
-        metadata = {"id": identity, "name": name, "mimeType": "application/octet-stream" if data is not None else "application/vnd.google-apps.folder",
-                    "version": "9007199254740993", "parents": parents if parents is not None else [folder], "properties": properties or {}, "trashed": False}
-        if data is not None:
-            metadata["size"] = str(len(data))
-            if checksum:
-                metadata["sha256Checksum"] = hashlib.sha256(data).hexdigest()
-        objects[identity] = {"metadata": metadata, "dataBase64": base64.b64encode(data).decode() if data is not None else None}
-        return {"id": identity, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mime": "application/octet-stream"} if data is not None else None
-
-    add(folder, "Papeer Library", parents=[])
-    add("empty-folder", "empty")
-    add("nested-folder", "nested")
-    add("nested-file", "previous.md", "以前の本文😀".encode(), parents=["nested-folder"])
-    pdf = add("pdf-blob", "blob-pdf", (root / "tests/fixtures/sample.pdf").read_bytes())
-    data = add("data-blob", "blob-data", b'{"papers":[],"web_annotation_ops":[{"id":"already-applied","operation":"keep raw ledger"}]}')
-    external = add("external-blob", "moved-blob", bytes(range(256)), parents=["another-folder"], checksum=False)
-    add("old-blob", "old orphan blob", b"previous revision")
-    add("ink-operation", "ink-removed.json", b'{"action":"remove","target":"previously-imported"}', properties={"papeer": "ink-v1", "library": library})
-    add("note-operation", "note-malformed.json", b'{bad JSON: preserve before parsing', parents=[], properties={"papeer": "notes-v1", "library": library})
-    add("note-blob", "note-blob-tagged.json", b'{"content":"tagged old note"}', parents=[], properties={"papeer": "note-blob-v1", "library": library})
-    note_body = add("moved-note-body", "moved-note.json", b'{"content":"referenced note outside folder"}', parents=["another-folder"], checksum=False)
-    assert note_body is not None
-    note_ref = {key: note_body[key] for key in ("id", "sha256", "size")}
-    add("referenced-note-operation", "note-referenced.json", json.dumps({"version": 1, "blob": note_ref}).encode(), parents=[], properties={"papeer": "notes-v1", "library": library})
-    add("unrelated-operation", "other-library.json", b'{}', parents=[], properties={"papeer": "ink-v1", "library": "other-library"})
-    manifest = {"version": 1, "folder_id": folder, "revision": "source-revision", "updated_at": "2026-10-25T00:00:00Z", "items": [], "attachments": [],
-                "files": {"papers/source/original.pdf": pdf, "library-data.json": data, "moved.bin": external}}
-    add(library, "papeer-library.json", json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode(), properties={"papeer": "library-v1"})
-    value = {"identity": {"accountId": "permission-fixture", "libraryId": library}, "objects": objects, "excluded": ["unrelated-operation"]}
-    (root / "tests/fixtures/shared-legacy-drive.json").write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def migration_input_fixture(backup):
-    from papeer.core.migrations.legacy_backup import inventory_hash
-    peer, other, run = identity(9982), identity(9983), identity(9984)
-    plan = deepcopy(backup["plan"])
-    record = {"catalog": {"version": 1, "runId": run, "identity": {"accountId": "fixture", "libraryId": identity(1)},
-                          "peers": [{"id": peer, "sources": [deepcopy(plan["manifest"]["source"])]}]},
-              "inputs": [{"peerId": peer, "plan": plan}]}
-    cases = [{"name": "valid", "valid": True, "value": deepcopy(record)}]
-    for name in ("missing-input", "duplicate-input", "wrong-peer", "wrong-source", "run-id-as-backup", "bad-hash", "duplicate-peer", "empty-peer", "unknown-field", "boolean-version"):
-        bad = deepcopy(record)
-        if name == "missing-input":
-            bad["inputs"] = []
-        elif name == "duplicate-input":
-            bad["inputs"].append(deepcopy(bad["inputs"][0]))
-        elif name == "wrong-peer":
-            bad["inputs"][0]["peerId"] = other
-        elif name == "wrong-source":
-            bad["catalog"]["peers"][0]["sources"][0]["id"] = "uncovered"
-        elif name == "run-id-as-backup":
-            bad["inputs"][0]["plan"]["manifest"]["id"] = run
-        elif name == "bad-hash":
-            bad["inputs"][0]["plan"]["manifest"]["inventorySha256"] = "0" * 64
-        elif name == "duplicate-peer":
-            bad["catalog"]["peers"].append(deepcopy(bad["catalog"]["peers"][0]))
-        elif name == "empty-peer":
-            bad["catalog"]["peers"][0]["sources"] = []
-        elif name == "unknown-field":
-            bad["freezeComplete"] = True
-        elif name == "boolean-version":
-            bad["catalog"]["version"] = True
-        cases.append({"name": name, "valid": False, "value": bad})
-    shared = deepcopy(record)
-    shared["inputs"][0]["plan"]["manifest"]["source"] = {"kind": "drive", "id": "shared-source"}
-    shared_plan = shared["inputs"][0]["plan"]
-    shared_plan["manifest"]["inventorySha256"] = inventory_hash(shared_plan["manifest"])
-    shared["catalog"]["peers"][0]["sources"] = [deepcopy(shared_plan["manifest"]["source"])]
-    shared["catalog"]["peers"].append({"id": other, "sources": deepcopy(shared["catalog"]["peers"][0]["sources"])})
-    second = deepcopy(shared["inputs"][0])
-    second["peerId"], second["plan"]["manifest"]["id"] = other, identity(9985)
-    shared["inputs"].append(second)
-    cases.append({"name": "shared-drive", "valid": True, "value": deepcopy(shared)})
-    second["plan"]["manifest"]["entries"] = []
-    second["plan"]["manifest"]["inventorySha256"] = inventory_hash(second["plan"]["manifest"])
-    cases.append({"name": "shared-drive-disagrees", "valid": False, "value": shared})
-    return cases
 
 
 if __name__ == "__main__":

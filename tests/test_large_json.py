@@ -1,5 +1,5 @@
 """Large JSON files: translation-cache.json holds each translation once and is written less often,
-document.json is parsed once while it stays the same, and the reader and search read it once."""
+document.json is parsed once while it stays the same, and readers leave it as it was."""
 from __future__ import annotations
 
 import copy
@@ -12,15 +12,11 @@ import time
 import pymupdf as fitz
 import pytest
 
-from papeer.core import search, shared_json
+from papeer.core import shared_json
 from papeer.core.config import Settings
 from papeer.core.fileio import atomic_write_json
 from papeer.core.paths import PaperFiles
-from papeer.core.reading_state import reading_state, translation_text
-from papeer.core.reading_tools import translation_paragraphs
 from papeer.core.service import PaperService, stored_translations
-from papeer.core.storage import Library
-import papeer.core.translation_review as translation_review
 import papeer.core.translation_run as run_module
 from papeer.core.terminology import apply_glossary, effective_glossary
 from papeer.core import prompts
@@ -31,6 +27,7 @@ from papeer.providers import Cancelled
 import papeer.translation.translation as translation_module
 from papeer.translation.translation import RetryState, TranslationKey, page_fingerprint
 from _frozen_documents import SharedDocumentModified
+from _papers import Papers
 from test_workflow import FakeProvider
 
 
@@ -41,7 +38,7 @@ def _forget_shared_files():
     shared_json.clear()
 
 
-def make_paper(tmp_path: Path, pages: list[list[str]]) -> tuple[Library, str]:
+def make_paper(tmp_path: Path, pages: list[list[str]]) -> tuple[Papers, str]:
     """A paper whose pages hold the given paragraphs, far enough apart to be blocks of their own."""
     source = tmp_path / "source.pdf"
     with fitz.open() as pdf:
@@ -50,7 +47,7 @@ def make_paper(tmp_path: Path, pages: list[list[str]]) -> tuple[Library, str]:
             for index, text in enumerate(paragraphs):
                 page.insert_text((40, 70 + 250 * index), text, fontsize=12)
         pdf.save(source)
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(source)
     return library, identity
 
@@ -64,11 +61,11 @@ def read_saved(path: Path) -> dict | None:
         return None
 
 
-def read_cache(library: Library, identity: str) -> dict:
+def read_cache(library: Papers, identity: str) -> dict:
     return json.loads(PaperFiles(library.folder(identity)).translation_cache.read_text("utf-8"))
 
 
-def current_units(library: Library, identity: str) -> list[dict]:
+def current_units(library: Papers, identity: str) -> list[dict]:
     units = translation_units(library.document(identity))
     apply_glossary(units, effective_glossary(library, identity))
     return units
@@ -312,14 +309,12 @@ def test_document_is_parsed_once_until_the_file_is_replaced(tmp_path):
 
 def test_a_document_of_an_older_layout_is_extracted_again_written_compactly_and_kept(tmp_path):
     library, identity = make_paper(tmp_path, [["Original content on page one."]])
-    library.update(identity, title="Kept title")
     path = PaperFiles(library.folder(identity)).document_json
     older = dict(library.document(identity), layout_version=35, title="Old extracted title")
     path.write_text(json.dumps(older, indent=2), "utf-8")
     refreshed = library.document(identity)
     assert refreshed["layout_version"] == LAYOUT_VERSION
-    assert refreshed["title"] == (refreshed["extracted_title"] or "source")
-    assert library.paper(identity)["title"] == "Kept title"
+    assert refreshed["title"] == (refreshed["extracted_title"] or "document")
     assert "\n" not in path.read_text("utf-8")
     assert library.document(identity) is refreshed
 
@@ -401,38 +396,10 @@ def test_readers_leave_the_shared_document_as_it_was(tmp_path):
     shared = library.document(identity)
     service = PaperService(library, FakeProvider(), threading.Event())
     service.translate(identity, {1})
-    search.search_paper(library, identity, "content", "original")
-    (library.folder(identity) / "translation.md").unlink()
-    search.search_paper(library, identity, "適応", "translated")
-    reading_state(library, identity)
-    translation_text(library, identity, 1)
-    translation_paragraphs(library, identity)
     service.translate(identity)
     service.article(identity)
     assert library.document(identity) is shared
     assert shared == json.loads(PaperFiles(library.folder(identity)).document_json.read_text("utf-8"))
-
-
-def test_reference_recognition_leaves_the_document_as_it_was(tmp_path):
-    library, identity = make_paper(tmp_path, [["Original content on page one."], ["Original content on page two."]])
-    # Reference recognition works on copies of the blocks (the shared document is read-only in tests).
-    document = library.document(identity)
-    kept = copy.deepcopy(document)
-    assert translation_review.required_translation_pages(document) == [1, 2]
-    assert document == kept
-
-
-def test_search_of_an_unfinished_translation_divides_the_flows_once(tmp_path, monkeypatch):
-    from papeer.core import reading_state as reading_state_module
-    library, identity = make_paper(tmp_path, [[f"Original content on page {n}."] for n in (1, 2, 3)])
-    PaperService(library, FakeProvider(), threading.Event()).translate(identity)
-    (library.folder(identity) / "translation.md").unlink()
-    calls = []
-    original = reading_state_module.materialize_flows
-    monkeypatch.setattr(reading_state_module, "materialize_flows", lambda *args: calls.append(1) or original(*args))
-    found = search.search_paper(library, identity, "適応", "translated")
-    assert [item["page"] for item in found["results"]] == [1, 2, 3]
-    assert len(calls) == 1
 
 
 def test_files_people_read_keep_their_indentation(tmp_path):

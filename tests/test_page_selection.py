@@ -11,12 +11,9 @@ from urllib.error import HTTPError
 
 import pymupdf as fitz
 
-from papeer.core import exports
-from papeer.core.paths import PaperFiles
 from papeer.layout.page_selection import parse_page_selection
 from papeer.core.service import PaperService, stored_translations
 from papeer.pdf.pdf_engine import build_translated_pdf, translation_units
-from papeer.core.storage import Library
 from papeer.translation.translation import (BUILTIN_PROMPT_REVISION, EARLIER_BUILTIN_PROMPTS, TRANSLATION_PROTOCOL,
                                              TranslationKey, legacy_translation_fingerprint, prompt_identity,
                                              translation_identity)
@@ -26,6 +23,7 @@ from papeer.core.config import Settings
 from papeer.core.terminology import apply_glossary, effective_glossary
 from papeer.providers import create_provider
 from papeer.providers.openai_compat import OpenAICompatProvider, forget_refused_options
+from _papers import Papers
 from test_workflow import FakeProvider
 
 
@@ -48,7 +46,7 @@ class PageSelectionTests(unittest.TestCase):
                     for n in range(3):
                         pdf.new_page().insert_text((40, 70), f'Original content on page {n + 1}.')
                     pdf.save(source)
-                library = Library(root / 'library')
+                library = Papers(root / 'library')
                 identity, _ = library.import_pdf(source)
                 folder = library.folder(identity)
                 provider = FakeProvider()
@@ -95,7 +93,7 @@ class PageSelectionTests(unittest.TestCase):
                 for n in range(3):
                     pdf.new_page().insert_text((40, 70), f'Original content on page {n + 1}.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             folder = library.folder(identity)
             provider = FakeProvider()
@@ -122,7 +120,7 @@ class PageSelectionTests(unittest.TestCase):
                 for n in range(3):
                     pdf.new_page().insert_text((40, 70), f'Original content on page {n + 1}.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             folder = library.folder(identity)
             provider = FakeProvider()
@@ -155,7 +153,7 @@ class PageSelectionTests(unittest.TestCase):
                 for n in range(1, 4):
                     pdf.new_page().insert_text((40, 70), f'Original content on page {n}.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             first = FakeProvider()
             PaperService(library, first, threading.Event()).translate(identity, {1})
@@ -168,7 +166,7 @@ class PageSelectionTests(unittest.TestCase):
             # After a restart, and with another effort, the saved page is reused.
             provider = FakeProvider()
             provider.settings.reasoning_effort = 'high'
-            service = PaperService(Library(root / 'library'), provider, threading.Event())
+            service = PaperService(Papers(root / 'library'), provider, threading.Event())
             report = service.translate(identity, {1, 2})
             self.assertEqual(provider.calls, 1)
             self.assertEqual(report['already_translated_pages'], [1])
@@ -195,7 +193,7 @@ class PageSelectionTests(unittest.TestCase):
 
     def test_render_code_change_redraws_from_saved_translations(self):
         with tempfile.TemporaryDirectory() as temporary:
-            library = Library(Path(temporary))
+            library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             provider = FakeProvider()
             service = PaperService(library, provider, threading.Event())
@@ -259,7 +257,7 @@ class PageSelectionTests(unittest.TestCase):
                 for n in range(1, 3):
                     pdf.new_page().insert_text((40, 70), f'Original content on page {n}.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             settings = Settings(provider='api', model='local-model', translation_concurrency=1,
                                 provider_options={'api': {'base_url': 'http://localhost:1234/v1'}})
@@ -298,7 +296,7 @@ class PageSelectionTests(unittest.TestCase):
             for n in range(1, 4):
                 pdf.new_page().insert_text((40, 70), f'Original content on page {n}.')
             pdf.save(source)
-        library = Library(root / 'library')
+        library = Papers(root / 'library')
         identity, _ = library.import_pdf(source)
         provider = FakeProvider()
         PaperService(library, provider, threading.Event()).translate(identity, {1, 2})
@@ -438,7 +436,7 @@ class PageSelectionTests(unittest.TestCase):
 
     def test_paragraph_revision_keeps_the_key_and_model_the_page_was_translated_with(self):
         with tempfile.TemporaryDirectory() as temporary:
-            library = Library(Path(temporary))
+            library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             PaperService(library, FakeProvider(), threading.Event()).translate(identity, {1})
             cache_path = library.folder(identity) / 'translation-cache.json'
@@ -459,7 +457,7 @@ class PageSelectionTests(unittest.TestCase):
 
     def test_legacy_cache_without_code_version_is_retranslated(self):
         with tempfile.TemporaryDirectory() as temporary:
-            library = Library(Path(temporary))
+            library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             provider = FakeProvider()
             service = PaperService(library, provider, threading.Event())
@@ -482,7 +480,7 @@ class PageSelectionTests(unittest.TestCase):
                 pdf.new_page().insert_text((40, 70), 'class of systems under these assumptions.')
                 pdf.new_page().insert_text((40, 70), 'An unrelated complete paragraph on another page.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             sent = []
             class RecordingProvider(FakeProvider):
@@ -515,7 +513,7 @@ class PageSelectionTests(unittest.TestCase):
                 pdf.new_page().insert_text((40, 700), 'The proposed approach applies to the following')
                 pdf.new_page().insert_text((40, 70), 'class of systems under these assumptions.')
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             def build(*args, **kwargs):
                 if kwargs.get('page_numbers') == {2}:
@@ -532,7 +530,7 @@ class PageSelectionTests(unittest.TestCase):
 
     def test_file_write_failure_is_not_treated_as_page_layout_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
-            library = Library(Path(temporary))
+            library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             service = PaperService(library, FakeProvider(), threading.Event())
             with patch('papeer.core.translation_run.build_translated_pdf', side_effect=OSError('disk full')):
@@ -549,7 +547,7 @@ class PageSelectionTests(unittest.TestCase):
                     for number in range(1, 4):
                         pdf.new_page().insert_text((40, 70), f'Original content on page {number}.')
                     pdf.save(source)
-                library = Library(root / 'library')
+                library = Papers(root / 'library')
                 identity, _ = library.import_pdf(source)
                 folder = library.folder(identity)
                 provider = FakeProvider()
@@ -587,11 +585,6 @@ class PageSelectionTests(unittest.TestCase):
                                              translated[number - 1].get_pixmap().samples)
                         else:
                             self.assertIn('適応制御', translated[number - 1].get_text())
-                    with fitz.open(exports.interleaved_cache(PaperFiles(folder))) as paired:
-                        self.assertEqual(paired.page_count, 6)
-                        for index in range(3):
-                            self.assertEqual(paired[index * 2].get_text(), original[index].get_text())
-                            self.assertEqual(paired[index * 2 + 1].get_text(), translated[index].get_text())
                 calls = provider.calls
                 report = service.translate(identity)
                 self.assertEqual(provider.calls, calls)
@@ -613,7 +606,7 @@ class PageSelectionTests(unittest.TestCase):
                     page = pdf.new_page()
                     page.insert_text((40, 70), f'Original content on page {number}.', fontsize=12)
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             folder = library.folder(identity)
 
@@ -677,7 +670,7 @@ class PageSelectionTests(unittest.TestCase):
                 pdf.new_page().insert_text((40, 70), 'Translate this first page.')
                 pdf.new_page()
                 pdf.save(source)
-            library = Library(root / 'library')
+            library = Papers(root / 'library')
             identity, _ = library.import_pdf(source)
             report = PaperService(library, FakeProvider(), threading.Event()).translate(identity, {1})
             self.assertEqual(report['translated_pages'], [1])
@@ -685,7 +678,7 @@ class PageSelectionTests(unittest.TestCase):
 
     def test_invalid_selection_does_not_start_model_or_modify_library(self):
         with tempfile.TemporaryDirectory() as temporary:
-            library = Library(Path(temporary))
+            library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             provider = FakeProvider()
             for selection in [set(), {0}, {3}, {True}, {'1'}]:

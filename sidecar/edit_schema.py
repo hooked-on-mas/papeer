@@ -33,8 +33,6 @@ def add_edit_schemas(schema):
         "replace-dataset-control": {"record": ref("DatasetControlRecord"), "expectedId": {"anyOf": [ref("Id"), {"type": "null"}]}},
         "replace-intent": {"record": {"anyOf": [ref("EditIntentRecord"), {"type": "null"}]},
                            "expectedId": {"anyOf": [ref("Id"), {"type": "null"}]}},
-        "drive/read-resource": {"metadata": ref("ResourceMetadata")},
-        "drive/save-resource": {"metadata": ref("ResourceMetadata")},
     }
     for path, properties in fields.items():
         operation = schema["paths"]["/api/edits/" + path]["post"]

@@ -126,7 +126,7 @@ def provider_login(body: ProviderActionRequest | None = None) -> dict[str, Any]:
 def provider_check(body: ProviderActionRequest | None = None) -> JobStarted:
     provider = _requested_provider(body)
 
-    def action(cancel: threading.Event, progress: Any, _page_ready: Any) -> str:
+    def action(cancel: threading.Event, progress: Any) -> str:
         progress("接続を確認しています…")
         provider.cancel = cancel
         return provider.check()

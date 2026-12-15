@@ -9,7 +9,7 @@ import pytest
 
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.core.summary.figures import SUMMARY_CAPTION, render_summary_figure, summary_figures
 
 
@@ -129,7 +129,7 @@ def test_zero_images_with_source_captions_does_not_publish_or_call_model(tmp_pat
         page = pdf.new_page()
         page.insert_text((40, 50), "Figure 1: An experiment whose graphic was not extracted.")
         pdf.save(source)
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(source)
     files = PaperFiles(library.folder(identity))
     files.article_md.write_text("Previous summary", "utf-8")
@@ -363,7 +363,7 @@ def test_article_only_passes_grounded_assets_to_both_stages(tmp_path):
         page.insert_text((40, 158), "Figure 2: Single attention and multi-head attention.")
         add_image(page, fitz.Rect(40, 280, 180, 380))
         pdf.save(source)
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     paper_id, _ = library.import_pdf(source)
     document = copy.deepcopy(library.document(paper_id))  # The shared value is never changed in place.
     # Exercise splitting at the old boundary between an image and its caption.

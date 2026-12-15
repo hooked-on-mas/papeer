@@ -290,5 +290,10 @@ class ReferenceLayoutTests(unittest.TestCase):
                 self.assertIn('翻訳した本文', after[2].get_text())
 
 
+def test_a_reference_with_a_wrapped_volume_is_recognised():
+    reference = "6. Daniel Espinoza and Eduardo Moreno, A primal-dual aggregation algorithm,\nComputational Optimization and Applications\n59 (2014), no. 3, 617-638."
+    assert reference_evidence(reference)
+
+
 if __name__ == '__main__':
     unittest.main()

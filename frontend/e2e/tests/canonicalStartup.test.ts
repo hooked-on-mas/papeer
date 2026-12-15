@@ -38,7 +38,7 @@ async function draw(page: Page, y: number) {
   await page.mouse.up();
 }
 
-scenario('通常起動から手書き保存・Undo・再起動', { seed: false, timeout: 300_000 }, async (initial, t) => {
+scenario('通常起動から手書き保存・Undo・再起動', { timeout: 300_000 }, async (initial, t) => {
   let app = initial, page = app.page;
   t.diagnostic('phase: isolated ordinary entry and local setup');
   await page.getByRole('button', { name: '同期せずこの端末だけで使う', exact: true }).click();

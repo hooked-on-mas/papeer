@@ -1,7 +1,7 @@
 """The regions of a scanned page (papeer.layout.ocr_regions): text, formulas and figures, reading order, skew.
 
 The pages are the top halves of synthetic two-column papers rendered at 300 dpi (tests/fixtures/ocr,
-four gray levels, made by tools/make_ocr_fixtures.py); truth.json holds their text lines in points. A
+four gray levels); truth.json holds their text lines in points. A
 "scan" is the same page on gray paper, blurred and turned (deterministic, no noise).
 """
 from __future__ import annotations

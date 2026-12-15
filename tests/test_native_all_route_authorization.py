@@ -28,8 +28,6 @@ READS = {'read', 'receipt', 'pending', 'pending-records', 'pending-publications'
 WRITES = {'commit', 'publish', 'store-resource', 'replace-intent'}
 PRIVILEGED = {'initialize', 'receive', 'receive-publications', 'receive-records', 'acknowledge-upload',
               'acknowledge-import', 'replace-dataset-control', 'install-dataset', 'install-checkpoint'}
-DRIVE = {'drive/lease', 'drive/files', 'drive/check-lease', 'drive/read-json', 'drive/save-json',
-         'drive/read-resource', 'drive/save-resource'}
 BOOTSTRAP_LEASED = {'bootstrap/discover', 'bootstrap/peer', 'bootstrap/initialization/prepare',
                     'bootstrap/initialization/query', 'bootstrap/initialization/execute',
                     'bootstrap/initialization/acknowledge', 'bootstrap/inspect', 'bootstrap/revalidate',
@@ -99,7 +97,6 @@ def payloads(scope, request, handle):
     body = {'scope': scope}
     read = {**body, 'targetId': scope['libraryId']}
     resource = {**body, 'resourceId': ID}
-    drive = {**body, 'folderId': 'folder', 'leaseId': 'unused'}
     return {
         'read': read, 'intent': read, 'receipt': {**body, 'batchId': F['rootVersion']},
         'pending': scope, 'pending-records': scope, 'pending-publications': scope, 'checkpoint': scope,
@@ -117,10 +114,6 @@ def payloads(scope, request, handle):
         'acknowledge-import': {**body, 'batchId': F['rootVersion'], 'peerId': F['peer']['peerId']},
         'replace-dataset-control': {**body, 'record': {}, 'expectedId': None},
         'install-dataset': {**body, 'manifest': {}, 'checkpoint': {}}, 'install-checkpoint': {**body, 'checkpoint': {}},
-        'drive/lease': {**body, 'folderId': 'folder'}, 'drive/files': drive, 'drive/check-lease': drive,
-        'drive/read-json': {**drive, 'fileId': 'id'}, 'drive/save-json': {**drive, 'editId': F['requestId'], 'value': {}},
-        'drive/read-resource': {**drive, 'metadata': {}, 'blobId': 'id'},
-        'drive/save-resource': {**drive, 'metadata': {}, 'dataBase64': ''},
         'bootstrap/discover': {}, 'bootstrap/peer': {}, 'bootstrap/initialization/prepare': {'request': request},
         'bootstrap/initialization/query': {'requestId': request['control']['id']},
         'bootstrap/initialization/execute': {'requestId': request['control']['id']},
@@ -159,7 +152,7 @@ def assert_denied(client, path, body, headers, expected=403, params=None):
 
 
 def test_every_canonical_route_is_classified():
-    assert canonical_routes() == READS | WRITES | PRIVILEGED | DRIVE | BOOTSTRAP_LEASED | BOOTSTRAP_BEARER | PROVIDER_ATTEMPT | PROVIDER_OWNER | OFFLINE
+    assert canonical_routes() == READS | WRITES | PRIVILEGED | BOOTSTRAP_LEASED | BOOTSTRAP_BEARER | PROVIDER_ATTEMPT | PROVIDER_OWNER | OFFLINE
 
 
 def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revoked_capabilities(client, monkeypatch):
@@ -188,7 +181,7 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
         'foreign-bearer-capability': {**AUTH, 'X-Papeer-Host-Lease': foreign_lease, 'X-Papeer-Admission': foreign_admission},
     }
     for name, bad in variants.items():
-        for path in sorted(edits | DRIVE | OFFLINE_PROVIDER):
+        for path in sorted(edits | OFFLINE_PROVIDER):
             assert_denied(client, path, body[path], bad)
         # With a current lease, only the admission-bearing bootstrap route is affected by a bad admission.
         current_lease = bad.get('X-Papeer-Host-Lease') in (lease, other_lease)
@@ -200,7 +193,7 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
     # The configured bearer must arrive as a header; a query credential passes verify_token but grants no owner authority.
     for path in sorted(edits | BOOTSTRAP_LEASED | OFFLINE):
         assert_denied(client, path, body[path], {'X-Papeer-Host-Lease': lease, 'X-Papeer-Admission': admission}, params={'token': TOKEN})
-    for path in sorted(edits | DRIVE | BOOTSTRAP_LEASED | BOOTSTRAP_BEARER | OFFLINE):
+    for path in sorted(edits | BOOTSTRAP_LEASED | BOOTSTRAP_BEARER | OFFLINE):
         assert_denied(client, path, body.get(path, {}), {**headers, 'Authorization': 'Bearer wrong'}, expected=401)
         assert_denied(client, path, body.get(path, {}), {k: v for k, v in headers.items() if k != 'Authorization'}, expected=401)
     assert database_rows() == before
@@ -210,7 +203,7 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
         response = client.post('/api/edits/' + path, json=body[path], headers=headers)
         assert response.status_code == 200, (path, response.text)
     assert client.post('/api/edits/replace-intent', json=body['replace-intent'], headers=headers).json() == {'status': 'cleared'}
-    for path in sorted(PRIVILEGED | DRIVE):
+    for path in sorted(PRIVILEGED):
         assert_denied(client, path, body[path], headers)
     # A valid local lease/admission does not authorize provider enrollment.
     # Nor do fabricated unlock handles grant access. Lock is deliberately
@@ -223,13 +216,13 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
 
     # Released lease: every route rejects it afterwards.
     assert client.post(ROOT + '/release', json={}, headers=headers).json() == {'status': 'released'}
-    for path in sorted(edits | DRIVE | BOOTSTRAP_LEASED | OFFLINE):
+    for path in sorted(edits | BOOTSTRAP_LEASED | OFFLINE):
         assert_denied(client, path, body[path], headers)
     # Released admission only (lease still current) denies normal routes.
     other = {**AUTH, 'X-Papeer-Host-Lease': other_lease, 'X-Papeer-Admission': other_admission}
     assert client.post('/api/edits/pending', json=scope, headers=other).status_code == 200
     assert client.post(ROOT + '/release', json={'admissionId': other_admission}, headers=other).json() == {'status': 'released'}
-    for path in sorted(edits | DRIVE | OFFLINE_PROVIDER | {'bootstrap/revalidate'}):
+    for path in sorted(edits | OFFLINE_PROVIDER | {'bootstrap/revalidate'}):
         assert_denied(client, path, body[path], other)
     # A lease bound to another server-selected data root is foreign there, and current again at its own root.
     other = {**AUTH, 'X-Papeer-Host-Lease': other_lease}
@@ -248,7 +241,7 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
     assert client.post('/api/edits/pending', json=scope, headers=other).status_code == 200
     body['bootstrap/inspect'] = {'handleId': fresh}
     authority.revoke_all()
-    for path in sorted(edits | DRIVE | BOOTSTRAP_LEASED | OFFLINE):
+    for path in sorted(edits | BOOTSTRAP_LEASED | OFFLINE):
         assert_denied(client, path, body[path], other)
     assert database_rows() == before
 
@@ -266,7 +259,7 @@ def test_every_canonical_route_rejects_a_lease_expired_by_grant_rotation(client)
     # store-resource with self-consistent bytes, so its stateless hash check cannot answer before the authority.
     body['store-resource'] = {**body['store-resource'], 'sha256': hashlib.sha256(b'\x00').hexdigest(), 'dataBase64': 'AA=='}
     before = database_rows()
-    for path in sorted((READS | WRITES | PRIVILEGED | DRIVE | BOOTSTRAP_LEASED | OFFLINE) - {'bootstrap/release', 'publish'} - OFFLINE_CLEANUP):
+    for path in sorted((READS | WRITES | PRIVILEGED | BOOTSTRAP_LEASED | OFFLINE) - {'bootstrap/release', 'publish'} - OFFLINE_CLEANUP):
         assert_denied(client, path, body[path], headers)
     assert database_rows() == before
     # Offline lock, like release, may retire its own authority after durable

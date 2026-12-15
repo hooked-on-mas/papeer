@@ -11,10 +11,10 @@ sidecar does with them):
   its token is; withdraw removes it (only if it is this process's) on a clean exit.
 - TrackActivity and start_idle_exit: a sidecar the CLI started (launcher "cli", PAPEER_IDLE_EXIT set)
   leaves by itself once nothing has been asked of it for a while. Idle means all of: no running job, no
-  HTTP request in flight, no /ws/events open, and the last request ended at least the grace period ago.
+  HTTP request in flight, and the last request ended at least the grace period ago.
   GET /health and GET /api/instance are not requests in that sense: a CLI polls them while it waits for
   the sidecar to come up or to go, so counting them would let it keep an idle sidecar alive for ever.
-  (A started or finished request, a socket opening or closing: those reset the timer.)
+  (A started or finished request resets the timer.)
 
 Once the idle sidecar has decided to leave, TrackActivity answers every new HTTP request with 503
 `sidecar_closing` (the repo's error shape, {"detail", "code"}); the check and the decision are made under
@@ -268,13 +268,12 @@ def describe() -> dict[str, Any]:
 # --- What the sidecar is doing ---
 
 class Activity:
-    """The requests in flight, the event streams open, and when the last of them ended (guarded by one lock)."""
+    """The requests in flight and when the last of them ended (guarded by one lock)."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._guard = threading.Lock()
         self._clock = clock
         self._requests = 0
-        self._sockets = 0
         self._last = clock()
         self._closing = False
 
@@ -285,10 +284,6 @@ class Activity:
     @property
     def requests(self) -> int:
         return self._requests
-
-    @property
-    def sockets(self) -> int:
-        return self._sockets
 
     def idle_seconds(self) -> float:
         return self._clock() - self._last
@@ -310,18 +305,6 @@ class Activity:
             self._requests -= 1
             self._last = self._clock()
 
-    def open_socket(self) -> bool:
-        with self._guard:
-            if self._closing:
-                return False
-            self._sockets += 1
-            return True
-
-    def close_socket(self) -> None:
-        with self._guard:
-            self._sockets -= 1
-            self._last = self._clock()
-
     def wait_requests(self, at_most: int, timeout: float) -> bool:
         """Wait until no more than `at_most` requests are in flight; False if more still are after `timeout`."""
         deadline = time.monotonic() + timeout
@@ -337,7 +320,7 @@ class Activity:
         with self._guard:
             if self._closing:
                 return True
-            if self._requests or self._sockets or self._clock() - self._last < grace or jobs_running():
+            if self._requests or self._clock() - self._last < grace or jobs_running():
                 return False
             self._closing = True
             return True
@@ -351,22 +334,18 @@ def _jobs_running() -> bool:
 
 
 class TrackActivity:
-    """Count what the sidecar is asked (HTTP requests in flight, /ws/events open) and refuse once it is leaving.
+    """Count what the sidecar is asked (HTTP requests in flight) and refuse once it is leaving.
 
     A plain ASGI middleware rather than @app.middleware("http"): a streamed file
-    stays counted until its last byte is sent, and a WebSocket is not wrapped in a response (a
-    BaseHTTPMiddleware would break both).
+    stays counted until its last byte is sent (a BaseHTTPMiddleware would break that).
     """
 
     def __init__(self, app: ASGIApp):
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        kind = scope["type"]
-        if kind == "http":
+        if scope["type"] == "http":
             await self._http(scope, receive, send)
-        elif kind == "websocket":
-            await self._websocket(scope, receive, send)
         else:
             await self.app(scope, receive, send)
 
@@ -385,19 +364,6 @@ class TrackActivity:
             await self.app(scope, receive, send)
         finally:
             tracker.end_request()
-
-    async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
-        tracker = activity
-        if not tracker.open_socket():
-            # Before accept: the handshake is refused (the frontend reconnects, to the sidecar that replaces this).
-            await receive()  # websocket.connect
-            await send({"type": "websocket.close", "code": 1013})
-            return
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            tracker.close_socket()
-
 
 def _closing_response() -> JSONResponse:
     return JSONResponse(status_code=503, content={

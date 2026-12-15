@@ -53,11 +53,11 @@ def translate_source(sha256: str, body: TranslateRequest) -> JobStarted:
     selected = parse_page_selection(body.pages, paper.page_count()) if body.pages else None
     settings = deps.settings_for_run(body.model, body.effort)
 
-    def action(cancel: threading.Event, progress: Any, page_ready: Any) -> dict:
+    def action(cancel: threading.Event, progress: Any) -> dict:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()
-        service = PaperService(paper, provider, cancel, progress=progress, page_ready=page_ready)
+        service = PaperService(paper, provider, cancel, progress=progress)
         return service.translate(paper.paper_id, pages=selected)
 
     return deps.submit_job(JobKind.TRANSLATE, action, paper.paper_id)
@@ -88,7 +88,7 @@ def summarize_source(sha256: str, body: ArticleRequest) -> JobStarted:
     validate_summary_pages({"page_count": count}, selected)
     settings = deps.get_settings()
 
-    def action(cancel: threading.Event, progress: Any, _page_ready: Any) -> dict:
+    def action(cancel: threading.Event, progress: Any) -> dict:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()

@@ -1,6 +1,5 @@
 """Stopping a sync, backup or restore, and shutting the sidecar down without leaving work half done."""
 from __future__ import annotations
-from tests._memos import read_memo, set_memo
 
 import asyncio
 import os
@@ -16,9 +15,7 @@ from unittest.mock import Mock
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core.reading_tools import create_backup, restore_backup
-from papeer.core.storage import Library
-from papeer.providers import Cancelled, check_cancel
+from papeer.providers import check_cancel
 from sidecar import deps
 from sidecar.app import app
 from sidecar.lifecycle import instance
@@ -29,7 +26,6 @@ from _isolation import point_pc_folders
 
 TOKEN = "correct-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
-FIXTURE_PDF = Path(__file__).parent.parent / "fixtures/sample.pdf"
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -56,7 +52,7 @@ def wait_until(condition, timeout: float = 5.0) -> None:
 
 
 def cancellable_job(started: threading.Event):
-    def action(cancel, progress, _page_ready):
+    def action(cancel, progress):
         started.set()
         while True:
             check_cancel(cancel)
@@ -200,41 +196,6 @@ def test_a_job_closed_right_after_it_was_submitted_is_waited_for():
 
 def test_wait_idle_is_true_without_jobs():
     assert JobManager().wait_idle(0) is True
-
-
-# --- Cancelling a backup or a restore leaves the library and the destination as they were ---
-
-@pytest.fixture
-def library(tmp_path):
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(FIXTURE_PDF)
-    return lib, identity
-
-
-def test_cancelled_backup_leaves_no_file(library, tmp_path):
-    lib, _ = library
-    cancel = threading.Event()
-    cancel.set()
-    out = tmp_path / "out"
-    out.mkdir()
-    with pytest.raises(Cancelled):
-        create_backup(lib, out / "backup.zip", cancel)
-    assert list(out.iterdir()) == []
-
-
-def test_cancelled_restore_keeps_the_library(library, tmp_path):
-    lib, identity = library
-    archive = tmp_path / "backup.zip"
-    create_backup(lib, archive)
-    set_memo(lib, identity, note="after backup")
-    cancel = threading.Event()
-    cancel.set()
-    with pytest.raises(Cancelled):
-        restore_backup(lib, archive, cancel)
-    assert read_memo(lib, identity) == "after backup"
-    assert sorted(p.name for p in lib.root.parent.iterdir()) == ["backup.zip", "library"]
-
-
 
 
 def test_a_request_stays_counted_until_its_file_is_sent(exits, monkeypatch):

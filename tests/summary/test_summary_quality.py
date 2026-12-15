@@ -9,7 +9,7 @@ import pytest
 from _summary_responses import clean_summary_response
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.core.summary.quality import AUDIT_SCHEMA, finalize_article, verify_edits
 from papeer.providers import Cancelled
 
@@ -312,7 +312,7 @@ def test_audit_gets_specific_feedback_to_repair_its_own_coverage_quote():
 
 
 def test_no_convergence_is_bounded_and_does_not_replace_existing_article(tmp_path):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(Path(__file__).parent.parent / "fixtures/sample.pdf")
     files = PaperFiles(library.folder(identity))
     files.article_md.write_text("Previously accepted article", "utf-8")

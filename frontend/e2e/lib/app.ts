@@ -2,7 +2,7 @@
  * One launch of the app for one scenario: a new library, sidecar and WebView2 profile in a temporary
  * folder, driven over the Chrome DevTools Protocol (playwright-core's connectOverCDP).
  *
- * Order: folders → sidecar (python -m sidecar on 8000) → the scenario's data through the API → the debug
+ * Order: folders → sidecar (python -m sidecar on 8000) → beforeApp → the debug
  * papeer.exe (page from the shared Vite on 1420) → check that WebView2 uses the temporary profile (else stop
  * at once and fail) → connect. close() force-stops everything and deletes the folder, once no process
  * names it any more.
@@ -39,23 +39,9 @@ export function runInfo(): RunInfo {
   return JSON.parse(raw) as RunInfo;
 }
 
-export interface PaperSeed {
-  /** A file made by tools/e2e_pdfs.py (twocol.pdf, observer.pdf, gradient.pdf, lyapunov.pdf) or "sample.pdf". */
-  file: string;
-  collection?: string;
-  tags?: string[];
-}
-
 export interface LaunchOptions {
-  papers?: PaperSeed[];
-  /** Empty folders to create. */
-  collections?: string[];
-  /** Tags to create (without papers). */
-  tags?: string[];
-  /** Runs after the data is in place and before the app starts (e.g. to edit settings.json). */
+  /** Runs before the app starts (e.g. to edit settings.json). */
   beforeApp?: (dirs: IsolatedDirs) => void | Promise<void>;
-  /** Skip all API seeding, including the test AI settings, for an ordinary empty startup. */
-  seed?: boolean;
   /** Let the real Tauri exit IPC run; intended only for explicit window-close scenarios. */
   guardExit?: boolean;
   viewport?: { width: number; height: number };
@@ -132,8 +118,6 @@ export interface App {
   context: BrowserContext;
   page: Page;
   cdp: CDPSession;
-  /** Paper ids by file name of the seed. */
-  paperIds: Record<string, string>;
   /** Console errors and uncaught exceptions of the page. */
   consoleErrors: string[];
   /** The WebView2 profile folder (--user-data-dir), checked to be inside `dirs.webview`. */
@@ -278,8 +262,6 @@ async function launch(name: string, options: LaunchOptions, existingRoot?: strin
   try {
     await startSidecar();
     mark("sidecar");
-    const paperIds = options.seed === false ? {} : await seed(api, run, dirs, options);
-    mark("論文の取り込み");
     await options.beforeApp?.(dirs);
 
     if (!await isListening(VITE_PORT)) throw new Error(`Vite（ポート ${VITE_PORT}）が起動していません。`);
@@ -357,7 +339,7 @@ async function launch(name: string, options: LaunchOptions, existingRoot?: strin
     };
     mark("画面");
     const launched: Launch = {
-      name, dirs, api, browser: connected, context, page, cdp, paperIds, consoleErrors, webviewProfile, timings,
+      name, dirs, api, browser: connected, context, page, cdp, consoleErrors, webviewProfile, timings,
       setViewport,
       stopSidecar,
       startSidecar,
@@ -368,7 +350,7 @@ async function launch(name: string, options: LaunchOptions, existingRoot?: strin
       sidecarRunning: () => !!sidecar && sidecar.child.exitCode === null && sidecar.child.signalCode === null,
       restart: async () => {
         await close(true);
-        return launch(name, { ...options, seed: false, beforeApp: undefined }, root, tracker);
+        return launch(name, { ...options, beforeApp: undefined }, root, tracker);
       },
       saveFailure: async (error) => {
         fs.mkdirSync(run.resultsDir, { recursive: true });
@@ -403,32 +385,6 @@ async function launch(name: string, options: LaunchOptions, existingRoot?: strin
     await close().catch((cleanup) => console.error(`後始末に失敗しました: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}`));
     throw error;
   }
-}
-
-/** Puts the scenario's data in place through the API; the paper ids by seed file. */
-async function seed(api: Api, run: RunInfo, dirs: IsolatedDirs, options: LaunchOptions): Promise<Record<string, string>> {
-  // Translation goes to the stand-in AI; one request at a time keeps the order of pages predictable.
-  await api.call("PUT", "/api/settings", {
-    provider: "api", model: "papeer-e2e-stub", translation_concurrency: 1,
-    provider_options: { api: { base_url: `${run.stubUrl}/v1`, model: "papeer-e2e-stub" } },
-  });
-  for (const name of options.collections ?? []) await api.call("POST", "/api/collections", { name });
-  for (const name of options.tags ?? []) await api.call("POST", "/api/tags", { name });
-  const ids: Record<string, string> = {};
-  const inbox = path.join(dirs.root, "inbox");
-  fs.mkdirSync(inbox, { recursive: true });
-  for (const paper of options.papers ?? []) {
-    const source = paper.file === "sample.pdf" ? path.join(REPO, "tests", "fixtures", "sample.pdf") : path.join(run.pdfDir, paper.file);
-    const copy = path.join(inbox, paper.file);
-    fs.copyFileSync(source, copy);
-    const started = await api.call("POST", "/api/papers/import", { paths: [copy], collection: paper.collection ?? null });
-    const job = await api.job(started.job_id);
-    const id = job.result.paper_ids[0] as string;
-    ids[paper.file] = id;
-    for (const tag of paper.tags ?? []) await api.call("POST", "/api/tags", { name: tag });
-    if (paper.tags?.length) await api.call("PATCH", `/api/papers/${id}`, { tags: paper.tags });
-  }
-  return ids;
 }
 
 /**

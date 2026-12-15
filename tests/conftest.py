@@ -95,13 +95,13 @@ def isolated_app_data(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def frozen_shared_documents(monkeypatch):
-    """Library.document gives every caller the same value until document.json changes: changing it
+    """CachedPaper.document gives every caller the same value until document.json changes: changing it
     in place (instead of a copy) raises in tests (tests/_frozen_documents.py)."""
     try:
-        from papeer.core.storage import Library
+        from papeer.core.ai_cache import CachedPaper
     except ModuleNotFoundError:  # A pytester run of this conftest outside the repository (test_isolation).
         return
-    monkeypatch.setattr(Library, "document", frozen_view(Library.document))
+    monkeypatch.setattr(CachedPaper, "document", frozen_view(CachedPaper.document))
 
 
 def pytest_sessionfinish(session):

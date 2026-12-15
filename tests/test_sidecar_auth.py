@@ -7,8 +7,6 @@ import sys
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 import pytest
-from starlette.routing import WebSocketRoute
-from starlette.websockets import WebSocketDisconnect
 
 from papeer.core import instance as instance_module
 from sidecar import app as app_module
@@ -30,10 +28,6 @@ def _flatten_with_prefix(routes, prefix=""):
             yield from _flatten_with_prefix(inner.routes, prefix + route.include_context.prefix)
         else:
             yield route, prefix
-
-
-def _flatten(routes):
-    return (route for route, _ in _flatten_with_prefix(routes))
 
 
 def http_routes() -> list[tuple[str, str]]:
@@ -111,35 +105,6 @@ def test_packaged_sidecar_ignores_the_development_flag(client, monkeypatch):
 def test_api_documentation_is_not_served(client, monkeypatch, path):
     monkeypatch.setenv("PAPEER_TOKEN", TOKEN)
     assert client.get(path, params={"token": TOKEN}).status_code == 404
-
-
-def test_event_socket_needs_the_token(monkeypatch):
-    monkeypatch.setenv("PAPEER_TOKEN", TOKEN)
-    assert any(isinstance(r, WebSocketRoute) and r.path == "/ws/events" for r in _flatten(app.routes))
-    with TestClient(app) as client:
-        for url in ("/ws/events", "/ws/events?token=wrong", "/ws/events?token="):
-            with pytest.raises(WebSocketDisconnect) as refused:
-                with client.websocket_connect(url):
-                    pass
-            assert refused.value.code == 1008
-        with client.websocket_connect(f"/ws/events?token={TOKEN}") as socket:
-            socket.send_text("ping")
-
-
-def test_event_socket_is_closed_when_no_token_is_configured():
-    with TestClient(app) as client:
-        for url in ("/ws/events", "/ws/events?token=", "/ws/events?token=anything"):
-            with pytest.raises(WebSocketDisconnect) as refused:
-                with client.websocket_connect(url):
-                    pass
-            assert refused.value.code == 1008
-
-
-def test_event_socket_opens_without_a_token_under_the_development_flag(monkeypatch):
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    with TestClient(app) as client:
-        with client.websocket_connect("/ws/events") as socket:
-            socket.send_text("ping")
 
 
 def test_development_flag_has_no_legacy_spelling(client, monkeypatch):

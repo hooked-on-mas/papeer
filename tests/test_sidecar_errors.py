@@ -91,7 +91,7 @@ def test_a_failed_job_reports_the_message_not_the_key(caplog):
     manager = JobManager()
     finished = threading.Event()
 
-    def action(cancel, progress, page_ready):
+    def action(cancel, progress):
         try:
             return {}["abc"]
         finally:
@@ -146,11 +146,9 @@ def test_the_cores_own_value_errors_are_400_and_others_bugs(caplog):
     from sidecar.errors import expected_response
 
     names = {cls.__name__ for cls in _core_value_errors()}
-    assert {"InsufficientSpaceError", "NewerSchemaError", "LibraryMissingError", "RetryLimitExceeded", "Invalid"} <= names
-    # Errors that carry more than a message are made from what they describe.
-    made = {"ResearchIdentityMismatch": lambda cls: cls({"title": "文献"}, {"title": "別の文献", "doi": "", "arxiv_id": "", "sources": []})}
+    assert {"InsufficientSpaceError", "RetryLimitExceeded", "Invalid"} <= names
     for cls in _core_value_errors():
-        response = expected_response(made.get(cls.__name__, lambda cls: cls("日本語の説明"))(cls))
+        response = expected_response(cls("日本語の説明"))
         assert response is not None and response.status_code == 400, cls
     assert expected_response(ValueError("日本語の説明")).status_code == 400
 

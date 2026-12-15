@@ -1,16 +1,15 @@
-"""The sidecar application: startup, CORS, job events, and the route modules."""
+"""The sidecar application: startup, CORS and the route modules."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-import json
 import logging
 import os
 import socket
 import sys
 from typing import Any, AsyncGenerator
 
-from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
@@ -24,7 +23,6 @@ from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
-from sidecar.lifecycle.job_types import event_schemas
 from sidecar.routes import ai, canonical_bootstrap, edits, provider_owner, settings, system
 from sidecar.canonical_host import AuthorityError
 from sidecar.edit_schema import add_edit_schemas
@@ -33,7 +31,6 @@ from sidecar.edit_schema import add_edit_schemas
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     provider_owner.start_lifetime()
-    deps.job_manager.set_loop(asyncio.get_running_loop())
     # Started here, not in main(): the idle timer begins when the server is about to answer, so a slow start
     # is never counted as idleness. Only a sidecar the CLI started, and asked to (PAPEER_IDLE_EXIT).
     grace = instance.idle_exit_grace()
@@ -131,52 +128,15 @@ app.include_router(system.public)
 
 
 def openapi() -> dict[str, Any]:
-    """The API's schema (never served: openapi_url=None), with the events of /ws/events among its components."""
+    """The API's schema (never served: openapi_url=None), with the shared edit models among its components."""
     if app.openapi_schema is None:
         schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
-        components = schema.setdefault("components", {}).setdefault("schemas", {})
-        for name, event_schema in event_schemas().items():
-            components.setdefault(name, event_schema)
         add_edit_schemas(schema)
         app.openapi_schema = schema
     return app.openapi_schema
 
 
 app.openapi = openapi
-
-
-@app.websocket("/ws/events")
-async def ws_events(websocket: WebSocket, token: str | None = Query(None)) -> None:
-    """Job progress, pushed to whoever listens (the events of sidecar/lifecycle/job_types.py)."""
-    if not deps.token_matches(token):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    await websocket.accept()
-    manager = deps.job_manager
-    queue: asyncio.Queue = asyncio.Queue()
-    manager.add_listener(queue)
-    try:
-        while True:
-            send_task = asyncio.create_task(queue.get())
-            recv_task = asyncio.create_task(websocket.receive_text())
-            done, pending = await asyncio.wait([send_task, recv_task], return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-
-            if recv_task in done:
-                try:
-                    await recv_task
-                except WebSocketDisconnect:
-                    break
-
-            if send_task in done:
-                event = await send_task
-                await websocket.send_text(json.dumps(event, ensure_ascii=False))
-    except Exception:  # noqa: BLE001, S110 - the window went away mid-send: the listener is removed below.
-        pass
-    finally:
-        manager.remove_listener(queue)
 
 
 def startup_error() -> str | None:

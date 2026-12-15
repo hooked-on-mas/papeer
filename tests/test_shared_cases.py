@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from papeer.core.config import Settings
-from papeer.core.storage import collection_ancestors, in_collection, normalize_collection_name
 from papeer.layout.page_selection import parse_page_selection
 from papeer.providers import create_provider
 from papeer.providers.claude_code import ClaudeCodeProvider
@@ -37,18 +36,6 @@ class SharedCaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError) as raised:
                         parse_page_selection(case["value"], case["page_count"])
                     self.assertEqual(str(raised.exception), case["error"])
-
-    def test_collection_paths(self):
-        folders = cases("collection_paths.json")
-        for case in folders["normalize"]:
-            with self.subTest(normalize=case["value"]):
-                self.assertEqual(normalize_collection_name(case["value"]), case["path"])
-        for case in folders["ancestors"]:
-            with self.subTest(ancestors=case["value"]):
-                self.assertEqual(collection_ancestors(case["value"]), case["ancestors"])
-        for case in folders["inside"]:
-            with self.subTest(inside=case["value"], path=case["path"]):
-                self.assertEqual(in_collection(case["value"], case["path"]), case["inside"])
 
     def test_cli_failures(self):
         """A failed CLI run is sent again or not, and names its cause, as the frontend tells the user."""

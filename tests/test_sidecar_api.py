@@ -59,7 +59,7 @@ def test_auth_token():
 def test_concurrency_conflict(test_env):
     client, _ = test_env
 
-    def slow_action(cancel, progress, page_ready):
+    def slow_action(cancel, progress):
         time.sleep(1.0)
 
     job = job_manager.submit_job("check", slow_action, paper_id=None)

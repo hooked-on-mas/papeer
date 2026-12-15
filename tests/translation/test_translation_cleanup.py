@@ -1,8 +1,7 @@
-"""Translation leftovers: page previews that nothing shows any more, and interleaved.pdf built on demand."""
+"""Translation leftovers: page previews that nothing shows any more."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import threading
 from unittest.mock import patch
@@ -10,14 +9,13 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
-from papeer.core import exports
 from papeer.core.fileio import atomic_write_json
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
 from papeer.providers import Cancelled
 from papeer.translation.translation_preview import (
     PREVIOUS_CACHE, read_preview, remove_unused_runs, translated_page, translated_page_numbers)
+from _papers import Papers
 from test_workflow import FakeProvider
 
 
@@ -91,7 +89,7 @@ def test_runs_without_a_preview_are_removed_and_unreadable_previews_keep_everyth
 def _three_page_paper(tmp_path):
     source = tmp_path / "source.pdf"
     _pdf(source, *(f"Original content on page {n}." for n in range(1, 4)))
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(source)
     return library, identity, library.folder(identity)
 
@@ -128,31 +126,3 @@ def test_failure_before_the_new_preview_is_saved_keeps_the_pages_the_reader_show
     assert list((folder / "translation-pages").rglob("*.pdf")) == []
     assert translated_page(folder, 1) == (folder / "translated.pdf", 1)
     assert translated_page_numbers(folder, 3) == [1, 2, 3]
-
-
-def test_interleaved_pdf_is_built_on_demand_reused_and_exported(tmp_path):
-    folder = tmp_path / "paper"
-    _pdf(folder / "original.pdf", "Original 1", "Original 2")
-    _pdf(folder / "translated.pdf", "訳 1", "訳 2")
-    files = PaperFiles(folder)
-    # Exporting without a current copy builds straight to the destination and leaves none behind.
-    exports.build_paired_pdf(files, "interleaved", tmp_path / "first.pdf")
-    assert not files.interleaved_pdf.exists()
-    with fitz.open(tmp_path / "first.pdf") as pdf:
-        assert pdf.page_count == 4 and "Original 2" in pdf[2].get_text()
-    built = exports.interleaved_cache(files)
-    assert built == files.interleaved_pdf and exports.interleaved_is_current(files)
-    with patch("papeer.core.exports.interleaved_pdf", side_effect=AssertionError("rebuilt")):
-        assert exports.interleaved_cache(files) == built
-        exports.build_paired_pdf(files, "interleaved", tmp_path / "copy.pdf")
-    assert (tmp_path / "copy.pdf").read_bytes() == built.read_bytes()
-    # A copy older than the translation is stale.
-    earlier = files.translated_pdf.stat().st_mtime_ns - 10**9
-    os.utime(built, ns=(earlier, earlier))
-    assert not exports.interleaved_is_current(files)
-    progress = []
-    exports.interleaved_cache(files, progress.append)
-    assert progress and exports.interleaved_is_current(files)
-    exports.discard_interleaved(files)
-    assert not files.interleaved_pdf.exists()
-    exports.discard_interleaved(files)  # Already gone: nothing to do.

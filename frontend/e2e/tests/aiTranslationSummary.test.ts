@@ -4,7 +4,7 @@ import { runInfo, scenario } from '../lib/app.ts';
 
 const libraryName = 'AI isolated library';
 
-scenario('翻訳と要約を実行して資料へ登録し、本文と要約を切り替える', { seed: false, timeout: 300_000 }, async (app, t) => {
+scenario('翻訳と要約を実行して資料へ登録し、本文と要約を切り替える', { timeout: 300_000 }, async (app, t) => {
   const { page } = app;
   await app.api.call('PUT', '/api/settings', { provider: 'api', model: 'papeer-e2e-stub', translation_concurrency: 1,
     provider_options: { api: { base_url: `${runInfo().stubUrl}/v1`, model: 'papeer-e2e-stub' } } });

@@ -8,7 +8,7 @@ A lock file must never hold data. On Windows a locked byte range cannot be read 
 for a look at what the holder wrote), and the lock sits on byte 0 whether or not the file has one. What
 the holder wants to publish goes into another file (see papeer.core.instance).
 
-Used by papeer.core.local_history (the history of a library, waited for) and papeer.core.instance (the
+Used by papeer.core.device_authority (this PC's writers, waited for) and papeer.core.instance (the
 library's single running Papeer, never waited for).
 """
 from __future__ import annotations

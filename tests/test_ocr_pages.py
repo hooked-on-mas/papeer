@@ -5,21 +5,18 @@ The math cases guard against false positives: symbol fonts, private-use math gly
 and dvips Type3 math fonts (which extract as control characters) must not make a
 readable page "要OCR".
 """
-import json
 import threading
 import time
 
 import pymupdf as fitz
 import pytest
 
-from papeer.core.reading_state import reading_state
-from papeer.core.storage import Library
-from papeer.core.translation_review import required_translation_pages
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
 from papeer.layout.math_layout import annotate_math_fonts
 from papeer.layout.ocr_pages import GARBLED_RATIO, PARTIAL_RATIO, garbled_ratio
 from papeer.pdf.pdf_engine import extract_pdf, translation_units
+from _papers import Papers
 from test_workflow import FakeProvider
 
 PROSE = ("We show that the proposed controller improves the tracking accuracy of the plant. "
@@ -237,21 +234,6 @@ def test_garbled_page_is_listed_and_kept_out_of_translation(tmp_path, monkeypatc
     assert all(bool(b.get("needs_ocr")) == (b["page"] == 2) for b in document["blocks"])
     assert {u["page"] for u in translation_units(document)} == {1, 3}
     assert not any(2 in group["pages"] for group in document["continuations"])
-    assert required_translation_pages(document) == [1, 3]
-
-    root = tmp_path / "library"
-    lib = Library(root)
-    paper_id, _ = lib.import_pdf(source)
-    reading = reading_state(lib, paper_id)
-    assert reading["translation_required_pages"] == [1, 3]
-    assert [(e["page"], e["reason"]) for e in reading["ocr_pages"]] == [(2, "garbled")]
-
-    # Extraction caches from before the check have no list.
-    cache = lib.folder(paper_id) / "document.json"
-    saved = json.loads(cache.read_text("utf-8"))
-    del saved["ocr_pages"]
-    cache.write_text(json.dumps(saved), encoding="utf-8")
-    assert lib.reading_info(paper_id)["ocr_pages"] == []
 
 
 def test_renumbered_subset_font_under_a_readable_footer(tmp_path):
@@ -306,7 +288,7 @@ def test_scanned_image_page_needs_ocr_but_a_captioned_figure_does_not(tmp_path):
         pdf.save(source)
     document = extract_pdf(source)
     assert document["ocr_pages"] == [{"page": 2, "reason": "image"}]
-    assert 2 not in required_translation_pages(document)
+    assert 2 not in {u["page"] for u in translation_units(document)}
 
 
 def test_short_rotated_figure_caption_with_overlapping_watermark_is_not_a_scan(tmp_path):
@@ -329,44 +311,6 @@ def test_short_rotated_figure_caption_with_overlapping_watermark_is_not_a_scan(t
     assert document["ocr_pages"] == [{"page": 2, "reason": "image"}]
     assert any(b.get("kind") == "figure" and "Framework architecture" in b["text"]
                for b in document["blocks"] if b["page"] == 1)
-
-
-def test_caption_ocr_upgrade_keeps_manual_blocks_and_real_scans(tmp_path, monkeypatch):
-    source = tmp_path / "caption-upgrade.pdf"
-    panel = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), False)
-    panel.clear_with(200)
-    with fitz.open() as pdf:
-        page = pdf.new_page(width=500, height=710)
-        page.insert_image(fitz.Rect(50, 150, 450, 555), pixmap=panel, keep_proportion=False)
-        page.insert_image(fitz.Rect(110, 90, 370, 600), pixmap=panel, keep_proportion=False)
-        page.insert_text((390, 450), "Fig. 4.1. Framework architecture", fontsize=10, rotate=90)
-        page = pdf.new_page(width=500, height=710)
-        page.insert_image(page.rect, pixmap=panel, keep_proportion=False)
-        page.insert_text((390, 450), "Fig. 4.1. Framework architecture", fontsize=10, rotate=90)
-        _prose_page(pdf)
-        pdf.save(source)
-    library = Library(tmp_path / "library")
-    pid, _ = library.import_pdf(source)
-    path = PaperFiles(library.folder(pid)).document_json
-    document = json.loads(path.read_text("utf8"))
-    document["layout_version"] = 36
-    document["ocr_pages"].insert(0, {"page": 1, "reason": "image"})
-    for block in document["blocks"]:
-        if block["page"] == 1:
-            block["needs_ocr"] = True
-        if block["page"] == 3:
-            block["id"] = "manually-corrected-" + block["id"]
-            block["bbox"][0] += 2
-    path.write_text(json.dumps(document), encoding="utf8")
-    monkeypatch.setattr("papeer.core.library_papers.extract_pdf", lambda *_args, **_kwargs: pytest.fail("Unexpected source re-extraction"))
-    before_units = translation_units(document)
-    refreshed = library.document(pid)
-    assert refreshed["layout_version"] == 37
-    assert refreshed["ocr_pages"] == [{"page": 2, "reason": "image"}]
-    assert translation_units(refreshed) == before_units
-    for before, after in zip(document["blocks"], refreshed["blocks"]):
-        assert after == {k: v for k, v in before.items() if k != "needs_ocr" or before["page"] != 1}
-    assert document["ocr_pages"][0]["page"] == 1  # No mutation of the shared extraction.
 
 
 def _column_page(pdf, left, right_rows):
@@ -417,7 +361,6 @@ def test_partly_garbled_page_translates_its_readable_paragraphs(tmp_path):
     assert garbled and all("\x01" in b["text"] for b in garbled)
     units = translation_units(document)
     assert units and all("\x01" not in u["text"] for u in units)
-    assert required_translation_pages(document) == [1]
 
 
 def test_scanned_page_with_a_download_stamp_needs_ocr(tmp_path):
@@ -437,7 +380,7 @@ def test_scanned_page_with_a_download_stamp_needs_ocr(tmp_path):
 
 @pytest.fixture
 def library(tmp_path):
-    return Library(tmp_path / "library")
+    return Papers(tmp_path / "library")
 
 
 def test_translation_names_ocr_pages_and_explains_papers_without_text(tmp_path, library):
@@ -460,9 +403,6 @@ def test_translation_names_ocr_pages_and_explains_papers_without_text(tmp_path, 
     paper_id, _ = library.import_pdf(only)
     with pytest.raises(ValueError, match="要OCR"):
         PaperService(library, FakeProvider(), threading.Event()).translate(paper_id)
-    from papeer.core.library_list import translation_state
-    state = translation_state(library.folder(paper_id), 1)
-    assert state["translation_required_count"] == 0 and state["translation_ocr_count"] == 1
 
 
 def test_garbled_stamp_in_the_margin_is_kept_without_listing_the_page(tmp_path):

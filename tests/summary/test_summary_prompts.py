@@ -11,12 +11,12 @@ import pytest
 from papeer.core import prompts
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
+from _papers import Papers
 
 
 @pytest.mark.parametrize("custom", [None, "独自の指示\n{{summary_style}}", "独自の指示"])
 def test_summary_sends_expanded_guidance_to_every_stage(tmp_path, custom):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     paper_id, _ = library.import_pdf(Path(__file__).parent.parent / "fixtures" / "sample.pdf")
     document = copy.deepcopy(library.document(paper_id))
     document["pages"][0]["text"] = "Source text. " * 2500  # Several notes requests.

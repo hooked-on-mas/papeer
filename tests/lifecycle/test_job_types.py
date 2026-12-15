@@ -1,5 +1,5 @@
-"""The job contract (sidecar/lifecycle/job_types.py): kinds, a result model per kind, the finished jobs kept for
-GET /api/jobs/{job_id}, and the events of /ws/events, as the frontend's types follow them."""
+"""The job contract (sidecar/lifecycle/job_types.py): kinds, a result model per kind and the finished jobs kept for
+GET /api/jobs/{job_id}, as the frontend's types follow them."""
 from __future__ import annotations
 
 import logging
@@ -7,14 +7,13 @@ import threading
 import time
 
 from fastapi.testclient import TestClient
-from pydantic import TypeAdapter
 import pytest
 
 from sidecar import deps
 from sidecar.lifecycle import jobs
 from sidecar.app import app
 from sidecar.lifecycle.job_types import (
-    RESULT_TYPES, ArticleResult, JobKind, ServerEvent, TranslateResult, job_result,
+    RESULT_TYPES, ArticleResult, JobKind, TranslateResult, job_result,
 )
 from sidecar.lifecycle.jobs import JobManager
 
@@ -106,31 +105,12 @@ def test_finished_jobs_are_kept_for_a_while_and_told_by_their_id(manager, monkey
     assert client.get(f"/api/jobs/{finished[1].job_id}").status_code == 404
 
 
-def test_the_events_follow_their_models(manager, monkeypatch):
-    events = []
-    monkeypatch.setattr(manager, "broadcast", events.append)
-    job = manager.submit_job("article", lambda cancel, progress, page_ready: (
-        progress("生成 1/2"), page_ready(3), {"content": "本文", "usage": None})[-1], paper_id="p")
-    assert manager.wait_idle(5)
-    sent = [event.model_dump(mode="json") for event in events]
-    assert [event["type"] for event in sent] == ["job.started", "job.progress", "job.page_ready", "job.finished"]
-    assert sent[1] | {"message": None} == {"type": "job.progress", "job_id": job.job_id, "paper_id": "p",
-                                            "kind": "article", "message": None, "done": 1, "total": 2}
-    # job.finished is the job as GET /api/jobs/{job_id} tells it afterwards.
-    assert sent[-1] == {"type": "job.finished", **job.model_dump(mode="json")}
-    assert sent[-1]["result"] == ArticleResult(content="本文", usage=None).model_dump()
-    adapter = TypeAdapter(ServerEvent)
-    assert [type(adapter.validate_python(event)) for event in sent] == [type(event) for event in events]
-
-
-def test_the_api_schema_has_the_results_and_the_events():
+def test_the_api_schema_has_the_results():
     schemas = app.openapi()["components"]["schemas"]
-    for name in ("JobInfo", "JobKind", "TranslateResult", "ArticleResult", "Usage",
-                 "ServerEvent", "JobFinishedEvent", "JobProgressEvent", "JobPageReadyEvent"):
+    for name in ("JobInfo", "JobKind", "TranslateResult", "ArticleResult", "Usage"):
         assert name in schemas, name
     kinds = set(schemas["JobKind"]["enum"])
     assert kinds == {kind.value for kind in JobKind}
-    assert schemas["ServerEvent"]["discriminator"]["propertyName"] == "type"
     paths = app.openapi()["paths"]
     assert paths["/api/jobs/{job_id}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/JobInfo"}

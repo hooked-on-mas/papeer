@@ -653,7 +653,7 @@ def test_actual_shutdown_route_signals_provider_before_bounded_request_drain(mon
         return provider_drained
     fake_hub = SimpleNamespace(begin_shutdown=lambda: events.append('provider-signal'),
                                finish_shutdown=finish_provider_shutdown)
-    fake_manager = SimpleNamespace(close=lambda: 0, wait_idle=lambda _timeout: True, set_loop=lambda _loop: None, get_jobs=lambda: [])
+    fake_manager = SimpleNamespace(close=lambda: 0, wait_idle=lambda _timeout: True, get_jobs=lambda: [])
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     monkeypatch.setattr(deps, 'job_manager', fake_manager)
     monkeypatch.setattr(instance.activity, 'wait_requests', lambda _at_most, timeout: (events.append(('request-drain', timeout)) or True))

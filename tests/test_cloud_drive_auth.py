@@ -452,3 +452,17 @@ def test_credential_file_warm_reuse_does_not_bypass_attempt_cancel_generation(mo
         if attempt is not None and attempt.worker is not None:
             attempt.worker.join(timeout=3)
             assert not attempt.worker.is_alive()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows DPAPI")
+def test_credentials_use_dpapi_and_never_reveal_tokens_in_status():
+    secret = {"client_id": "test", "client_secret": "desktop-secret", "refresh_token": "secret-refresh",
+              "access_token": "secret-access", "expires_at": 9999999999}
+    auth._save(secret)
+    raw = auth._path().read_bytes()
+    assert b"secret" not in raw
+    assert auth._load() == secret
+    assert auth.access_token() == "secret-access"
+    assert "secret" not in json.dumps(auth.status())
+    auth.disconnect()
+    assert not auth.status()["connected"]

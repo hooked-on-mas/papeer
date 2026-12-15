@@ -1,12 +1,9 @@
-"""Titles displayed by the library come from page one, with filenames as the fallback."""
-import json
+"""Titles come from page one, with filenames as the fallback."""
 from pathlib import Path
 
 import pymupdf as fitz
 import pytest
 
-from papeer.core.paths import PaperFiles
-from papeer.core.storage import Library
 from papeer.pdf.pdf_engine import extract_pdf
 from papeer.translation.translation_context import paper_context, paper_title
 
@@ -27,13 +24,8 @@ def make_pdf(path, metadata="", prominent=True):
 
 
 @pytest.mark.parametrize("metadata", ["", "Microsoft Word - draft.docx", "Unrelated metadata title"])
-def test_import_uses_the_visible_title(tmp_path, metadata):
-    source = make_pdf(tmp_path / "2401.12345.pdf", metadata)
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(source)
-    assert lib.paper(identity)["title"] == "Learning to Control"
-    assert lib.paper(identity)["original_name"] == source.name
-    assert lib.document(identity)["title"] == "Learning to Control"
+def test_extraction_uses_the_visible_title(tmp_path, metadata):
+    assert extract_pdf(make_pdf(tmp_path / "2401.12345.pdf", metadata))["title"] == "Learning to Control"
 
 
 def test_title_and_context_share_the_layout_extraction():
@@ -52,24 +44,6 @@ def test_no_title_uses_the_filename_even_with_unrelated_metadata(tmp_path, metad
 def test_visible_metadata_can_identify_a_title_of_body_size(tmp_path):
     source = make_pdf(tmp_path / "filename.pdf", "Learning to Control", prominent=False)
     assert extract_pdf(source)["title"] == "Learning to Control"
-
-
-def test_file_rename_preserves_an_extracted_or_manual_title(tmp_path):
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(SAMPLE)
-    lib.rename_paper(identity, "renamed")
-    assert lib.paper(identity)["title"] == TITLE
-    assert lib.paper(identity)["original_name"] == "renamed.pdf"
-    lib.update(identity, title="My own title")
-    lib.rename_paper(identity, "another")
-    assert lib.paper(identity)["title"] == "My own title"
-
-
-def test_file_rename_updates_a_filename_fallback(tmp_path):
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(make_pdf(tmp_path / "fallback.pdf", prominent=False))
-    lib.rename_paper(identity, "renamed")
-    assert lib.paper(identity)["title"] == "renamed"
 
 
 def test_japanese_title_without_spaces_and_long_titles_are_kept_in_full():
@@ -107,27 +81,3 @@ def test_a_title_restores_formula_text_instead_of_showing_internal_tokens():
          "formulas": [{"token": token, "text": "L²"}]},
         {"page": 1, "text": "Body text. " * 60, "font_size": 10}]}
     assert paper_title(document) == "Control in L² Spaces"
-
-
-def test_refreshing_an_extraction_adopts_a_readable_title_and_keeps_manual_edits(tmp_path):
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(make_pdf(tmp_path / "fallback.pdf", prominent=False))
-    replacement = extract_pdf(SAMPLE)
-    lib.replace_extraction(identity, replacement, {})
-    assert lib.paper(identity)["title"] == TITLE
-    lib.update(identity, title="My own title")
-    lib.replace_extraction(identity, dict(replacement, title="Another extracted title"), {})
-    assert lib.paper(identity)["title"] == "My own title"
-
-
-def test_old_cached_document_title_is_upgraded_without_reading_the_pdf(tmp_path, monkeypatch):
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(SAMPLE)
-    path = PaperFiles(lib.folder(identity)).document_json
-    document = json.loads(path.read_text("utf-8"))
-    document.pop("extracted_title")
-    document["title"] = "sample"
-    path.write_text(json.dumps(document), "utf-8")
-    monkeypatch.setattr("papeer.core.library_papers.extract_pdf", lambda *a, **kw: pytest.fail("PDF re-extracted"))
-    assert lib.document(identity)["title"] == TITLE
-    assert lib.document(identity)["extracted_title"] == TITLE

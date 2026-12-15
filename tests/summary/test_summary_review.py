@@ -9,7 +9,7 @@ import pytest
 
 from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService, link_citations
-from papeer.core.storage import Library
+from _papers import Papers
 from papeer.core.summary.review import _apply_edits, _excerpt_span, _grounded_quote, normalize_citation_code, reference_issues, review_article
 from papeer.providers import Cancelled
 
@@ -218,7 +218,7 @@ def test_rendered_prose_anchor_can_omit_only_balanced_strong_markers():
 
 
 def test_bad_references_fail_after_one_repair_and_keep_existing_summary(tmp_path):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(Path(__file__).parent.parent / "fixtures/sample.pdf")
     files = PaperFiles(library.folder(identity))
     files.article_md.write_text("Previous verified article", "utf-8")
@@ -239,7 +239,7 @@ def test_bad_references_fail_after_one_repair_and_keep_existing_summary(tmp_path
 
 
 def test_successful_review_report_matches_saved_summary_and_cancel_prevents_publish(tmp_path):
-    library = Library(tmp_path / "library")
+    library = Papers(tmp_path / "library")
     identity, _ = library.import_pdf(Path(__file__).parent.parent / "fixtures/sample.pdf")
     files = PaperFiles(library.folder(identity))
     cancel = threading.Event()

@@ -79,11 +79,6 @@ def test_missing_forged_stale_cross_scope_and_privileged_routes(client):
     }
     with sqlite3.connect(deps.get_canonical_storage_path()) as db: before = db.execute('SELECT * FROM edit_batches').fetchall()
     for route,payload in privileged.items(): assert client.post('/api/edits/'+route,json=payload,headers=headers).status_code == 403
-    drive = {'scope':scope,'folderId':'folder','leaseId':'unused'}
-    drive_payloads = {'lease':{'scope':scope,'folderId':'folder'}, 'files':drive, 'check-lease':drive,
-        'read-json':{**drive,'fileId':'id'}, 'save-json':{**drive,'editId':F['requestId'],'value':{}},
-        'read-resource':{**drive,'metadata':{},'blobId':'id'}, 'save-resource':{**drive,'metadata':{},'dataBase64':''}}
-    for route,payload in drive_payloads.items(): assert client.post('/api/edits/drive/'+route,json=payload,headers=headers).status_code == 403
     with sqlite3.connect(deps.get_canonical_storage_path()) as db: assert db.execute('SELECT * FROM edit_batches').fetchall() == before
     authority.revoke_all()
     assert client.post('/api/edits/read',json=body,headers=headers).status_code == 403

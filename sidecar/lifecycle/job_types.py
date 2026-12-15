@@ -1,17 +1,17 @@
-"""What the sidecar's jobs are and what they tell the frontend: kinds, results and the event stream.
+"""What the sidecar's jobs are and what they tell the frontend: kinds and results.
 
 Every background job has a kind (JobKind) and, once it has succeeded, a result of that kind's model
 (RESULT_TYPES): JobManager checks the result against it, so a route that returns another shape fails
 its job (a bug, logged) instead of handing the frontend something it does not expect. The models
-appear in the API's schema (JobInfo in GET /api/jobs and /api/jobs/{job_id}, and the events of
-/ws/events through event_schemas), which the frontend's types follow.
+appear in the API's schema (JobInfo in GET /api/jobs and /api/jobs/{job_id}), which the frontend's
+types follow.
 """
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any, Literal, Union
+from typing import Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 
 class JobKind(StrEnum):
@@ -89,13 +89,12 @@ def job_result(kind: JobKind, value: Any) -> Any:
 
 class Sent(BaseModel):
     """A model whose every field is in what the sidecar sends, defaults included: the schema requires them
-    all, so the frontend's types say `paper_id: string | null` (and an event's `type`) rather than an
-    optional key."""
+    all, so the frontend's types say `paper_id: string | null` rather than an optional key."""
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
 
 class JobStarted(BaseModel):
-    """The answer of a route that starts a job: follow it with GET /api/jobs/{job_id} or the events."""
+    """The answer of a route that starts a job: follow it with GET /api/jobs/{job_id}."""
     job_id: str
 
 
@@ -112,46 +111,3 @@ class JobInfo(Sent):
     cancelled: bool = False
     result: JobResult | None = None  # Once succeeded: RESULT_TYPES[kind].
     error: str | None = None  # Once failed or cancelled.
-
-
-# --- Events of /ws/events ---
-
-class JobStartedEvent(Sent):
-    type: Literal["job.started"] = "job.started"
-    job_id: str
-    paper_id: str | None
-    kind: JobKind
-    message: str
-
-
-class JobProgressEvent(Sent):
-    type: Literal["job.progress"] = "job.progress"
-    job_id: str
-    paper_id: str | None
-    kind: JobKind
-    message: str
-    done: int | None  # From a "3/10" in the message.
-    total: int | None
-
-
-class JobPageReadyEvent(Sent):
-    """A page of a translation in progress is ready to show."""
-    type: Literal["job.page_ready"] = "job.page_ready"
-    paper_id: str | None
-    page: int
-
-
-class JobFinishedEvent(JobInfo):
-    """The job as it ended; the same as GET /api/jobs/{job_id} answers afterwards."""
-    type: Literal["job.finished"] = "job.finished"
-
-
-# What JobManager.broadcast sends (it still takes a plain dict too, sent as it is).
-EventModel = Union[JobStartedEvent, JobProgressEvent, JobPageReadyEvent, JobFinishedEvent]
-ServerEvent = Annotated[EventModel, Field(discriminator="type")]
-
-
-def event_schemas(ref_template: str = "#/components/schemas/{model}") -> dict[str, Any]:
-    """The events' JSON schemas by name, ServerEvent (any of them) included, for the API's components."""
-    schema = TypeAdapter(ServerEvent).json_schema(mode="serialization", ref_template=ref_template)
-    return {**schema.pop("$defs", {}), "ServerEvent": schema}

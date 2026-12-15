@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from papeer.core.edit_repository import SqliteEditRepository
-from papeer.core.edit_drive import DriveEditStorage
 from sidecar import deps
 from sidecar.canonical_host import authority
 
@@ -102,51 +101,12 @@ class ReceiptRequest(BaseModel):
     peerId: str | None = None
 
 
-class DriveLeaseRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    scope: Scope
-    folderId: str = Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=200)
-
-
-class DriveRequest(DriveLeaseRequest):
-    leaseId: str = Field(min_length=1, max_length=200)
-
-
-class DriveReadRequest(DriveRequest):
-    fileId: str = Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=200)
-
-
-class DriveWriteRequest(DriveRequest):
-    editId: str = Field(pattern=r"^[0-9a-f-]{36,73}$")
-    value: dict
-
-
-class DriveResourceRequest(DriveRequest):
-    metadata: dict
-
-
-class DriveResourceReadRequest(DriveResourceRequest):
-    blobId: str = Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=200)
-
-
-class DriveResourceWriteRequest(DriveResourceRequest):
-    dataBase64: str
-
-
-def drive_storage(body: DriveRequest):
-    return DriveEditStorage(body.scope.model_dump(), body.folderId, lease_id=body.leaseId)
-
-
 def canonical_access(authorization: str | None = Header(None), x_papeer_host_lease: str | None = Header(None), x_papeer_admission: str | None = Header(None)):
     return authority.bind_repository(authorization, x_papeer_host_lease, x_papeer_admission)
 
 
 def repository(scope, access):
     return SqliteEditRepository(access, scope.model_dump())
-
-
-def _reject_drive():
-    raise HTTPException(403, 'provider-unconfigured')
 
 
 def _deny_owner_operation():
@@ -251,46 +211,6 @@ def acknowledge_import(body: ReceiptRequest, access=Depends(canonical_access)):
         raise HTTPException(422, "peerId is required")
     repository(body.scope, access).acknowledge(body.batchId, body.peerId)
     return {"status": "acknowledged"}
-
-
-@router.post("/drive/lease", dependencies=[Depends(_reject_drive)])
-def drive_lease(body: DriveLeaseRequest):
-    storage = DriveEditStorage(body.scope.model_dump(), body.folderId)
-    return {"leaseId": storage.drive.lease_id}
-
-
-@router.post("/drive/files", dependencies=[Depends(_reject_drive)])
-def drive_files(body: DriveRequest):
-    return drive_storage(body).files()
-
-
-@router.post("/drive/check-lease", dependencies=[Depends(_reject_drive)])
-def drive_check_lease(body: DriveRequest):
-    drive_storage(body).drive.assert_current()
-    return {"status": "current"}
-
-
-@router.post("/drive/read-json", dependencies=[Depends(_reject_drive)])
-def drive_read_json(body: DriveReadRequest):
-    return drive_storage(body).read_json(body.fileId)
-
-
-@router.post("/drive/save-json", dependencies=[Depends(_reject_drive)])
-def drive_save_json(body: DriveWriteRequest):
-    drive_storage(body).upload_json(body.editId, body.value)
-    return {"status": "uploaded"}
-
-
-@router.post("/drive/read-resource", dependencies=[Depends(_reject_drive)])
-def drive_read_resource(body: DriveResourceReadRequest):
-    data = drive_storage(body).read_resource(body.metadata, body.blobId)
-    return {"dataBase64": base64.b64encode(data).decode("ascii")}
-
-
-@router.post("/drive/save-resource", dependencies=[Depends(_reject_drive)])
-def drive_save_resource(body: DriveResourceWriteRequest):
-    drive_storage(body).save_resource(body.metadata, base64.b64decode(body.dataBase64, validate=True))
-    return {"status": "uploaded"}
 
 
 @router.post("/checkpoint")

@@ -40,7 +40,7 @@ def test_export_writes_the_file_it_checks(tmp_path, monkeypatch):
 def test_the_schema_names_the_models_the_frontend_types_come_from():
     schemas = json.loads(export_openapi.openapi_text())["components"]["schemas"]
     for name in ("AiSourceStatus", "AiSummary", "TranslateResult", "ArticleResult", "JobStarted", "JobInfo",
-                 "ServerEvent", "UsageLimits", "ProviderOption", "ProviderSpecModel", "SettingsResponse", "SettingsModel"):
+                 "UsageLimits", "ProviderOption", "ProviderSpecModel", "SettingsResponse", "SettingsModel"):
         assert name in schemas, name
     # A translation report keeps keys the model does not name; the frontend types say so.
     assert schemas["TranslateResult"]["additionalProperties"] is True
@@ -65,8 +65,7 @@ def test_edit_payloads_use_the_generated_canonical_schema_without_pydantic_field
     for path, field, expected in [("initialize", "root", "Snapshot"), ("commit", "batch", "EditBatch"),
                                   ("publish", "publication", "ContentPublication"), ("install-checkpoint", "checkpoint", "RepositoryCheckpoint"),
                                   ("install-dataset", "manifest", "DatasetManifest"), ("install-dataset", "checkpoint", "RepositoryCheckpoint"),
-                                  ("replace-dataset-control", "record", "DatasetControlRecord"),
-                                  ("drive/save-resource", "metadata", "ResourceMetadata")]:
+                                  ("replace-dataset-control", "record", "DatasetControlRecord")]:
         request = schema["paths"]["/api/edits/" + path]["post"]["requestBody"]["content"]["application/json"]["schema"]
         assert components[request["$ref"].rsplit("/", 1)[1]]["properties"][field] == {"$ref": "#/components/schemas/Shared" + expected}
     assert schema["paths"]["/api/edits/checkpoint"]["post"]["responses"]["200"]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/SharedRepositoryCheckpoint"}

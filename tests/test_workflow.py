@@ -1,5 +1,4 @@
 from __future__ import annotations
-from tests._memos import read_memo, set_memo
 
 import copy
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,15 +15,14 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
-from papeer.core import exports
 from papeer.core.config import Settings
 from papeer.core.paths import PaperFiles
 from papeer.pdf.pdf_engine import batches, bilingual_pdf, interleaved_pdf, build_translated_pdf, page_png, translation_units
 from papeer.providers import Cancelled, create_provider
 from papeer.core.service import PaperService, link_citations, stored_translations
 from papeer.translation.translation import validate_translations
-from papeer.core.storage import Library, normalize_collection_name
 from papeer.layout.math_layout import MATH_TOKEN
+from _papers import Papers
 
 FIXTURE = Path(__file__).parent / "fixtures/sample.pdf"
 
@@ -73,32 +71,12 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.library = Library(self.root / "日本語の 保存先")
+        self.library = Papers(self.root / "日本語の 保存先")
         self.paper_id, _ = self.library.import_pdf(FIXTURE)
         self.cancel = threading.Event()
 
     def tearDown(self):
         self.tmp.cleanup()
-
-    def test_import_duplicate_search_note_and_restart(self):
-        duplicate, created = self.library.import_pdf(FIXTURE)
-        self.assertEqual(duplicate, self.paper_id)
-        self.assertFalse(created)
-        set_memo(self.library, self.paper_id, note="制御工学の読書メモ", collection_name="制御")
-        reopened = Library(self.library.root)
-        self.assertEqual(len(reopened.papers("制御工学")), 0)  # Memo search is added in a later stage.
-        self.assertEqual(len(reopened.papers("sensor delay")), 1)
-        self.assertEqual(read_memo(reopened, self.paper_id), "制御工学の読書メモ")
-        self.assertEqual(reopened.papers("%' OR 1=1 --"), [])
-
-    def test_nested_collection_paths_are_normalized_and_saved_on_import(self):
-        self.assertEqual(normalize_collection_name(r" 制御工学\\ 読書会 / 2026 "),
-                         "制御工学 / 読書会 / 2026")
-        second = self.root / "second.pdf"
-        second.write_bytes(FIXTURE.read_bytes() + b"\n% distinct copy")
-        paper_id, created = self.library.import_pdf(second, r" 制御工学\\ 読書会 ")
-        self.assertTrue(created)
-        self.assertEqual(self.library.paper(paper_id)["collection_name"], "制御工学 / 読書会")
 
     def test_translation_pdf_text_and_cache_resume(self):
         provider = FakeProvider()
@@ -110,20 +88,8 @@ class WorkflowTests(unittest.TestCase):
             text = "".join(p.get_text() for p in pdf)
             self.assertIn("適応制御", text)
             self.assertIn("18%", text)
-        # The interleaved PDF is no longer written by translation, only when it is asked for.
+        # Translation writes no interleaved PDF.
         self.assertFalse((folder / "interleaved.pdf").exists())
-        files = PaperFiles(folder)
-        with (fitz.open(folder / "original.pdf") as original,
-              fitz.open(folder / "translated.pdf") as translated,
-              fitz.open(exports.interleaved_cache(files)) as paired):
-            self.assertEqual(paired.page_count, original.page_count * 2)
-            for index in range(original.page_count):
-                for offset, source in enumerate((original, translated)):
-                    page = paired[2 * index + offset]
-                    self.assertEqual(page.get_text(), source[index].get_text())
-                    self.assertEqual(page.rect, source[index].rect)
-        with patch("papeer.core.exports.interleaved_pdf", side_effect=AssertionError("rebuilt")):
-            exports.interleaved_cache(files)  # Reused while the translation is unchanged.
         initial_calls = provider.calls
         service.translate(self.paper_id)
         self.assertEqual(provider.calls, initial_calls, "cached translation must avoid repeated AI calls")
@@ -205,9 +171,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(sum(len(x["text"]) + 100 for x in b) <= 9000 for b in batches(units)))
 
     def test_split_block_marker_stays_inside_the_pdf_layout(self):
-        from papeer.core.reading_tools import library_search, translation_paragraphs
-        from papeer.core.search import search_paper
-        from papeer.core.reading_state import page_translation_text
         from papeer.layout.reading_flow import UNIT_JOINER
         # A low limit splits the fixture's longer paragraphs into several units.
         with patch("papeer.pdf.pdf_engine.UNIT_LIMIT", 120):
@@ -228,19 +191,6 @@ class WorkflowTests(unittest.TestCase):
             for block_id in split:
                 self.assertNotIn("\n", sections[block_id])
                 self.assertIn("削減した。適応制御", sections[block_id])
-            # 「翻訳の確認・修正」 lists the units themselves.
-            paragraphs = translation_paragraphs(self.library, self.paper_id)
-            self.assertEqual(len(paragraphs), len(units))
-            self.assertFalse(any(UNIT_JOINER in p["text"] for p in paragraphs))
-            pages = {u["page"] for u in units if u["block"] in split}
-            for page in pages:
-                self.assertFalse(any(UNIT_JOINER in text for text in page_translation_text(folder, document, page)))
-            found = search_paper(self.library, self.paper_id, "削減した。適応制御", side="translated")
-            self.assertTrue(found["results"])
-            self.assertNotIn(UNIT_JOINER, json.dumps(found, ensure_ascii=False))
-            everywhere = library_search(self.library, "削減した。適応制御")
-            self.assertTrue(everywhere["results"])
-            self.assertNotIn(UNIT_JOINER, json.dumps(everywhere, ensure_ascii=False))
             with fitz.open(folder / "translated.pdf") as pdf:
                 self.assertNotIn(UNIT_JOINER, "".join(p.get_text() for p in pdf))
 
@@ -294,7 +244,7 @@ class WorkflowTests(unittest.TestCase):
         paused = json.loads((folder / "translation-cache.json").read_text("utf-8"))
         before = stored_translations(paused)
         provider = FakeProvider()
-        PaperService(Library(self.library.root), provider, self.cancel).translate(self.paper_id)
+        PaperService(Papers(self.library.root), provider, self.cancel).translate(self.paper_id)
         remaining = [u for u in translation_units(self.library.document(self.paper_id)) if u["id"] not in before]
         self.assertEqual({u["page"] for u in remaining}, {2})
         # The second page's request got no answer: it is sent again as one normal request, spending no retries.
@@ -385,7 +335,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(set(stored_translations(cache)), {u["id"] for u in units} - {provider.missing_id})
         source = next(u["text"] for u in units if u["id"] == provider.missing_id)
         self.assertIn(source, (folder / "translation.md").read_text("utf-8"))
-        reopened = Library(self.library.root)
+        reopened = Papers(self.library.root)
         resumed = FakeProvider()
         resumed_report = PaperService(reopened, resumed, self.cancel).translate(self.paper_id)
         self.assertEqual(resumed_report["skipped_blocks"], [provider.missing_id])
@@ -407,15 +357,6 @@ class WorkflowTests(unittest.TestCase):
         # With several documents in scope the placeholder is ambiguous and stays as written.
         other = "0" * 32
         self.assertEqual(link_citations("[documentid:p1]", {self.paper_id: 2, other: 2}), "[documentid:p1]")
-
-    def test_scanned_pdf_is_reported(self):
-        target = self.root / "scan.pdf"
-        with fitz.open() as document:
-            page = document.new_page()
-            page.draw_rect(fitz.Rect(20, 20, 60, 60), fill=(0, 0, 0))
-            document.save(target)
-        with self.assertRaisesRegex(ValueError, "OCR"):
-            self.library.import_pdf(target)
 
     def test_secrets_are_not_written_to_settings(self):
         Settings(api_key="test-secret-do-not-persist").save(self.root)
