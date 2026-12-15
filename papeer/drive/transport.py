@@ -117,6 +117,11 @@ class GoogleDriveProviderTransport(Drive):
         self._assert_host()
         super().assert_current()
 
+    def progress(self):
+        """A body chunk arrived: the pass's no-progress limit counts from now."""
+        group = self._request_group()
+        if group is not None: group.progress()
+
     @contextmanager
     def request(self, url, *, method='GET', data=None, headers=None):
         _google_url(url)
@@ -226,7 +231,7 @@ class GoogleDriveProviderTransport(Drive):
             while len(result) <= expected_length:
                 chunk = response.read(min(1024 * 1024, expected_length + 1 - len(result)))
                 if not chunk: break
-                result.extend(chunk); self.assert_current()
+                result.extend(chunk); self.assert_current(); self.progress()
         if len(result) != expected_length: raise ValueError('resource-hash')
         return bytes(result)
 

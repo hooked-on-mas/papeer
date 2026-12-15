@@ -58,7 +58,7 @@ class GoogleDriveProviderHost:
                 and auth.transfer_current_hint(transport.generation))
 
     def new_request_group(self):
-        return ProviderRequestGroup()  # Fixed 120s pass budget, never renderer-configurable.
+        return ProviderRequestGroup()  # Fixed 120s without progress, never renderer-configurable.
 
     def _request_group(self):
         return getattr(self._io_local, 'group', None)

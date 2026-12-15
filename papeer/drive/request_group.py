@@ -3,6 +3,10 @@
 One timer per active pass, no worker pool. Socket shutdown interrupts active
 headers/body reads. OS DNS resolution itself is not synchronously cancellable;
 registration and post-connect checks reject a late connection after cancellation.
+
+The time limit is "no progress", not "whole pass": the deadline moves to now + timeout every time
+the pass makes progress (a request starts or ends, a body chunk or a file is done), so a pass over a
+big library keeps going while one request, or the gap between two marks, may last `timeout` at most.
 """
 from contextlib import contextmanager
 import socket
@@ -32,13 +36,30 @@ def _interrupt(target, sock):
 class ProviderRequestGroup:
     def __init__(self, timeout=120):
         self._lock = threading.Lock(); self._cancelled = threading.Event()
+        self._timeout = timeout
         self._deadline = time.monotonic() + timeout
         self._timed_out = False; self._closed = False; self._entries = {}
-        self._timer = threading.Timer(timeout, self._expire)
-        self._timer.daemon = True; self._timer.start()
+        self._timer = self._arm(timeout)
+
+    def _arm(self, delay):
+        timer = threading.Timer(delay, self._expire)
+        timer.daemon = True; timer.start()
+        return timer
 
     def _expire(self):
+        with self._lock:
+            if self._closed or self._cancelled.is_set(): return
+            remaining = self._deadline - time.monotonic()
+            if remaining > 0:
+                # Progress moved the deadline after this timer was set.
+                self._timer = self._arm(remaining); return
         self.cancel(deadline=True)
+
+    def progress(self):
+        """The pass moved on: the limit counts from now. Nothing after a cancel or close revives it."""
+        with self._lock:
+            if self._closed or self._cancelled.is_set(): return
+            self._deadline = time.monotonic() + self._timeout
 
     def check(self):
         if self._cancelled.is_set():
@@ -62,15 +83,17 @@ class ProviderRequestGroup:
         with self._lock:
             if self._closed: return
             self._closed = True
-        self.cancel(); self._timer.cancel()
-        if threading.current_thread() is not self._timer: self._timer.join(timeout=1)
+            timer = self._timer
+        self.cancel(); timer.cancel()
+        if threading.current_thread() is not timer: timer.join(timeout=1)
 
     @contextmanager
     def request(self):
-        self.check(); entries = []
+        self.check(); self.progress(); entries = []
         class Ticket:
             def check(ticket): self.check()
             def remaining(ticket): return self.remaining()
+            def progress(ticket): self.progress()
             def register(ticket, target, sock=None):
                 key = object()
                 with self._lock:
@@ -87,3 +110,4 @@ class ProviderRequestGroup:
                 for target, _sock in values:
                     try: target.close()
                     except (OSError, ValueError): pass
+            self.progress()

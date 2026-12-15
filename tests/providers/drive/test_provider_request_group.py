@@ -141,6 +141,49 @@ def test_total_group_deadline_interrupts_slow_continuous_body(provider_context, 
     finally: server.close(); worker.join(timeout=2); storage.finish()
 
 
+class FakeClock:
+    def __init__(self): self.now = 1000.0
+    def monotonic(self): return self.now
+
+
+def test_deadline_counts_from_the_last_progress_not_from_the_start(monkeypatch):
+    from papeer.drive import request_group
+    clock = FakeClock(); monkeypatch.setattr(request_group, 'time', clock)
+    group = ProviderRequestGroup(120)
+    try:
+        for _ in range(50):  # 50 requests of 100 s each: 5000 s in all, never 120 s without progress
+            with group.request(): clock.now += 100
+        group.check()
+        clock.now += 119; group.check()  # idle but not yet over the limit
+        group.progress(); clock.now += 119; group.check()
+        clock.now += 2
+        with pytest.raises(ProviderRequestCancelled, match='provider-io-deadline'): group.check()
+        group.progress()  # a cancelled pass cannot be revived
+        with pytest.raises(ProviderRequestCancelled): group.check()
+    finally: group.close()
+
+
+def test_one_request_that_stalls_longer_than_the_limit_is_still_cut(monkeypatch):
+    from papeer.drive import request_group
+    clock = FakeClock(); monkeypatch.setattr(request_group, 'time', clock)
+    group = ProviderRequestGroup(120)
+    try:
+        with pytest.raises(ProviderRequestCancelled, match='provider-io-deadline'):
+            with group.request() as ticket:
+                clock.now += 121; ticket.check()
+    finally: group.close()
+
+
+def test_timer_waits_for_the_moved_deadline_then_cancels(monkeypatch):
+    group = ProviderRequestGroup(.2)
+    try:
+        for _ in range(4): time.sleep(.1); group.progress()  # twice the original limit, in small steps
+        assert not group._cancelled.is_set()
+        time.sleep(.5)
+        assert group._cancelled.is_set() and group._timed_out
+    finally: group.close()
+
+
 def test_cancel_between_request_start_and_connection_registration_never_connects():
     group = ProviderRequestGroup()
     try:
