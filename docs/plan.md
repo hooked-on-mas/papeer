@@ -127,8 +127,8 @@ R05、R11、R18（アプリ内移行）、R21、R22、R26。
 - [ ] Stage 1a: 残骸の片付け
 - [x] Stage 1b: 到達不能なコードの削除
 - [x] Stage 1c: 旧モジュールへの import を切る
-- [ ] Stage 1d: 旧モジュールの削除
-- [ ] Stage 1e: README の旧機能の節を削る
+- [x] Stage 1d: 旧モジュールの削除
+- [x] Stage 1e: README の旧機能の節を削る
 - [ ] Stage 2: コード整理（移動と改名）
 - [ ] Stage 3a: Python の組み立て・読み出し・AI 登録
 - [ ] Stage 3b: CLI の作り直し

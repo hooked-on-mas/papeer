@@ -2,6 +2,8 @@
 
 `papeer-cli` は、Papeer をターミナルやスクリプトから操作するコマンドです。PDF の取り込み、フォルダーの整理、翻訳の開始、ジョブの確認ができます。ライブラリのデータベースやファイルは直接触らず、Papeer 本体と同じバックエンド（sidecar）に HTTP で依頼するため、ジョブの排他やスナップショットの保護はウィンドウで操作したときと同じです。
 
+> 構成の整理（[restructure-cli.md](restructure-cli.md)）の間に使えるコマンドは `status`・`job`・`server stop`・`setup-path` だけです。この文書のほかのコマンドは Stage 3b で作り直すまで動きません。
+
 ## 入手とインストール
 
 インストーラーで入れた Papeer には、`sidecar` フォルダーの中に `papeer-cli`（Windows は `papeer-cli.exe`）が入っています。`papeer.exe`（アプリ本体）とは別のファイルです。

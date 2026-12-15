@@ -84,7 +84,7 @@ Python（Stage 2 の後。クラス名・関数名は変えない）:
 | `papeer/infra/` | paths, fileio, file_lock, errors, shared_json, code_version, instance, device_authority | `papeer/core/` |
 | `papeer/store/` | repository（←edit_repository）, model（←edit_model）, contracts（生成物）, schema_validator, content_hash, geometry, db（←edit_storage）, resource_files（Stage 4）, `edits/`, `bootstrap/`, `provider/`（activation, prepare_plan） | `papeer/core/edit_*`, `edits/`, `bootstrap/` |
 | `papeer/drive/` | auth（←cloud_drive_auth）, config（←cloud_drive_config）, client（`cloud_drive.Drive` を抜き出し）, edit_drive, data_plane, transport, verifier, principal, request_group | `papeer/core/cloud_drive*`, `edit_drive`, `providers/drive/` |
-| `papeer/ai/` | service, translation_run, translation_status, translation_review, terminology, `glossary/`, prompts（＋文面）, settings（←config）, `summary/`, ai_work（←ai_cache）, `backends/`（←`papeer/providers/`: base, claude_code, codex, openai_compat, registry, common） | `papeer/core/`, `papeer/providers/` |
+| `papeer/ai/` | service, translation_run, translation_status, terminology, `glossary/`, prompts（＋文面）, settings（←config）, `summary/`, ai_work（←ai_cache）, `backends/`（←`papeer/providers/`: base, claude_code, codex, openai_compat, registry, common） | `papeer/core/`, `papeer/providers/` |
 | `papeer/pdf/`, `papeer/layout/`, `papeer/translation/` | 翻訳エンジンの下回り。`papeer/pdf/` に pdf_outline と書誌抽出（Stage 1c）が加わる | |
 | `papeer/assets/` | フォント・ライセンス文 | `papeer/core/assets/` |
 | `papeer/commands/`（Stage 3） | library_ops, publications, markdown, ai_results, reading, search, copy, title | 新規（`tools/migrate_legacy_data.py` の部品を移す） |
