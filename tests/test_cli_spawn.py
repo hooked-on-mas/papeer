@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from papeer.cli.connect import Connector, Options
 from papeer.core import instance as discovery
 from papeer.core.instance import LibraryLock
 
@@ -81,14 +82,19 @@ def assert_lock_is_free(root: Path, timeout: float = 5.0) -> None:
         time.sleep(0.1)
 
 
+def start_headless(idle: float) -> list[str]:
+    """Start a headless sidecar as the CLI does (no command of this version does: status, job and server stop
+    only talk to one already there); what it told the user."""
+    told: list[str] = []
+    assert Connector(Options(idle=idle), notify=told.append).connect().target.spawned
+    return told
+
+
 def test_the_cli_starts_a_headless_sidecar_and_it_leaves_by_itself(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
     root = Path(env["PAPEER_DATA_DIR"]).resolve()
     try:
-        result = run_cli(env, "--json", "--idle", "2", "folder", "list")
-        assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout) == {"folders": [], "unfiled": 0}  # stdout is the document and nothing else.
-        assert "起動しています" in result.stderr
+        assert any("起動しています" in line for line in start_headless(2))
         info = discovery.read_instance(root)
         assert info is not None and info.launcher == "cli" and info.token and len(info.token) == 64
         # Nothing is asked of it any more: it removes its file and frees the library on its own.
@@ -99,23 +105,22 @@ def test_the_cli_starts_a_headless_sidecar_and_it_leaves_by_itself(tmp_path, mon
         end_sidecar(root)
 
 
-def test_a_second_command_reuses_the_running_sidecar_and_server_stop_ends_it(tmp_path, monkeypatch):
+def test_a_command_uses_the_running_sidecar_and_server_stop_ends_it(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
     root = Path(env["PAPEER_DATA_DIR"]).resolve()
     try:
-        first = run_cli(env, "--json", "--idle", "30", "folder", "create", "試験")
-        assert first.returncode == 0, first.stderr
+        start_headless(30)
         started = discovery.read_instance(root)
         assert started is not None
-        second = run_cli(env, "--json", "--idle", "1", "folder", "list")
-        assert second.returncode == 0, second.stderr
-        assert json.loads(second.stdout)["folders"] == [{"name": "試験", "papers": 0}]
-        assert "起動しています" not in second.stderr  # Not started again.
+        listed = run_cli(env, "--json", "job", "list")
+        assert listed.returncode == 0, listed.stderr
+        assert json.loads(listed.stdout) == []  # stdout is the document and nothing else.
+        assert "起動しています" not in listed.stderr  # Not started again.
         status = run_cli(env, "--json", "--no-spawn", "status")
         assert status.returncode == 0, status.stderr
         data = json.loads(status.stdout)
         assert data["instance"]["pid"] == started.pid and data["instance"]["launcher"] == "cli"
-        assert data["instance"]["idle_exit"] == 30.0  # The first command's --idle: the one that started it.
+        assert data["instance"]["idle_exit"] == 30.0  # The --idle of the one that started it.
         assert discovery.read_instance(root) == started
         stopped = run_cli(env, "--json", "server", "stop")
         assert stopped.returncode == 0, stopped.stderr
@@ -134,8 +139,7 @@ def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path,
     root = Path(env["PAPEER_DATA_DIR"]).resolve()
     window = None
     try:
-        first = run_cli(env, "--json", "--idle", "60", "folder", "create", "試験")
-        assert first.returncode == 0, first.stderr
+        start_headless(60)
         headless = discovery.read_instance(root)
         assert headless is not None and headless.launcher == "cli"
         # The window starts: its sidecar asks the headless one to shut down and takes the library over.
@@ -145,10 +149,10 @@ def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path,
         info = wait_for(lambda: (i := discovery.read_instance(root)) is not None and i.pid != headless.pid and i, 90,
                         "the window's discovery file")
         assert info.launcher == "app" and info.token == "window-token"
-        # The CLI follows the file to it (verified with its token), starts nothing, and sees the same library.
-        result = run_cli(env, "--json", "--no-spawn", "folder", "list", timeout=60)
+        # The CLI follows the file to it (verified with its token) and starts nothing.
+        result = run_cli(env, "--json", "--no-spawn", "job", "list", timeout=60)
         assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout)["folders"] == [{"name": "試験", "papers": 0}]
+        assert json.loads(result.stdout) == []
         status = json.loads(run_cli(env, "--json", "--no-spawn", "status").stdout)
         assert status["instance"]["launcher"] == "app" and status["instance"]["pid"] == info.pid
         # It does not stop a window's sidecar.
@@ -165,57 +169,11 @@ def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path,
                 window.wait(30)
 
 
-@pytest.mark.slow
-def test_an_import_goes_on_when_the_window_takes_the_library_over_mid_job(tmp_path, monkeypatch):
-    """The reconnect of run_job against real processes: the window's sidecar shuts the headless one down while
-    it imports (the import is cancelled, not by the user), and the CLI starts the import again on the window's."""
-    import pymupdf
-
-    env = cli_environment(tmp_path, monkeypatch)
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
-    pdfs = tmp_path / "pdfs"
-    pdfs.mkdir()
-    count = 150
-    for number in range(count):
-        document = pymupdf.open()
-        page = document.new_page()
-        for line in range(30):
-            page.insert_text((72, 72 + line * 20), f"Paper {number} line {line}: adaptive control {number * line}", fontsize=10)
-        document.save(pdfs / f"p{number:03d}.pdf")
-    window = None
-    cli = subprocess.Popen([sys.executable, "-m", "papeer.cli", "--json", "--idle", "5", "add", str(pdfs), "-r"], cwd=ROOT,
-                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
-    try:
-        headless = wait_for(lambda: discovery.read_instance(root), 60, "the headless sidecar's file")
-        time.sleep(2)  # Some PDFs are in.
-        window = subprocess.Popen([sys.executable, "-m", "sidecar"], cwd=ROOT, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  env={**env, "PAPEER_LAUNCHER": "app", "PAPEER_PORT": "0", "PAPEER_TOKEN": "window-token"})
-        stdout, stderr = cli.communicate(timeout=240)
-        assert cli.returncode == 0, stderr
-        assert "接続し直して同じ処理をやり直します" in stderr, "the import was over before the window took the library"
-        data = json.loads(stdout)
-        assert len(data["papers"]) == count and all(item["paper_id"] for item in data["papers"])
-        info = discovery.read_instance(root)
-        assert info is not None and info.launcher == "app" and info.pid != headless.pid
-    finally:
-        if cli.poll() is None:
-            cli.kill()
-            cli.communicate()
-        end_sidecar(root)
-        if window is not None:
-            try:
-                window.wait(30)
-            except subprocess.TimeoutExpired:
-                window.kill()
-                window.wait(30)
-
-
 def test_no_spawn_without_a_sidecar_exits_3_and_starts_nothing(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
     root = Path(env["PAPEER_DATA_DIR"]).resolve()
     try:
-        result = run_cli(env, "--no-spawn", "--json", "ls")
+        result = run_cli(env, "--no-spawn", "--json", "job", "list")
         assert result.returncode == 3
         assert result.stdout == "" and "Papeer が起動していません。" in result.stderr
         assert discovery.read_instance(root) is None
@@ -229,7 +187,7 @@ def test_output_to_a_pipe_is_utf8(tmp_path, monkeypatch):
     # PYTHONUTF8 off: a pipe's encoding is then the ANSI code page (cp932 on a Japanese Windows).
     env = cli_environment(tmp_path, monkeypatch)
     env.pop("PYTHONUTF8")
-    result = subprocess.run([sys.executable, "-m", "papeer.cli", "--no-spawn", "ls"], cwd=ROOT, env=env,
+    result = subprocess.run([sys.executable, "-m", "papeer.cli", "--no-spawn", "job", "list"], cwd=ROOT, env=env,
                             capture_output=True)
     assert result.returncode == 3
     assert "Papeer が起動していません。" in result.stderr.decode("utf-8")

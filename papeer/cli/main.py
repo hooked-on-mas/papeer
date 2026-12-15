@@ -92,59 +92,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     command(sub, "status", commands.cmd_status, "接続先（ウィンドウ／ヘッドレス）と実行中のジョブを表示します")
 
-    add = command(sub, "add", commands.cmd_add, "PDF をライブラリに取り込みます（* などはこちらで展開します）")
-    add.add_argument("paths", nargs="+", metavar="PATH", help="PDF のパス、パターン、または -r を付けたフォルダー")
-    add.add_argument("-f", "--folder", metavar="FOLDER", help="取り込み先のフォルダー（なければ作ります）")
-    add.add_argument("-r", "--recursive", action="store_true", help="フォルダーの中の PDF も（サブフォルダーまで）取り込みます")
-    add.add_argument("--no-wait", action="store_true", help="取り込みを始めたらすぐ終了します（ジョブ ID を表示）")
-
-    ls = command(sub, "ls", commands.cmd_ls, "論文の一覧を表示します")
-    ls.add_argument("folder", nargs="?", metavar="FOLDER",
-                    help='そのフォルダーに直接入っている論文だけ（"" で未分類）。省略するとすべて')
-    ls.add_argument("-q", "--query", metavar="QUERY", help="タイトルなどを検索します")
-    ls.add_argument("--all", action="store_true", help="FOLDER のサブフォルダーの論文も含めます")
-
-    folder = command(sub, "folder", None, "フォルダーを操作します")
-    folder_sub = folder.add_subparsers(dest="folder_command", metavar="操作", required=True, parser_class=_Parser)
-    command(folder_sub, "list", commands.cmd_folder_list, "フォルダーの一覧（論文数つき）を表示します")
-    create = command(folder_sub, "create", commands.cmd_folder_create, "フォルダーを作ります")
-    create.add_argument("name", metavar="NAME", help='フォルダーの名前（"親 / 子" で階層）')
-    rename = command(folder_sub, "rename", commands.cmd_folder_rename, "フォルダーの名前を変えます")
-    rename.add_argument("old", metavar="OLD", help="今の名前（階層は「親 / 子」）")
-    rename.add_argument("new", metavar="NEW", help="新しい名前（階層は含めない最後の部分）")
-    delete = command(folder_sub, "delete", commands.cmd_folder_delete,
-                     "フォルダーを削除します（中の論文は未分類に移り、元に戻せます）")
-    delete.add_argument("name", metavar="NAME", help="削除するフォルダー（サブフォルダーごと）")
-    delete.add_argument("-y", "--yes", action="store_true", help="確認せずに削除します")
-    restore = command(folder_sub, "restore", commands.cmd_folder_restore, "削除したフォルダーを元に戻します")
-    restore.add_argument("token", metavar="TOKEN", help="削除したときに表示された復元用のトークン")
-
-    mv = command(sub, "mv", commands.cmd_mv, "論文をフォルダーに移動します（まとめて 1 回の操作）")
-    mv.add_argument("papers", nargs="+", metavar="PAPER", help="論文 ID（6 文字以上の先頭部分でも可）")
-    mv.add_argument("--to", required=True, metavar="FOLDER", help='移動先のフォルダー（なければ作ります。"" で未分類）')
-
-    organize = command(sub, "organize", commands.cmd_organize,
-                       "AI にフォルダー分けの案を作らせ、確認してから適用します")
-    organize.add_argument("folder", nargs="?", metavar="FOLDER",
-                          help="整理するフォルダー（直下の論文だけ）。省略すると未分類")
-    organize.add_argument("--papers", nargs="+", metavar="ID", help="FOLDER の代わりに、これらの論文を対象にします")
-    organize.add_argument("--instruction", metavar="TEXT", help="AI への指示（例: 分野別に分けて）")
-    organize.add_argument("--feedback", metavar="TEXT", help="前回の案への修正の依頼（--previous と組み合わせます）")
-    organize.add_argument("--previous", metavar="FILE", help="--save で保存した前回の案（作り直しの土台）")
-    organize.add_argument("--model", metavar="M", help="この実行だけ使うモデル")
-    organize.add_argument("--effort", metavar="E", help="この実行だけ使う推論の強さ")
-    organize.add_argument("-y", "--yes", action="store_true", help="確認せずに案を適用します")
-    organize.add_argument("--dry-run", action="store_true", help="案を表示するだけで適用しません")
-    organize.add_argument("--save", metavar="FILE", help="案を JSON として保存します")
-
-    translate = command(sub, "translate", commands.cmd_translate, "論文を翻訳します（AI の設定が必要です）")
-    translate.add_argument("paper", metavar="PAPER", help="論文 ID（6 文字以上の先頭部分でも可）")
-    translate.add_argument("-p", "--pages", metavar="PAGES", help="翻訳するページ（例: 1-3,5）。省略すると全ページ")
-    translate.add_argument("--model", metavar="M", help="この実行だけ使うモデル")
-    translate.add_argument("--effort", metavar="E", help="この実行だけ使う推論の強さ")
-    translate.add_argument("--plan", action="store_true", help="翻訳せず、どのページを AI に送るかだけ表示します")
-    translate.add_argument("--no-wait", action="store_true", help="翻訳を始めたらすぐ終了します（ジョブ ID を表示）")
-
     job = command(sub, "job", None, "ジョブを操作します")
     job_sub = job.add_subparsers(dest="job_command", metavar="操作", required=True, parser_class=_Parser)
     command(job_sub, "list", commands.cmd_job_list, "実行中のジョブを表示します")

@@ -13,7 +13,6 @@ import subprocess
 import sys
 from typing import Any
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.cli import jobs
@@ -23,12 +22,8 @@ from papeer.cli.jobs import Interrupted, run_job
 from papeer.cli.main import main
 from papeer.cli.output import Output, display_width, page_ranges, table
 from papeer.core import instance as discovery
-from papeer.core.storage import Library
-from sidecar.lifecycle.jobs import JobManager
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE_PDF = Path(__file__).parent / "fixtures/sample.pdf"
-TOKEN = "cli-test-token"
 
 
 # --- Helpers ---
@@ -42,7 +37,7 @@ def fail(status: int, detail: str, code: str | None = None) -> Reply:
 
 
 def job_state(status: str = "running", message: str = "", done: int | None = None, total: int | None = None,
-              result: Any = None, error: str | None = None, job_id: str = "j1", kind: str = "import") -> dict:
+              result: Any = None, error: str | None = None, job_id: str = "j1", kind: str = "translate") -> dict:
     return {"job_id": job_id, "paper_id": None, "kind": kind, "message": message, "done": done, "total": total,
             "status": status, "running": status == "running", "cancelled": status == "cancelled",
             "result": result, "error": error}
@@ -78,411 +73,11 @@ class FakeTransport:
         return [call["body"] for call in self.calls if (call["method"], call["path"]) == (method, path)]
 
 
-class AppTransport:
-    """The sidecar app itself, called in process."""
-
-    def __init__(self, client: TestClient) -> None:
-        self.client = client
-
-    def request(self, method, path, *, body=None, query=None, timeout=30.0):
-        response = self.client.request(method, path, json=body, params=query,
-                                       headers={"Authorization": f"Bearer {TOKEN}"})
-        return Reply(response.status_code, response.content)
-
-
 def run(argv, transport=None, *, tty: bool = False, stdin: str = "", interactive: bool | None = None,
         connector=None) -> tuple[int, str, str]:
     out = Output(io.StringIO(), io.StringIO(), io.StringIO(stdin), progress_tty=tty, interactive=interactive)
     code = main(argv, transport=transport, out=out, connector=connector)
     return code, out.stdout.getvalue(), out.stderr.getvalue()  # type: ignore[attr-defined]
-
-
-def add_paper(lib: Library, identity: str, title: str, collection: str = "", text: str = "") -> str:
-    with lib.connection() as db:
-        db.execute("INSERT INTO papers(id,sha256,title,original_name,pages,status,collection_name,first_author,"
-                   "publication_year,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (identity, "sha" + identity, title, title + ".pdf", 1, "not_translated", collection, "", "",
-                    "2026-01-01 00:00:00"))
-        db.execute("INSERT INTO pages(paper_id,number,text) VALUES(?,1,?)", (identity, text))
-    return identity
-
-
-RL = "a1b2c3d4" + "0" * 24
-RL2 = "a1b2c3d5" + "0" * 24  # Shares "a1b2c3d" with RL.
-VISION = "ffeedd00" + "0" * 24
-CONTROL = "00112233" + "0" * 24
-
-
-@pytest.fixture
-def api(tmp_path, monkeypatch):
-    """The sidecar app over a library of four papers; (transport, library, ids)."""
-    lib = Library(tmp_path / "data")
-    add_paper(lib, RL, "Deep Q-learning", "", "We train a policy with Q-learning.")
-    add_paper(lib, RL2, "Double Q-learning", "強化学習", "Another Q-learning paper.")
-    add_paper(lib, VISION, "ResNet", "", "Image recognition with residual networks.")
-    add_paper(lib, CONTROL, "Adaptive control", "制御 / 適応", "A controller.")
-    lib.create_collection("制御")
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_TOKEN", TOKEN)
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    monkeypatch.setattr("sidecar.deps.library_changed", lambda: None)
-    monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.01)
-    from sidecar import app as runtime
-    with TestClient(runtime.app) as client:
-        yield AppTransport(client), lib, client
-
-
-def folders_of(lib: Library) -> dict[str, str]:
-    with lib.connection() as db:
-        return {row["id"]: row["collection_name"] for row in db.execute("SELECT id,collection_name FROM papers")}
-
-
-# --- add ---
-
-def import_routes(paths_seen: list, result: dict | None = None) -> dict:
-    return {
-        ("GET", "/api/collections"): ["別"],
-        ("POST", "/api/collections"): {"status": "created", "name": "試験"},
-        ("POST", "/api/papers/import"): lambda body, query: (paths_seen.append(body), {"job_id": "j1"})[1],
-        ("GET", "/api/jobs/j1"): job_state("succeeded", result=result or {
-            "paper_ids": ["p1", "p2"], "added": 1, "added_ids": ["p1"], "needs_ocr": [], "metadata_failures": []}),
-        ("GET", "/api/papers"): [{"id": "p1", "title": "One"}, {"id": "p2", "title": "Two"}],
-    }
-
-
-def test_add_expands_globs_sends_absolute_paths_and_creates_the_folder(tmp_path, monkeypatch):
-    (tmp_path / "sub").mkdir()
-    for name in ("a.pdf", "sub/b.pdf", "sub/c.txt"):
-        (tmp_path / name).write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    seen: list = []
-    transport = FakeTransport(import_routes(seen))
-    code, stdout, stderr = run(["add", "a.pdf", "sub/*.pdf", "a.pdf", "--folder", "試験"], transport)
-    assert code == 0, stderr
-    # Absolute, sorted as the pattern gave them, a repeated file once; the folder did not exist and is made first.
-    assert seen == [{"paths": [str(tmp_path / "a.pdf"), str(tmp_path / "sub" / "b.pdf")], "collection": "試験"}]
-    assert transport.paths("POST")[0] == "/api/collections"
-    assert transport.bodies("POST", "/api/collections") == [{"name": "試験"}]
-    assert "追加" in stdout and "重複" in stdout and "One" in stdout and "Two" in stdout
-    assert "1 件を追加しました（1 件はライブラリにありました）" in stdout
-
-
-def test_add_takes_a_file_whose_name_has_glob_characters_as_it_is(tmp_path, monkeypatch):
-    (tmp_path / "Smith [2020] 論文.pdf").write_bytes(b"%PDF")
-    (tmp_path / "other.pdf").write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    seen: list = []
-    code, _, stderr = run(["add", "Smith [2020] 論文.pdf"], FakeTransport(import_routes(seen)))
-    assert code == 0, stderr
-    assert seen == [{"paths": [str(tmp_path / "Smith [2020] 論文.pdf")]}]
-    # What is not there is still a pattern: [ot]* matches other.pdf only.
-    seen.clear()
-    assert run(["add", "[o]ther.pdf", "Smith [2020] 論文.pdf"], FakeTransport(import_routes(seen)))[0] == 0
-    assert seen == [{"paths": [str(tmp_path / "other.pdf"), str(tmp_path / "Smith [2020] 論文.pdf")]}]
-
-
-def test_add_does_not_create_a_folder_that_exists(tmp_path, monkeypatch):
-    (tmp_path / "a.pdf").write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    transport = FakeTransport(import_routes([]))
-    assert run(["add", "a.pdf", "-f", "別"], transport)[0] == 0
-    assert ("POST", "/api/collections") not in [(c["method"], c["path"]) for c in transport.calls]
-
-
-def test_add_directories_need_r_and_only_pdfs_are_taken(tmp_path, monkeypatch):
-    (tmp_path / "docs" / "deep").mkdir(parents=True)
-    for name in ("docs/x.pdf", "docs/deep/y.PDF", "docs/note.txt"):
-        (tmp_path / name).write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    transport = FakeTransport(import_routes([]))
-    code, _, stderr = run(["add", "docs"], transport)
-    assert code == 2 and "-r" in stderr and transport.calls == []
-    seen: list = []
-    transport = FakeTransport(import_routes(seen))
-    assert run(["add", "docs", "-r"], transport)[0] == 0
-    assert [Path(p).name for p in seen[0]["paths"]] == ["y.PDF", "x.pdf"] or \
-        sorted(Path(p).name for p in seen[0]["paths"]) == ["x.pdf", "y.PDF"]
-    # A pattern that matches nothing, a missing file and a file that is not a PDF are usage errors: nothing is sent.
-    transport = FakeTransport(import_routes([]))
-    code, _, stderr = run(["add", "none*.pdf", "missing.pdf", "docs/note.txt"], transport)
-    assert code == 2 and stderr.count("エラー") == 3 and transport.calls == []
-
-
-def test_add_no_wait_prints_the_job_and_does_not_poll(tmp_path, monkeypatch):
-    (tmp_path / "a.pdf").write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    transport = FakeTransport(import_routes([]))
-    code, stdout, _ = run(["add", "a.pdf", "--no-wait", "--json"], transport)
-    assert code == 0 and json.loads(stdout)["job_id"] == "j1"
-    assert "/api/jobs/j1" not in transport.paths()
-
-
-def test_add_a_real_pdf_then_the_same_again_is_a_duplicate(api, tmp_path):
-    transport, lib, _ = api
-    code, stdout, stderr = run(["add", str(FIXTURE_PDF), "--folder", "試験", "--json"], transport)
-    assert code == 0, stderr
-    data = json.loads(stdout)
-    assert data["added"] == 1 and data["papers"][0]["status"] == "added" and data["folder"] == "試験"
-    assert "試験" in lib.collections()
-    assert folders_of(lib)[data["papers"][0]["paper_id"]] == "試験"
-    code, stdout, _ = run(["add", str(FIXTURE_PDF), "--folder", "試験", "--json"], transport)
-    assert code == 0 and json.loads(stdout)["papers"][0]["status"] == "duplicate"
-
-
-# --- ls and folder ---
-
-def test_ls_json_lists_rows_and_filters_by_folder(api):
-    transport, _, _ = api
-    code, stdout, _ = run(["ls", "--json"], transport)
-    assert code == 0 and {row["id"] for row in json.loads(stdout)} == {RL, RL2, VISION, CONTROL}
-    code, stdout, _ = run(["ls", "制御", "--json"], transport)
-    assert json.loads(stdout) == []  # Only papers directly in 制御: none (the paper is in its subfolder).
-    code, stdout, _ = run(["ls", "制御", "--all", "--json"], transport)
-    assert [row["id"] for row in json.loads(stdout)] == [CONTROL]
-    code, stdout, _ = run(["ls", "", "--json"], transport)
-    assert {row["id"] for row in json.loads(stdout)} == {RL, VISION}  # Unfiled.
-    code, stdout, _ = run(["ls", "-q", "ResNet", "--json"], transport)
-    assert [row["id"] for row in json.loads(stdout)] == [VISION]
-
-
-def test_ls_prints_a_table(api):
-    transport, _, _ = api
-    code, stdout, stderr = run(["ls", "強化学習"], transport)
-    assert code == 0
-    assert "a1b2c3d5" in stdout and "Double Q-learning" in stdout and "未翻訳" in stdout
-    assert "1 件" in stderr
-
-
-def test_ls_lists_a_notebook_with_its_kind(api):
-    transport, lib, _ = api
-    notebook = "f" * 32
-    with lib.connection() as db:
-        db.execute("INSERT INTO papers(id,sha256,title,original_name,pages,kind) VALUES(?,?,?,?,1,'notebook')",
-                   (notebook, "notebook:" + notebook, "輪読ノート", "notebook.pdf"))
-    code, stdout, _ = run(["ls", "--json"], transport)
-    row = next(row for row in json.loads(stdout) if row["id"] == notebook)
-    assert code == 0 and (row["kind"], row["parent_id"], row["link_count"]) == ("notebook", None, 0)
-    code, stdout, _ = run(["ls", ""], transport)
-    line = next(line for line in stdout.splitlines() if "輪読ノート" in line)
-    assert code == 0 and line.rstrip().endswith("ノート")
-
-
-def test_folder_create_rename_delete_and_restore(api):
-    transport, lib, _ = api
-    assert run(["folder", "create", "新規"], transport)[0] == 0
-    assert "新規" in lib.collections()
-    code, _, stderr = run(["folder", "create", "新規"], transport)
-    assert code == 1 and "既に" in stderr
-    assert run(["folder", "rename", "新規", "改名"], transport)[0] == 0
-    assert "改名" in lib.collections() and "新規" not in lib.collections()
-    code, stdout, _ = run(["folder", "list", "--json"], transport)
-    listing = json.loads(stdout)
-    assert {"name": "強化学習", "papers": 1} in listing["folders"] and listing["unfiled"] == 2
-    # Deleting asks unless --yes; without a terminal it refuses.
-    code, _, stderr = run(["folder", "delete", "強化学習"], transport)
-    assert code == 1 and "--yes" in stderr and "強化学習" in lib.collections()
-    code, stdout, _ = run(["folder", "delete", "強化学習", "--yes", "--json"], transport)
-    assert code == 0
-    deleted = json.loads(stdout)
-    assert deleted["moved"] == [RL2] and deleted["restore_command"] == f"papeer-cli folder restore {deleted['undo_token']}"
-    assert folders_of(lib)[RL2] == "" and "強化学習" not in lib.collections()
-    code, stdout, _ = run(["folder", "restore", deleted["undo_token"]], transport)
-    assert code == 0 and folders_of(lib)[RL2] == "強化学習"
-    code, _, stderr = run(["folder", "restore", "unknown"], transport)
-    assert code == 1 and "復元できる" in stderr
-
-
-def test_folder_delete_asks_on_a_terminal(api):
-    transport, lib, _ = api
-    code, _, stderr = run(["folder", "delete", "制御"], transport, interactive=True, stdin="n\n")
-    assert code == 1 and "制御" in lib.collections() and "[y/N]" in stderr
-    code, stdout, _ = run(["folder", "delete", "制御"], transport, interactive=True, stdin="y\n")
-    assert code == 0 and "folder restore" in stdout
-    assert folders_of(lib)[CONTROL] == ""
-
-
-# --- mv ---
-
-def test_mv_resolves_prefixes_and_moves_all_papers_in_one_operation(api):
-    transport, lib, _ = api
-    code, stdout, stderr = run(["mv", "a1b2c3d4", "ffeedd", "--to", "整理 / 新", "--json"], transport)
-    assert code == 0, stderr
-    data = json.loads(stdout)
-    assert data["moved"] == 2 and data["created"] == ["整理", "整理 / 新"]
-    assert folders_of(lib)[RL] == "整理 / 新" and folders_of(lib)[VISION] == "整理 / 新"
-    # Back to unfiled with --to "".
-    assert run(["mv", RL, "--to", ""], transport)[0] == 0
-    assert folders_of(lib)[RL] == ""
-    # Already there: nothing to move, success.
-    code, stdout, _ = run(["mv", RL, "--to", ""], transport)
-    assert code == 0 and "移動する論文はありません" in stdout
-
-
-def test_mv_ambiguous_short_and_unknown_ids(api):
-    transport, lib, _ = api
-    code, _, stderr = run(["mv", "a1b2c3d", "--to", "x"], transport)
-    assert code == 1 and "複数" in stderr and RL[:12] in stderr and "Double Q-learning" in stderr
-    code, _, stderr = run(["mv", "a1b2", "--to", "x"], transport)
-    assert code == 2 and "6 文字以上" in stderr
-    code, _, stderr = run(["mv", "999999", "--to", "x"], transport)
-    assert code == 1 and "見つかりません" in stderr
-    assert folders_of(lib)[RL] == ""  # Nothing moved by any of them.
-
-
-def test_mv_tells_a_changed_classification_in_japanese():
-    transport = FakeTransport({
-        ("GET", "/api/papers"): [{"id": RL, "title": "T", "collection_name": ""}],
-        ("POST", "/api/collections/apply-moves"): fail(409, "論文のフォルダーが案を作った後に変更されたため、適用できません。", "collection_changed"),
-    })
-    code, _, stderr = run(["mv", RL, "--to", "x"], transport)
-    assert code == 1 and "分類が変わりました。もう一度実行してください。" in stderr
-    assert transport.bodies("POST", "/api/collections/apply-moves") == [
-        {"moves": [{"paper_id": RL, "to": "x"}], "expected": {RL: ""}}]
-
-
-# --- organize ---
-
-class OrganizeProvider:
-    sent: list = []
-
-    def __init__(self, settings=None, cancel=None, api_key=None):
-        pass
-
-    def generate(self, instruction, data, schema=None):
-        OrganizeProvider.sent.append(json.loads(data))
-        return json.dumps({"folders": [{"name": "新分野", "reason": "RL の論文"}],
-                           "moves": [{"key": "P1", "folder": "新分野"}], "message": "案です。"})
-
-
-@pytest.fixture
-def organizing(api, monkeypatch):
-    OrganizeProvider.sent = []
-    monkeypatch.setattr("sidecar.deps.create_provider", OrganizeProvider)
-    return api
-
-
-def test_organize_dry_run_prints_the_proposal_and_moves_nothing(organizing):
-    transport, lib, _ = organizing
-    before = folders_of(lib)
-    code, stdout, stderr = run(["organize", "--instruction", "分野別", "--dry-run"], transport)
-    assert code == 0, stderr
-    assert "移動元 → 移動先" in stdout and "未分類 → 新分野" in stdout and "[新規] 新分野" in stdout
-    assert "AI のコメント: 案です。" in stdout
-    assert OrganizeProvider.sent[0]["instruction"] == "分野別"
-    assert {paper["current_folder"] for paper in OrganizeProvider.sent[0]["papers"]} == {""}  # Unfiled by default.
-    assert folders_of(lib) == before
-
-
-def test_organize_without_a_terminal_and_without_yes_prints_and_exits_1(organizing):
-    transport, lib, _ = organizing
-    before = folders_of(lib)
-    code, stdout, stderr = run(["organize"], transport)
-    assert code == 1 and "移動元 → 移動先" in stdout and "--yes" in stderr
-    assert folders_of(lib) == before
-
-
-def test_organize_yes_applies_and_save_writes_the_proposal(organizing, tmp_path):
-    transport, lib, _ = organizing
-    saved = tmp_path / "proposal.json"
-    code, stdout, stderr = run(["organize", "--yes", "--save", str(saved), "--json"], transport)
-    assert code == 0, stderr
-    data = json.loads(stdout)
-    assert data["applied"] == {"moved": 1, "created": ["新分野"]}
-    moved = data["proposal"]["moves"][0]["paper_id"]
-    assert folders_of(lib)[moved] == "新分野"
-    assert json.loads(saved.read_text("utf-8"))["moves"][0]["paper_id"] == moved
-    # The saved proposal goes back as `previous` with a feedback (revising).
-    code, _, stderr = run(["organize", "--dry-run", "--previous", str(saved), "--feedback", "もっと粗く"], transport)
-    assert code == 0, stderr
-    assert OrganizeProvider.sent[-1]["feedback"] == "もっと粗く" and "previous_proposal" in OrganizeProvider.sent[-1]
-
-
-def test_organize_asks_on_a_terminal(organizing):
-    transport, lib, _ = organizing
-    before = folders_of(lib)
-    code, stdout, stderr = run(["organize"], transport, interactive=True, stdin="n\n")
-    assert code == 1 and "この内容で適用しますか? [y/N]" in stderr and "未分類 → 新分野" in stdout
-    assert folders_of(lib) == before
-    code, stdout, _ = run(["organize"], transport, interactive=True, stdin="y\n")
-    assert code == 0 and "1 件を移動しました。" in stdout
-    assert "新分野" in folders_of(lib).values()
-
-
-def test_organize_papers_and_folder_reach_the_request(organizing):
-    transport, lib, _ = organizing
-    code, _, stderr = run(["organize", "強化学習", "--papers", "a1b2c3d5", "ffeedd00", "--dry-run"], transport)
-    assert code == 0, stderr
-    assert {paper["current_folder"] for paper in OrganizeProvider.sent[0]["papers"]} == {"強化学習", ""}
-    assert OrganizeProvider.sent[0]["base_folder"] == "強化学習"
-
-
-def test_organize_apply_conflict_is_reported():
-    proposal = {"source": "", "instruction": "", "folders": [], "message": "",
-                "moves": [{"paper_id": RL, "title": "T", "from": "", "to": "x"}], "expected": {RL: ""}}
-    transport = FakeTransport({
-        ("POST", "/api/collections/organize"): {"job_id": "j1"},
-        ("GET", "/api/jobs/j1"): job_state("succeeded", result=proposal, kind="library-organize"),
-        ("POST", "/api/collections/apply-moves"): fail(409, "変更されました", "collection_changed"),
-    })
-    code, _, stderr = run(["organize", "--yes"], transport)
-    assert code == 1 and "分類が変わりました" in stderr
-    assert transport.bodies("POST", "/api/collections/apply-moves") == [
-        {"moves": [{"paper_id": RL, "to": "x"}], "expected": {RL: ""}}]
-
-
-# --- translate ---
-
-def translate_routes(extra: dict | None = None) -> dict:
-    result = {"pages": 5, "translated_pages": [1, 2, 3, 5], "skipped_pages": [4], "page_errors": {"4": "失敗"},
-              "model": "m1", "usage": {"input_tokens": 100, "output_tokens": 50, "cost_usd": 0.01}}
-    return {
-        ("GET", "/api/papers"): [{"id": RL, "title": "Deep Q-learning", "collection_name": ""}],
-        ("POST", f"/api/papers/{RL}/translate"): {"job_id": "j1"},
-        ("GET", "/api/jobs/j1"): job_state("succeeded", result=result, kind="translate"),
-        **(extra or {}),
-    }
-
-
-def test_translate_sends_the_request_and_prints_the_outcome():
-    transport = FakeTransport(translate_routes())
-    code, stdout, stderr = run(["translate", "a1b2c3", "--pages", "1-3,5", "--model", "m1", "--effort", "low"], transport)
-    assert code == 0, stderr
-    assert transport.bodies("POST", f"/api/papers/{RL}/translate") == [{"pages": "1-3,5", "model": "m1", "effort": "low"}]
-    assert "1-3,5（4 ページ）" in stdout and "元のままのページ: 4" in stdout and "p.4: 失敗" in stdout
-    assert "入力 100" in stdout
-
-
-def test_translate_without_options_sends_an_empty_body_and_no_wait_stops_early():
-    transport = FakeTransport(translate_routes())
-    code, stdout, _ = run(["translate", RL, "--no-wait", "--json"], transport)
-    assert code == 0 and json.loads(stdout) == {"job_id": "j1", "paper_id": RL}
-    assert transport.bodies("POST", f"/api/papers/{RL}/translate") == [{}]
-    assert "/api/jobs/j1" not in transport.paths()
-
-
-def test_translate_plan_only_reads_the_plan():
-    plan = {"model": "m1", "selected_pages": [1, 2, 3], "reusable_pages": [1], "pending_pages": [2, 3],
-            "retranslated_pages": [], "previous_models": ["old"], "needs_ai": True}
-    transport = FakeTransport(translate_routes({("GET", f"/api/papers/{RL}/translation-plan"): plan}))
-    code, stdout, _ = run(["translate", RL, "--plan", "--pages", "1-3", "--model", "m1"], transport)
-    assert code == 0
-    assert transport.calls[-1]["query"] == {"pages": "1-3", "model": "m1"}
-    assert "AI に送る: 2-3" in stdout and "AI を使います。" in stdout
-    assert not any(c["method"] == "POST" for c in transport.calls)
-
-
-def test_translate_shows_the_apis_text_when_ai_settings_are_missing():
-    message = "AIの接続が設定されていません。設定でプロバイダーを選んでください。"
-    transport = FakeTransport(translate_routes({("POST", f"/api/papers/{RL}/translate"): fail(400, message)}))
-    code, stdout, stderr = run(["translate", RL], transport)
-    assert code == 1 and stdout == "" and message in stderr
-
-
-def test_a_failed_job_is_exit_1_with_its_error():
-    transport = FakeTransport(translate_routes({
-        ("GET", "/api/jobs/j1"): job_state("failed", error="Codex接続に失敗しました。", kind="translate")}))
-    code, _, stderr = run(["translate", RL], transport)
-    assert code == 1 and "Codex接続に失敗しました。" in stderr
 
 
 # --- job and status ---
@@ -604,20 +199,20 @@ def test_progress_without_a_terminal_is_a_line_per_change_on_stderr():
     assert out.stderr.getvalue() == "a\nb\n"  # type: ignore[attr-defined]
 
 
-def test_json_output_is_only_the_document_and_quiet_silences_progress(tmp_path, monkeypatch):
-    (tmp_path / "a.pdf").write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
-    routes = import_routes([])
-    routes[("GET", "/api/jobs/j1")] = Seq([job_state("running", "PDFを追加 1/1: a.pdf", 1, 1), routes[("GET", "/api/jobs/j1")]])
+def test_json_output_is_only_the_document_and_quiet_silences_progress(monkeypatch):
     monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.001)
-    code, stdout, stderr = run(["add", "a.pdf", "--json"], FakeTransport(routes))
+
+    def routes():
+        # find_job asks first, then the wait polls.
+        return {("GET", "/api/jobs/j1"): Seq([job_state("running"), job_state("running", "翻訳中 1/1", 1, 1),
+                                              job_state("succeeded", result="終わりました")])}
+
+    code, stdout, stderr = run(["job", "show", "j1", "--wait", "--json"], FakeTransport(routes()))
     assert code == 0
-    assert json.loads(stdout)["added"] == 1  # The whole of stdout is one JSON document.
-    assert "PDFを追加 1/1: a.pdf" in stderr
-    routes = import_routes([])
-    routes[("GET", "/api/jobs/j1")] = Seq([job_state("running", "PDFを追加 1/1: a.pdf", 1, 1), routes[("GET", "/api/jobs/j1")]])
-    code, stdout, stderr = run(["add", "a.pdf", "--json", "--quiet"], FakeTransport(routes))
-    assert code == 0 and json.loads(stdout)["added"] == 1 and stderr == ""
+    assert json.loads(stdout)["result"] == "終わりました"  # The whole of stdout is one JSON document.
+    assert "翻訳中 1/1" in stderr
+    code, stdout, stderr = run(["job", "show", "j1", "--wait", "--json", "--quiet"], FakeTransport(routes()))
+    assert code == 0 and json.loads(stdout)["status"] == "succeeded" and stderr == ""
 
 
 def test_ctrl_c_cancels_the_job_and_exits_130():
@@ -641,18 +236,18 @@ def test_ctrl_c_cancels_the_job_and_exits_130():
     assert "中止しています…（もう一度 Ctrl+C で強制終了）" in out.stderr.getvalue()  # type: ignore[attr-defined]
 
 
-def test_a_second_ctrl_c_exits_at_once_through_main():
+def test_a_second_ctrl_c_exits_at_once():
     def interrupted(body, query):
         return KeyboardInterrupt()
 
     transport = FakeTransport({
-        ("GET", "/api/papers"): [{"id": RL, "title": "T", "collection_name": ""}],
-        ("POST", f"/api/papers/{RL}/translate"): {"job_id": "j1"},
+        ("POST", "/api/x"): {"job_id": "j1"},
         ("GET", "/api/jobs/j1"): interrupted,
         ("POST", "/api/jobs/j1/cancel"): {"status": "cancelling"},
     })
-    code, _, stderr = run(["translate", RL], transport)
-    assert code == 130 and "強制終了" in stderr
+    with pytest.raises(Interrupted) as raised:
+        run_job(make_session(transport), submit_j1, out=Output(io.StringIO(), io.StringIO()), sleep=lambda _s: None)
+    assert raised.value.exit_code == 130 and "強制終了" in raised.value.message
     assert len(transport.bodies("POST", "/api/jobs/j1/cancel")) == 1
 
 
@@ -705,64 +300,68 @@ def gone(connector: FakeConnector, error: Any):
     return route
 
 
-def import_ok(job_id: str) -> dict:
-    return {("GET", "/api/papers"): [], ("POST", "/api/papers/import"): {"job_id": job_id},
-            ("GET", f"/api/jobs/{job_id}"): job_state("succeeded", job_id=job_id, result={
-                "paper_ids": [], "added": 0, "added_ids": [], "needs_ocr": [], "metadata_failures": []})}
+def job_ok(job_id: str) -> dict:
+    return {("POST", "/api/x"): {"job_id": job_id},
+            ("GET", f"/api/jobs/{job_id}"): job_state("succeeded", job_id=job_id)}
 
 
 @pytest.fixture
-def a_pdf(tmp_path, monkeypatch):
-    (tmp_path / "a.pdf").write_bytes(b"%PDF")
-    monkeypatch.chdir(tmp_path)
+def quick(monkeypatch):
     monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.001)
     monkeypatch.setattr(jobs, "GONE_GRACE", 0.01)
 
 
-def test_a_dropped_connection_to_a_gone_sidecar_starts_the_work_again_on_the_next(a_pdf):
-    connector = FakeConnector(None, None)
+def follow(connector: FakeConnector, **options) -> tuple[Any, str]:
+    """run_job on the connector's first sidecar; the finished job and what went to stderr."""
+    out = Output(io.StringIO(), io.StringIO())
+    job = run_job(connector.connect(), submit_j1, out=out, **options)
+    return job, out.stderr.getvalue()  # type: ignore[attr-defined]
+
+
+def test_a_dropped_connection_to_a_gone_sidecar_starts_the_work_again_on_the_next(quick):
+    connector = FakeConnector()
     first = FakeTransport({
-        ("POST", "/api/papers/import"): {"job_id": "old"},
+        ("POST", "/api/x"): {"job_id": "old"},
         ("GET", "/api/jobs/old"): gone(connector, ConnectionLost("reset")),
     })
-    second = FakeTransport(import_ok("new"))
+    second = FakeTransport(job_ok("new"))
     connector.transports = [first, second]
-    code, stdout, stderr = run(["add", "a.pdf", "--json"], connector=connector)
-    assert code == 0, stderr
+    job, stderr = follow(connector)
+    assert job.succeeded and job.restarts == 1
     assert connector.connects == 2
-    assert first.bodies("POST", "/api/papers/import") and second.bodies("POST", "/api/papers/import")
+    assert first.bodies("POST", "/api/x") and second.bodies("POST", "/api/x")
     assert "接続し直して同じ処理をやり直します" in stderr
 
 
-def test_a_job_cancelled_by_a_handover_is_started_again_but_a_cancel_in_the_window_is_not(a_pdf):
+def test_a_job_cancelled_by_a_handover_is_started_again_but_a_cancel_in_the_window_is_not(quick):
     connector = FakeConnector()
     first = FakeTransport({
-        ("POST", "/api/papers/import"): {"job_id": "old"},
-        ("GET", "/api/jobs/old"): gone(connector, job_state("cancelled", job_id="old", error="追加を中止しました。")),
+        ("POST", "/api/x"): {"job_id": "old"},
+        ("GET", "/api/jobs/old"): gone(connector, job_state("cancelled", job_id="old", error="翻訳を中止しました。")),
     })
-    connector.transports = [first, FakeTransport(import_ok("new"))]
-    code, _, stderr = run(["add", "a.pdf"], connector=connector)
-    assert code == 0, stderr
-    # The sidecar is still there: somebody cancelled in the window. Exit 1, no second request.
+    connector.transports = [first, FakeTransport(job_ok("new"))]
+    assert follow(connector)[0].succeeded
+    # The sidecar is still there: somebody cancelled in the window. No second request.
     connector = FakeConnector()
     only = FakeTransport({
-        ("POST", "/api/papers/import"): {"job_id": "old"},
-        ("GET", "/api/jobs/old"): job_state("cancelled", job_id="old", error="追加を中止しました。"),
+        ("POST", "/api/x"): {"job_id": "old"},
+        ("GET", "/api/jobs/old"): job_state("cancelled", job_id="old", error="翻訳を中止しました。"),
     })
     connector.transports = [only]
-    code, _, stderr = run(["add", "a.pdf"], connector=connector)
-    assert code == 1 and "追加を中止しました。" in stderr and connector.connects == 1
+    job, _ = follow(connector)
+    assert job.status == "cancelled" and job.error == "翻訳を中止しました。" and connector.connects == 1
 
 
-def test_no_resume_reports_the_loss_and_reconnects_are_bounded(a_pdf):
+def test_no_resume_reports_the_loss_and_reconnects_are_bounded(quick):
     connector = FakeConnector()
     first = FakeTransport({
-        ("POST", "/api/papers/import"): {"job_id": "old"},
+        ("POST", "/api/x"): {"job_id": "old"},
         ("GET", "/api/jobs/old"): gone(connector, ConnectionLost("reset")),
     })
     connector.transports = [first]
-    code, _, stderr = run(["add", "a.pdf", "--no-resume"], connector=connector)
-    assert code == 1 and "sidecar が終了しました" in stderr and connector.connects == 1
+    with pytest.raises(CliError) as raised:
+        follow(connector, reconnects=0)
+    assert "sidecar が終了しました" in raised.value.message and connector.connects == 1
     # Every sidecar dies under the job: after two more starts the CLI gives up.
     connector = FakeConnector()
 
@@ -770,23 +369,24 @@ def test_no_resume_reports_the_loss_and_reconnects_are_bounded(a_pdf):
         def route(body, query):
             connector.alive_pid = pid + 1
             return ConnectionLost("reset")
-        return FakeTransport({("POST", "/api/papers/import"): {"job_id": f"j{pid}"},
-                              ("GET", f"/api/jobs/j{pid}"): route})
+        return FakeTransport({("POST", "/api/x"): {"job_id": f"j{pid}"}, ("GET", f"/api/jobs/j{pid}"): route})
 
     connector.transports = [dying(1), dying(2), dying(3), dying(4)]
-    code, _, stderr = run(["add", "a.pdf"], connector=connector)
-    assert code == 1 and connector.connects == 3 and "2回まで" in stderr
+    with pytest.raises(CliError) as raised:
+        follow(connector)
+    assert connector.connects == 3 and "2回まで" in raised.value.message
 
 
-def test_a_connection_that_fails_while_the_sidecar_is_alive_is_an_error_after_a_while(a_pdf):
+def test_a_connection_that_fails_while_the_sidecar_is_alive_is_an_error_after_a_while(quick):
     connector = FakeConnector()
     transport = FakeTransport({
-        ("POST", "/api/papers/import"): {"job_id": "j1"},
+        ("POST", "/api/x"): {"job_id": "j1"},
         ("GET", "/api/jobs/j1"): ConnectionLost("timed out"),
     })
     connector.transports = [transport]
-    code, _, stderr = run(["add", "a.pdf"], connector=connector)
-    assert code == 1 and "timed out" in stderr and connector.connects == 1
+    with pytest.raises(CliError) as raised:
+        follow(connector)
+    assert "timed out" in raised.value.message and connector.connects == 1
     assert len(transport.paths("GET")) == jobs.MAX_SILENT_POLLS  # Polls only, each one a try.
 
 
@@ -814,13 +414,13 @@ def test_a_request_is_sent_again_on_the_new_sidecar_once_the_old_is_gone_or_clos
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
 def test_idle_must_be_a_finite_positive_number(capsys, value):
-    assert main(["--idle", value, "ls"]) == 2
+    assert main(["--idle", value, "status"]) == 2
     assert "--idle" in capsys.readouterr().err
 
 
 def test_usage_errors_exit_2(capsys):
-    assert main(["mv", RL]) == 2
-    assert "--to" in capsys.readouterr().err
+    assert main(["job", "show"]) == 2
+    assert "必須の引数がありません: ID" in capsys.readouterr().err
     assert main(["nosuchcommand"]) == 2
     assert main([]) == 2
     assert main(["--help"]) == 0
@@ -828,28 +428,28 @@ def test_usage_errors_exit_2(capsys):
 
 def test_no_sidecar_with_no_spawn_is_exit_3(tmp_path, monkeypatch):
     monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
-    code, stdout, stderr = run(["--no-spawn", "ls"], connector=Connector(Options(no_spawn=True)))
+    code, stdout, stderr = run(["--no-spawn", "job", "list"], connector=Connector(Options(no_spawn=True)))
     assert (code, stdout) == (3, "") and "Papeer が起動していません。" in stderr
 
 
 def test_api_errors_print_one_line_with_the_code():
-    transport = FakeTransport({("GET", "/api/papers"): fail(409, "同期・バックアップ・復元が終わるまでお待ちください。", "library_busy")})
-    code, stdout, stderr = run(["ls"], transport)
+    transport = FakeTransport({("GET", "/api/jobs"): fail(409, "同期・バックアップ・復元が終わるまでお待ちください。", "library_busy")})
+    code, stdout, stderr = run(["job", "list"], transport)
     assert code == 1 and stdout == ""
     assert stderr == "エラー: 同期・バックアップ・復元が終わるまでお待ちください。（code: library_busy）\n"
 
 
 def test_a_422_is_described():
     body = json.dumps({"detail": [{"loc": ["body", "moves"], "msg": "List should have at least 1 item", "type": "x"}]})
-    transport = FakeTransport({("GET", "/api/papers"): Reply(422, body.encode())})
-    code, _, stderr = run(["ls"], transport)
+    transport = FakeTransport({("GET", "/api/jobs"): Reply(422, body.encode())})
+    code, _, stderr = run(["job", "list"], transport)
     assert code == 1 and "moves: List should have at least 1 item" in stderr
 
 
 def test_global_options_work_before_and_after_the_command():
-    transport = FakeTransport({("GET", "/api/papers"): []})
-    assert run(["--json", "ls"], transport)[1].strip() == "[]"
-    assert run(["ls", "--json"], transport)[1].strip() == "[]"
+    transport = FakeTransport({("GET", "/api/jobs"): []})
+    assert run(["--json", "job", "list"], transport)[1].strip() == "[]"
+    assert run(["job", "list", "--json"], transport)[1].strip() == "[]"
 
 
 # --- Connector ---
@@ -1117,5 +717,5 @@ def test_importing_the_cli_does_not_load_the_apps_heavy_packages():
     heavy, papeer_modules = result.stdout.strip().splitlines()
     assert heavy == "[]"
     allowed = {"papeer.core", "papeer.core.instance", "papeer.core.paths", "papeer.core.fileio", "papeer.core.file_lock",
-               "papeer.core.collection_paths", "papeer.core.device_authority", "papeer.core.errors"}
+               "papeer.core.device_authority", "papeer.core.errors"}
     assert set(eval(papeer_modules)) <= allowed, papeer_modules

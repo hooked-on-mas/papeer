@@ -15,14 +15,14 @@ folder there, and leave it behind when killed). Then:
 2. Authentication: routes refuse a missing or wrong token (401) and accept the right one, in the
    Authorization header and in the `token` query parameter.
 3. The bundled prompts are the ones in papeer/core/prompts, and settings can be saved.
-4. The sample PDF (tests/fixtures/sample.pdf) is imported and its text extracted and searchable.
+4. The sample PDF (tests/fixtures/sample.pdf) is sent to the AI cache (/api/ai/sources).
 5. It is translated through a stand-in OpenAI-compatible server that this script runs on 127.0.0.1
    (never a real AI, nothing leaves the PC), so translated.pdf is typeset with the bundled Japanese
    fonts: the check reads the fonts and text of that PDF. The instructions it receives must have
    the shared prompt sections (papeer/core/prompts/_*.txt) in place of their markers.
 6. papeer-cli (the second launcher of the folder, next to the sidecar's) connects to this sidecar with
-   --url and the token in PAPEER_TOKEN, and `--json status`, `folder list` and `ls` answer with what the
-   steps above made (`python -m papeer.cli` with --source). It never starts a sidecar of its own here.
+   --url and the token in PAPEER_TOKEN, and `--json status` and `job list` answer for what the
+   steps above left (`python -m papeer.cli` with --source). It never starts a sidecar of its own here.
 7. /shutdown: the process ends by itself with exit code 0, and no _MEI* folder was made at any point.
 7. Started again as the app starts it (PAPEER_WATCH_STDIN=1, a pipe as its standard input), it ends by
    itself with exit code 0 once the pipe closes, as when the app's process ends however it ends.
@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -351,11 +352,11 @@ class Client:
         # 127.0.0.1 only: a proxy from the environment or the Windows settings must not get in between.
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def request(self, method: str, path: str, *, token: str | None = None, body: Any = None,
+    def request(self, method: str, path: str, *, token: str | None = None, body: Any = None, raw: bytes | None = None,
                 query: dict[str, str] | None = None, timeout: float = 30.0) -> Reply:
         url = self.base + path + ("?" + urllib.parse.urlencode(query) if query else "")
-        data = json.dumps(body).encode() if body is not None else None
-        headers = {"Content-Type": "application/json"} if data is not None else {}
+        data = json.dumps(body).encode() if body is not None else raw
+        headers = {"Content-Type": "application/json" if raw is None else "application/pdf"} if data is not None else {}
         if token is not None:
             headers["Authorization"] = "Bearer " + token
         try:
@@ -386,8 +387,7 @@ class Smoke:
         self.pc_dir = root / "pc"
         self.temp_dir = root / "temp"
         self.log_path = root / "sidecar.log"
-        self.input_dir = root / "input"
-        for folder in (self.data_dir, self.pc_dir, self.temp_dir, self.input_dir):
+        for folder in (self.data_dir, self.pc_dir, self.temp_dir):
             folder.mkdir(parents=True)
         self.token = secrets.token_urlsafe(32)
         self.port = free_port()
@@ -463,13 +463,13 @@ class Smoke:
                 self.check_authentication()
             with self.step("同梱のプロンプトと設定の保存"):
                 self.check_prompts_and_settings(stub)
-            with self.step("サンプル PDF の取り込みとテキスト抽出"):
-                paper_id = self.check_import()
+            with self.step("サンプル PDF の送信"):
+                source = self.check_upload()
             with self.step("翻訳（ローカルの代役 API）と同梱フォントでの PDF 作成"):
-                self.check_translation(paper_id, stub)
+                self.check_translation(source, stub)
             if self.cli_command is not None:
-                with self.step("papeer-cli が sidecar に接続して status・folder list・ls を実行"):
-                    self.check_cli(paper_id)
+                with self.step("papeer-cli が sidecar に接続して status・job list を実行"):
+                    self.check_cli()
             with self.step("/shutdown で終了"):
                 self.check_shutdown()
         with self.step("アプリの終了（標準入力のパイプが閉じる）で終了"):
@@ -514,32 +514,24 @@ class Smoke:
         if not self.device_dir.is_dir():
             raise SmokeFailure(f"この PC の設定が一時フォルダーの {self.device_dir} に保存されていません。")
 
-    def check_import(self) -> str:
-        source = self.input_dir / "smoke-sample.pdf"
-        shutil.copy2(SAMPLE_PDF, source)
-        started = self.client.call("POST", "/api/papers/import", body={"paths": [str(source)]})
-        job = self.wait_for_job(started["job_id"])
-        paper_ids = job["result"]["paper_ids"]
-        if len(paper_ids) != 1:
-            raise SmokeFailure(f"取り込み結果が不正です: {job['result']!r}")
-        paper_id = paper_ids[0]
-        paper = self.client.call("GET", f"/api/papers/{paper_id}")
-        if paper.get("pages") != 2:
-            raise SmokeFailure(f"ページ数が 2 ではありません: {paper.get('pages')!r}")
-        found = self.client.call("GET", f"/api/papers/{paper_id}/search", query={"q": "adaptive controller"})
-        if not found.get("total"):
-            raise SmokeFailure("抽出したテキストから \"adaptive controller\" が見つかりません。")
-        return paper_id
+    def check_upload(self) -> str:
+        """Send the sample PDF to the AI cache, as the window does before translating; its API path."""
+        data = SAMPLE_PDF.read_bytes()
+        source = f"/api/ai/sources/{hashlib.sha256(data).hexdigest()}"
+        sent = self.client.call("PUT", source, raw=data)
+        if sent.get("page_count") != 2:
+            raise SmokeFailure(f"ページ数が 2 ではありません: {sent!r}")
+        return source
 
-    def check_translation(self, paper_id: str, stub: StubAI) -> None:
-        started = self.client.call("POST", f"/api/papers/{paper_id}/translate", body={})
+    def check_translation(self, source: str, stub: StubAI) -> None:
+        started = self.client.call("POST", f"{source}/translate", body={})
         self.wait_for_job(started["job_id"])
         if not stub.requests:
             raise SmokeFailure("代役 API に翻訳のリクエストが届いていません。")
         if stub.unexpanded:
             raise SmokeFailure("翻訳の指示に共通部分の目印（{{...}}）が残っています。"
                                "papeer/core/prompts/_*.txt が同梱されていない可能性があります。")
-        reply = self.client.request("GET", f"/api/papers/{paper_id}/files/translated.pdf", token=self.token)
+        reply = self.client.request("GET", f"{source}/translated.pdf", token=self.token)
         if reply.status != 200:
             raise SmokeFailure(f"translated.pdf を取得できません（HTTP {reply.status}）。")
         check_translated_pdf(reply.body)
@@ -563,14 +555,11 @@ class Smoke:
             raise SmokeFailure(f"papeer-cli {' '.join(arguments)} の標準出力が JSON ではありません: "
                                f"{done.stdout[:200]!r}") from None
 
-    def check_cli(self, paper_id: str) -> None:
+    def check_cli(self) -> None:
         check_cli_status(self.run_cli("status"))
-        folders = self.run_cli("folder", "list")
-        if not isinstance(folders, dict) or folders.get("folders") != [] or folders.get("unfiled") != 1:
-            raise SmokeFailure(f"folder list の結果が、取り込んだ 1 件（未分類）と合いません: {folders!r}")
-        papers = self.run_cli("ls")
-        if not isinstance(papers, list) or [row.get("id") for row in papers] != [paper_id]:
-            raise SmokeFailure(f"ls の結果が取り込んだ論文 {paper_id} と合いません: {papers!r}")
+        jobs = self.run_cli("job", "list")
+        if jobs != []:
+            raise SmokeFailure(f"job list の結果が、実行中のジョブがないことと合いません: {jobs!r}")
         self.check_nothing_unpacked()
 
     def check_shutdown(self) -> None:
