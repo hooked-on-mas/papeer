@@ -12,13 +12,14 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict
 
 from papeer import __version__
-from papeer.commands import reading, search
+from papeer.commands import ai_results, library_ops, markdown, publications, reading, search
 from papeer.commands.catalog import Catalog
 from papeer.commands.errors import CommandError
 from papeer.infra import paths
 from sidecar import deps
 from sidecar.host import commands_host
 from sidecar.lifecycle import instance
+from sidecar.routes import provider_owner
 
 router = APIRouter(prefix="/api/commands", dependencies=[Depends(deps.verify_token)], include_in_schema=False)
 
@@ -63,8 +64,79 @@ class SearchRequest(InLibrary):
     limit: int = search.DEFAULT_LIMIT
 
 
-def answer(data: Any, warnings: Iterable[str] = ()) -> dict[str, Any]:
-    return {"data": data, "sync": {"state": "none", "pending": 0}, "warnings": list(dict.fromkeys(warnings))}
+class AddRequest(InLibrary):
+    paths: list[str]
+    folder: str | None = None
+    title: str | None = None
+
+
+class NoteInput(InLibrary):
+    """The text of a note: --file (read here), or what the CLI read from stdin with the folder it ran in."""
+
+    file: str | None = None
+    content: str | None = None
+    baseDir: str | None = None
+
+
+class NoteCreateRequest(NoteInput):
+    title: str
+    owner: str | None = None
+    folder: str | None = None
+
+
+class NoteEditRequest(NoteInput):
+    id: str
+    expectVersion: str
+
+
+class NoteAppendRequest(NoteInput):
+    id: str
+
+
+class RenameRequest(ItemRequest):
+    title: str
+
+
+class MoveRequest(InLibrary):
+    ids: list[str]
+    to: str
+
+
+class FolderCreateRequest(InLibrary):
+    path: str
+
+
+class FolderMoveRequest(ItemRequest):
+    parent: str
+    dryRun: bool = False
+
+
+class FolderDeleteRequest(ItemRequest):
+    dryRun: bool = False
+
+
+class DeleteRequest(InLibrary):
+    ids: list[str]
+    dryRun: bool = False
+    force: bool = False
+
+
+class RestoreRequest(InLibrary):
+    deletionId: str
+
+
+class PrepareSourceRequest(ItemRequest):
+    kind: str
+    pages: str | None = None
+    replace: bool = False
+
+
+class RegisterTranslationRequest(ItemRequest):
+    replace: bool = False
+
+
+def answer(data: Any, warnings: Iterable[str] = (), sync: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"data": data, "sync": sync or {"state": "none", "pending": 0}, "warnings": list(dict.fromkeys(warnings))}
 
 
 def _read(authorization: str | None, library: str | None, command: Callable[[Catalog], Any]) -> dict[str, Any]:
@@ -72,6 +144,17 @@ def _read(authorization: str | None, library: str | None, command: Callable[[Cat
         catalog = Catalog.load(repository)
         data = command(catalog)
         return answer(data, catalog.warnings)
+
+
+def _write(authorization: str | None, library: str | None, command: Callable[[Any], Any]) -> dict[str, Any]:
+    """command(repository) on a library open for writing; what a Drive library still has to upload is in "sync"."""
+    with commands_host.writing(authorization, library, hub=provider_owner.current_hub()) as (row, repository):
+        data = command(repository)
+        sync = None
+        if row["storage"] == "google-drive":
+            pending = len(repository.pending_records())
+            sync = {"state": "pending" if pending else "uploaded", "pending": pending}
+        return answer(data, sync=sync)
 
 
 def _text_cache():
@@ -145,3 +228,97 @@ def summary(body: NoteRequest, authorization: str | None = Header(default=None))
 def find(body: SearchRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _read(authorization, body.library, lambda catalog: search.search(
         catalog, body.query, cache_dir=_text_cache(), fulltext=body.fulltext, kind=body.kind, limit=body.limit))
+
+
+# --- writing ---
+
+@router.post("/add")
+def add(body: AddRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: publications.add_pdfs(
+        repository, body.paths, folder=body.folder, title=body.title))
+
+
+@router.post("/note/create")
+def note_create(body: NoteCreateRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    text, base_dir = markdown.note_input(body.file, body.content, body.baseDir)
+    return _write(authorization, body.library, lambda repository: publications.create_note(
+        repository, title=body.title, content=text, owner=body.owner, folder=body.folder, base_dir=base_dir))
+
+
+@router.post("/note/edit")
+def note_edit(body: NoteEditRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    text, base_dir = markdown.note_input(body.file, body.content, body.baseDir)
+    return _write(authorization, body.library, lambda repository: markdown.edit(
+        repository, body.id, text, expect_version=body.expectVersion, base_dir=base_dir))
+
+
+@router.post("/note/append")
+def note_append(body: NoteAppendRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    text, base_dir = markdown.note_input(body.file, body.content, body.baseDir)
+    return _write(authorization, body.library, lambda repository: markdown.append(
+        repository, body.id, text, base_dir=base_dir))
+
+
+@router.post("/rename")
+def rename(body: RenameRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.rename(repository, body.id, body.title))
+
+
+@router.post("/mv")
+def move(body: MoveRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.move_items(repository, body.ids, body.to))
+
+
+@router.post("/folder/create")
+def folder_create(body: FolderCreateRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.create_folder(repository, body.path))
+
+
+@router.post("/folder/move")
+def folder_move(body: FolderMoveRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.move_folder(
+        repository, body.id, body.parent, dry_run=body.dryRun))
+
+
+@router.post("/folder/delete")
+def folder_delete(body: FolderDeleteRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.delete_folder(
+        repository, body.id, dry_run=body.dryRun))
+
+
+@router.post("/delete")
+def delete(body: DeleteRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.delete(
+        repository, body.ids, dry_run=body.dryRun, force=body.force))
+
+
+@router.post("/restore")
+def restore(body: RestoreRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: library_ops.restore(repository, body.deletionId))
+
+
+# --- AI results: prepare-source, the job (/api/ai/sources/{sha256}/...), then one of the two below ---
+
+@router.post("/ai/prepare-source")
+def prepare_source(body: PrepareSourceRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    with commands_host.reading(authorization, body.library) as (library, repository):
+        data = ai_results.prepare_source(repository, deps.get_data_dir(), body.id, kind=body.kind,
+                                         pages=body.pages, replace=body.replace)
+    if data["action"] != "none":
+        # Before any AI work: the library must be one the result can be saved to now.
+        with commands_host.writing(authorization, library["id"], hub=provider_owner.current_hub()):
+            pass
+    return answer(data)
+
+
+@router.post("/ai/register-translation")
+def register_translation(body: RegisterTranslationRequest,
+                         authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: ai_results.register_translation(
+        repository, deps.get_data_dir(), body.id, replace=body.replace))
+
+
+@router.post("/ai/save-summary")
+def save_summary(body: ItemRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: ai_results.save_summary(
+        repository, deps.get_data_dir(), body.id))

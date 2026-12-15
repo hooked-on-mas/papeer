@@ -477,6 +477,13 @@ class SqliteEditRepository:
         self.authority.assert_current()
         return {"metadata": metadata, "bytes": data}
 
+    def resource_hashes(self, resource_ids):
+        """{resource id: sha256} of the stored ones, in one read."""
+        with self._transaction('resource-metadata') as db:
+            found = {key: self._resource(db, key) for key in set(resource_ids)}
+        self.authority.assert_current()
+        return {key: metadata['sha256'] for key, metadata in found.items() if metadata}
+
     def resource_metadata(self, resource_id):
         with self._transaction('resource-metadata') as db:
             metadata = self._resource(db, resource_id)

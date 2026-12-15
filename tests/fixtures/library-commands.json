@@ -1,0 +1,1554 @@
+{
+ "comment": "Made by frontend/tests/libraryCommandFixtures.test.ts and checked by it and tests/commands/test_fixtures.py.",
+ "deletion": {
+  "library": {
+   "kind": "library",
+   "id": "10000000-0000-4000-8000-000000000001",
+   "version": "30000000-0000-4000-8000-000000000001",
+   "folders": [
+    {
+     "id": "f0000000-0000-4000-8000-000000000001",
+     "title": "ML",
+     "parentId": null,
+     "position": 0
+    },
+    {
+     "id": "f0000000-0000-4000-8000-000000000002",
+     "title": "Sub",
+     "parentId": "f0000000-0000-4000-8000-000000000001",
+     "position": 1
+    },
+    {
+     "id": "f0000000-0000-4000-8000-000000000003",
+     "title": "Other",
+     "parentId": null,
+     "position": 5
+    }
+   ],
+   "items": [
+    {
+     "id": "a0000000-0000-4000-8000-000000000001",
+     "kind": "pdf",
+     "title": "item 01",
+     "ownerId": null,
+     "folderId": null,
+     "position": 1,
+     "tags": [],
+     "read": false,
+     "metadata": {},
+     "resourceId": "b0000000-0000-4000-8000-000000000001"
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000002",
+     "kind": "markdown",
+     "title": "item 02",
+     "ownerId": "a0000000-0000-4000-8000-000000000001",
+     "folderId": null,
+     "position": 0,
+     "tags": [],
+     "read": false,
+     "metadata": {
+      "papeer.summary": "v1"
+     }
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000003",
+     "kind": "notebook",
+     "title": "item 03",
+     "ownerId": "a0000000-0000-4000-8000-000000000001",
+     "folderId": null,
+     "position": 1,
+     "tags": [],
+     "read": false,
+     "metadata": {}
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000004",
+     "kind": "attachment",
+     "title": "item 04",
+     "ownerId": "a0000000-0000-4000-8000-000000000001",
+     "folderId": null,
+     "position": 2,
+     "tags": [],
+     "read": false,
+     "metadata": {},
+     "resourceId": "b0000000-0000-4000-8000-000000000001"
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000005",
+     "kind": "markdown",
+     "title": "item 05",
+     "ownerId": "a0000000-0000-4000-8000-000000000001",
+     "folderId": null,
+     "position": 3,
+     "tags": [],
+     "read": false,
+     "metadata": {}
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000006",
+     "kind": "markdown",
+     "title": "item 06",
+     "ownerId": null,
+     "folderId": null,
+     "position": 2,
+     "tags": [],
+     "read": false,
+     "metadata": {}
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000007",
+     "kind": "pdf",
+     "title": "item 07",
+     "ownerId": null,
+     "folderId": "f0000000-0000-4000-8000-000000000001",
+     "position": 0,
+     "tags": [],
+     "read": false,
+     "metadata": {},
+     "resourceId": "b0000000-0000-4000-8000-000000000001"
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000008",
+     "kind": "markdown",
+     "title": "item 08",
+     "ownerId": null,
+     "folderId": "f0000000-0000-4000-8000-000000000001",
+     "position": 1,
+     "tags": [],
+     "read": false,
+     "metadata": {}
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000009",
+     "kind": "pdf",
+     "title": "item 09",
+     "ownerId": null,
+     "folderId": "f0000000-0000-4000-8000-000000000001",
+     "position": 2,
+     "tags": [],
+     "read": false,
+     "metadata": {},
+     "resourceId": "b0000000-0000-4000-8000-000000000001"
+    },
+    {
+     "id": "a0000000-0000-4000-8000-000000000010",
+     "kind": "markdown",
+     "title": "template",
+     "ownerId": null,
+     "folderId": null,
+     "position": 7,
+     "tags": [],
+     "read": false,
+     "metadata": {
+      "papeer.note-template": "v1"
+     }
+    }
+   ],
+   "links": [
+    {
+     "pdfId": "a0000000-0000-4000-8000-000000000001",
+     "noteId": "a0000000-0000-4000-8000-000000000006"
+    },
+    {
+     "pdfId": "a0000000-0000-4000-8000-000000000007",
+     "noteId": "a0000000-0000-4000-8000-000000000006"
+    }
+   ],
+   "deletions": [
+    {
+     "id": "d0000000-0000-4000-8000-000000000001",
+     "itemIds": [
+      "a0000000-0000-4000-8000-000000000005"
+     ],
+     "observed": [
+      {
+       "targetId": "a0000000-0000-4000-8000-000000000005",
+       "heads": [
+        "30000000-0000-4000-8000-000000000001"
+       ]
+      }
+     ],
+     "active": true
+    },
+    {
+     "id": "d0000000-0000-4000-8000-000000000002",
+     "itemIds": [
+      "a0000000-0000-4000-8000-000000000008"
+     ],
+     "observed": [
+      {
+       "targetId": "a0000000-0000-4000-8000-000000000008",
+       "heads": [
+        "30000000-0000-4000-8000-000000000001"
+       ]
+      }
+     ],
+     "active": true
+    }
+   ]
+  },
+  "deletionId": "d0000000-0000-4000-8000-000000000009",
+  "head": "30000000-0000-4000-8000-000000000001",
+  "cases": [
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000001"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000001",
+     "a0000000-0000-4000-8000-000000000002",
+     "a0000000-0000-4000-8000-000000000003",
+     "a0000000-0000-4000-8000-000000000004"
+    ],
+    "changes": [
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000001",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000001",
+        "a0000000-0000-4000-8000-000000000002",
+        "a0000000-0000-4000-8000-000000000003",
+        "a0000000-0000-4000-8000-000000000004"
+       ],
+       "observed": [
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000001",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000002",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000003",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        }
+       ],
+       "active": true
+      }
+     }
+    ]
+   },
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000006"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000006"
+    ],
+    "changes": [
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000001",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000007",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000006"
+       ],
+       "observed": [
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000006",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        }
+       ],
+       "active": true
+      }
+     }
+    ]
+   },
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000002"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000002"
+    ],
+    "changes": [
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000002"
+       ],
+       "observed": [
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000002",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        }
+       ],
+       "active": true
+      }
+     }
+    ]
+   },
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000007",
+     "a0000000-0000-4000-8000-000000000001"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000007",
+     "a0000000-0000-4000-8000-000000000001",
+     "a0000000-0000-4000-8000-000000000002",
+     "a0000000-0000-4000-8000-000000000003",
+     "a0000000-0000-4000-8000-000000000004"
+    ],
+    "changes": [
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000001",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000007",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000007",
+        "a0000000-0000-4000-8000-000000000001",
+        "a0000000-0000-4000-8000-000000000002",
+        "a0000000-0000-4000-8000-000000000003",
+        "a0000000-0000-4000-8000-000000000004"
+       ],
+       "observed": [
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000007",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000001",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000002",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000003",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        }
+       ],
+       "active": true
+      }
+     }
+    ]
+   },
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000004"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000004"
+    ],
+    "changes": [
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000004"
+       ],
+       "observed": [],
+       "active": true
+      }
+     }
+    ]
+   },
+   {
+    "ids": [
+     "a0000000-0000-4000-8000-000000000001",
+     "a0000000-0000-4000-8000-000000000002"
+    ],
+    "targets": [
+     "a0000000-0000-4000-8000-000000000001",
+     "a0000000-0000-4000-8000-000000000002",
+     "a0000000-0000-4000-8000-000000000003",
+     "a0000000-0000-4000-8000-000000000004"
+    ],
+    "changes": [
+     {
+      "type": "remove-link",
+      "link": {
+       "pdfId": "a0000000-0000-4000-8000-000000000001",
+       "noteId": "a0000000-0000-4000-8000-000000000006"
+      }
+     },
+     {
+      "type": "put-deletion",
+      "deletion": {
+       "id": "d0000000-0000-4000-8000-000000000009",
+       "itemIds": [
+        "a0000000-0000-4000-8000-000000000001",
+        "a0000000-0000-4000-8000-000000000002",
+        "a0000000-0000-4000-8000-000000000003",
+        "a0000000-0000-4000-8000-000000000004"
+       ],
+       "observed": [
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000001",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000002",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        },
+        {
+         "targetId": "a0000000-0000-4000-8000-000000000003",
+         "heads": [
+          "30000000-0000-4000-8000-000000000001"
+         ]
+        }
+       ],
+       "active": true
+      }
+     }
+    ]
+   }
+  ],
+  "folderRemoval": [
+   {
+    "folderId": "f0000000-0000-4000-8000-000000000001",
+    "changes": [
+     {
+      "type": "put-item",
+      "item": {
+       "id": "a0000000-0000-4000-8000-000000000007",
+       "kind": "pdf",
+       "title": "item 07",
+       "ownerId": null,
+       "folderId": null,
+       "position": 8,
+       "tags": [],
+       "read": false,
+       "metadata": {},
+       "resourceId": "b0000000-0000-4000-8000-000000000001"
+      }
+     },
+     {
+      "type": "put-folder",
+      "folder": {
+       "id": "f0000000-0000-4000-8000-000000000002",
+       "title": "Sub",
+       "parentId": null,
+       "position": 9
+      }
+     },
+     {
+      "type": "put-item",
+      "item": {
+       "id": "a0000000-0000-4000-8000-000000000008",
+       "kind": "markdown",
+       "title": "item 08",
+       "ownerId": null,
+       "folderId": null,
+       "position": 10,
+       "tags": [],
+       "read": false,
+       "metadata": {}
+      }
+     },
+     {
+      "type": "put-item",
+      "item": {
+       "id": "a0000000-0000-4000-8000-000000000009",
+       "kind": "pdf",
+       "title": "item 09",
+       "ownerId": null,
+       "folderId": null,
+       "position": 11,
+       "tags": [],
+       "read": false,
+       "metadata": {},
+       "resourceId": "b0000000-0000-4000-8000-000000000001"
+      }
+     },
+     {
+      "type": "remove-folder",
+      "id": "f0000000-0000-4000-8000-000000000001"
+     }
+    ]
+   },
+   {
+    "folderId": "f0000000-0000-4000-8000-000000000002",
+    "changes": [
+     {
+      "type": "remove-folder",
+      "id": "f0000000-0000-4000-8000-000000000002"
+     }
+    ]
+   },
+   {
+    "folderId": "f0000000-0000-4000-8000-000000000003",
+    "changes": [
+     {
+      "type": "remove-folder",
+      "id": "f0000000-0000-4000-8000-000000000003"
+     }
+    ]
+   }
+  ]
+ },
+ "translation": [
+  {
+   "name": "first",
+   "document": {
+    "kind": "document",
+    "id": "20000000-0000-4000-8000-000000000001",
+    "version": "30000000-0000-4000-8000-000000000001",
+    "pages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "paper",
+       "spec": {
+        "template": "blank",
+        "color": "white"
+       }
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000003",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 2
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000004",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000002",
+       "sourceRevision": "6bf592bbc6c86637d6691b981ebf6bbef8a620affff8249539875eb8d98478bc",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000005",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 3
+      },
+      "annotations": []
+     }
+    ],
+    "deletedPages": []
+   },
+   "translated": [
+    1,
+    2
+   ],
+   "resourceId": "c0000000-0000-4000-8000-000000000001",
+   "count": 3,
+   "mapping": [
+    "40000000-0000-4000-8000-000000000001",
+    "40000000-0000-4000-8000-000000000003",
+    null
+   ],
+   "lostPages": 0,
+   "needsConfirmation": false,
+   "registered": {
+    "pages": [
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 1,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 2,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 3,
+      "annotations": 0
+     }
+    ],
+    "bindings": [
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 0
+     },
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "replace",
+   "document": {
+    "kind": "document",
+    "id": "20000000-0000-4000-8000-000000000001",
+    "version": "30000000-0000-4000-8000-000000000001",
+    "pages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "paper",
+       "spec": {
+        "template": "blank",
+        "color": "white"
+       }
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000003",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 2
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000004",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000002",
+       "sourceRevision": "6bf592bbc6c86637d6691b981ebf6bbef8a620affff8249539875eb8d98478bc",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000005",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 3
+      },
+      "annotations": []
+     }
+    ],
+    "deletedPages": [],
+    "translation": {
+     "revision": "30000000-0000-4000-8000-000000000001",
+     "pages": [
+      {
+       "id": "50000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 1
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000002",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 2
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 3
+       },
+       "annotations": []
+      }
+     ],
+     "bindings": [
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000001",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000001",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "translated": [
+    1,
+    2
+   ],
+   "resourceId": "c0000000-0000-4000-8000-000000000001",
+   "count": 3,
+   "mapping": [
+    "40000000-0000-4000-8000-000000000001",
+    "40000000-0000-4000-8000-000000000003",
+    null
+   ],
+   "lostPages": 0,
+   "needsConfirmation": false,
+   "registered": {
+    "pages": [
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 1,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 2,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 3,
+      "annotations": 0
+     }
+    ],
+    "bindings": [
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 0
+     },
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "loses a page",
+   "document": {
+    "kind": "document",
+    "id": "20000000-0000-4000-8000-000000000001",
+    "version": "30000000-0000-4000-8000-000000000001",
+    "pages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "paper",
+       "spec": {
+        "template": "blank",
+        "color": "white"
+       }
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000003",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 2
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000004",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000002",
+       "sourceRevision": "6bf592bbc6c86637d6691b981ebf6bbef8a620affff8249539875eb8d98478bc",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000005",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 3
+      },
+      "annotations": []
+     }
+    ],
+    "deletedPages": [],
+    "translation": {
+     "revision": "30000000-0000-4000-8000-000000000001",
+     "pages": [
+      {
+       "id": "50000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 1
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000002",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 2
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 3
+       },
+       "annotations": []
+      }
+     ],
+     "bindings": [
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000001",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000001",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      },
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000003",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000002",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "translated": [
+    1
+   ],
+   "resourceId": "c0000000-0000-4000-8000-000000000001",
+   "count": 3,
+   "mapping": [
+    "40000000-0000-4000-8000-000000000001",
+    null,
+    null
+   ],
+   "lostPages": 1,
+   "needsConfirmation": true,
+   "registered": {
+    "pages": [
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 1,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 2,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 3,
+      "annotations": 0
+     }
+    ],
+    "bindings": [
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "annotated",
+   "document": {
+    "kind": "document",
+    "id": "20000000-0000-4000-8000-000000000001",
+    "version": "30000000-0000-4000-8000-000000000001",
+    "pages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "paper",
+       "spec": {
+        "template": "blank",
+        "color": "white"
+       }
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000003",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 2
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000004",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000002",
+       "sourceRevision": "6bf592bbc6c86637d6691b981ebf6bbef8a620affff8249539875eb8d98478bc",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000005",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 3
+      },
+      "annotations": []
+     }
+    ],
+    "deletedPages": [],
+    "translation": {
+     "revision": "30000000-0000-4000-8000-000000000001",
+     "pages": [
+      {
+       "id": "50000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 1
+       },
+       "annotations": [
+        {
+         "kind": "sticky",
+         "id": "e0000000-0000-4000-8000-000000000001",
+         "text": "memo",
+         "quote": "",
+         "anchor": {
+          "x": 1,
+          "y": 1
+         },
+         "color": null,
+         "metadata": {
+          "label": "",
+          "createdAt": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000002",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 2
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 3
+       },
+       "annotations": []
+      }
+     ],
+     "bindings": [
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000001",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000001",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "translated": [
+    1,
+    2
+   ],
+   "resourceId": "c0000000-0000-4000-8000-000000000001",
+   "count": 3,
+   "mapping": [
+    "40000000-0000-4000-8000-000000000001",
+    "40000000-0000-4000-8000-000000000003",
+    null
+   ],
+   "lostPages": 0,
+   "needsConfirmation": true,
+   "registered": {
+    "pages": [
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 1,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 2,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 3,
+      "annotations": 0
+     }
+    ],
+    "bindings": [
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 0
+     },
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "removed original",
+   "translated": [
+    1
+   ],
+   "document": {
+    "kind": "document",
+    "id": "20000000-0000-4000-8000-000000000001",
+    "version": "30000000-0000-4000-8000-000000000001",
+    "pages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "paper",
+       "spec": {
+        "template": "blank",
+        "color": "white"
+       }
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000004",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000002",
+       "sourceRevision": "6bf592bbc6c86637d6691b981ebf6bbef8a620affff8249539875eb8d98478bc",
+       "pdfPage": 1
+      },
+      "annotations": []
+     },
+     {
+      "id": "40000000-0000-4000-8000-000000000005",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 3
+      },
+      "annotations": []
+     }
+    ],
+    "deletedPages": [
+     {
+      "id": "40000000-0000-4000-8000-000000000003",
+      "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+      "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+      "annotationVersion": "30000000-0000-4000-8000-000000000001",
+      "widthPt": 300,
+      "heightPt": 400,
+      "background": {
+       "kind": "pdf",
+       "resourceId": "c0000000-0000-4000-8000-000000000001",
+       "sourceRevision": "72830531c3a4dc0c92cc0028054182a5df7db3b21d66c2f7800732ebe7364d17",
+       "pdfPage": 2
+      },
+      "annotations": []
+     }
+    ],
+    "translation": {
+     "revision": "30000000-0000-4000-8000-000000000001",
+     "pages": [
+      {
+       "id": "50000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 1
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000002",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 2
+       },
+       "annotations": []
+      },
+      {
+       "id": "50000000-0000-4000-8000-000000000003",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+       "lifecycleVersion": "30000000-0000-4000-8000-000000000001",
+       "annotationVersion": "30000000-0000-4000-8000-000000000001",
+       "widthPt": 300,
+       "heightPt": 400,
+       "background": {
+        "kind": "pdf",
+        "resourceId": "c0000000-0000-4000-8000-000000000003",
+        "sourceRevision": "b7d33c88c8fff2b7fb7a44db8c19ae7b1629f525c1c9b3f6c974f3298b8fd30a",
+        "pdfPage": 3
+       },
+       "annotations": []
+      }
+     ],
+     "bindings": [
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000001",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000001",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      },
+      {
+       "original": {
+        "pageId": "40000000-0000-4000-8000-000000000003",
+        "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+       },
+       "candidates": [
+        {
+         "pageId": "50000000-0000-4000-8000-000000000002",
+         "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "resourceId": "c0000000-0000-4000-8000-000000000001",
+   "count": 3,
+   "mapping": [
+    "40000000-0000-4000-8000-000000000001",
+    null,
+    null
+   ],
+   "lostPages": 0,
+   "needsConfirmation": false,
+   "registered": {
+    "pages": [
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 1,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 2,
+      "annotations": 0
+     },
+     {
+      "widthPt": 300,
+      "heightPt": 400,
+      "pdfPage": 3,
+      "annotations": 0
+     }
+    ],
+    "bindings": [
+     {
+      "original": {
+       "pageId": "40000000-0000-4000-8000-000000000001",
+       "backgroundRevision": "30000000-0000-4000-8000-000000000001"
+      },
+      "page": 0
+     }
+    ]
+   }
+  }
+ ],
+ "summary": {
+  "article": "> 範囲 [p. 1]\n\n## 手法 [p.1](papeer://abababababababababababababababab/1)\n\n本文[1](papeer://abababababababababababababababab/1)、[式_(1)* #2 $x$](papeer://abababababababababababababababab/2)、[別の論文](papeer://cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/1)、[無いページ](papeer://abababababababababababababababab/9) [残り](papeer://abababababababababababababababab/abc) [3, 4] [p.2 & &amp;](papeer://abababababababababababababababab/2)\n[> 引用](papeer://abababababababababababababababab/1) [12. 項目](papeer://abababababababababababababababab/1)\n![図 p.1](media/fig1.png)\n![表](./media/table-2.png) ![再掲](media/fig1.png)\n![無い](media/missing.png)",
+  "paperKey": "abababababababababababababababab",
+  "images": {
+   "fig1.png": {
+    "resourceId": "60000000-0000-4000-8000-000000000001",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "table-2.png": {
+    "resourceId": "60000000-0000-4000-8000-000000000002",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+   }
+  },
+  "citations": {
+   "1": {
+    "libraryId": "10000000-0000-4000-8000-000000000001",
+    "documentId": "20000000-0000-4000-8000-000000000001",
+    "pageId": "40000000-0000-4000-8000-000000000001",
+    "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+    "surface": "original"
+   },
+   "2": {
+    "libraryId": "10000000-0000-4000-8000-000000000001",
+    "documentId": "20000000-0000-4000-8000-000000000001",
+    "pageId": "40000000-0000-4000-8000-000000000002",
+    "backgroundRevision": "30000000-0000-4000-8000-000000000001",
+    "surface": "original"
+   }
+  },
+  "imageNames": [
+   "fig1.png",
+   "table-2.png",
+   "missing.png"
+  ],
+  "expected": "> 範囲 [p. 1]\n\n## 手法 [p.1](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000001?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original)\n\n本文[1](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000001?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original)、[式&#95;(1)&#42; #2 &#36;x&#36;](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000002?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original)、別の論文、無いページ 残り [3, 4] [p.2 & &#38;amp;](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000002?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original)\n[&#62; 引用](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000001?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original) [12&#46; 項目](papeer://citation/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000001?backgroundRevision=30000000-0000-4000-8000-000000000001&surface=original)\n![図 p.1](papeer://resource/60000000-0000-4000-8000-000000000001?sha256=1111111111111111111111111111111111111111111111111111111111111111)\n![表](papeer://resource/60000000-0000-4000-8000-000000000002?sha256=2222222222222222222222222222222222222222222222222222222222222222) ![再掲](papeer://resource/60000000-0000-4000-8000-000000000001?sha256=1111111111111111111111111111111111111111111111111111111111111111)\n![無い](media/missing.png)"
+ }
+}
