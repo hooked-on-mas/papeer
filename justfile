@@ -97,7 +97,7 @@ dev-sidecar: (stop-stale-dev '-Port 8000')
 # Papeer のウィンドウ（開発用の sidecar）が動いていればそこへ、なければヘッドレスの sidecar を自動で起動して接続する（何もしなければ自分で終了する）
 # 配布版は sidecar フォルダー（dist/sidecar、インストール先の sidecar）の papeer-cli で、PATH は papeer-cli setup-path で通す。
 # 空白を含むパスは just が引数を空白でつなぐため分かれる。そのときは uv run python -m papeer.cli を直接使う
-# コマンドラインから Papeer を操作する（例: just cli status、just cli add paper.pdf --folder 試験、just cli --help）
+# コマンドラインから Papeer を操作する（例: just cli status、just cli job list、just cli --help）
 cli *args:
     uv run python -m papeer.cli {{ args }}
 
