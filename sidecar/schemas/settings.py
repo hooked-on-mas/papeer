@@ -29,7 +29,6 @@ class SettingsModel(BaseModel):
     # By provider id: that connection's own settings (cli_path, base_url, model, reasoning_effort).
     provider_options: dict[str, dict[str, str]] = Field(default_factory=dict)
     api_key: str | None = None
-    semantic_scholar_api_key: str | None = Field(default=None, max_length=512, pattern=r"^[!-~]*$")
 
 
 class SettingsResponse(SettingsModel):

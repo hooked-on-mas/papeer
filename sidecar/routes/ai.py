@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
@@ -17,7 +17,6 @@ from fastapi.responses import FileResponse
 from papeer.core.ai_cache import CachedPaper
 from papeer.core.errors import Invalid, NotFound
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
 from papeer.core.summary.scope import validate_summary_pages
 from papeer.layout.page_selection import parse_page_selection
 from sidecar import deps
@@ -32,11 +31,6 @@ _IMAGE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.png")
 
 def _paper(sha256: str) -> CachedPaper:
     return CachedPaper(deps.get_data_dir(), sha256)
-
-
-def _engine_library(paper: CachedPaper) -> Library:
-    """The engine is typed for Library and uses only the members CachedPaper has."""
-    return cast(Library, paper)
 
 
 @router.get("/api/ai/sources/{sha256}", response_model=AiSourceStatus)
@@ -63,7 +57,7 @@ def translate_source(sha256: str, body: TranslateRequest) -> JobStarted:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()
-        service = PaperService(_engine_library(paper), provider, cancel, progress=progress, page_ready=page_ready)
+        service = PaperService(paper, provider, cancel, progress=progress, page_ready=page_ready)
         return service.translate(paper.paper_id, pages=selected)
 
     return deps.submit_job(JobKind.TRANSLATE, action, paper.paper_id)
@@ -98,7 +92,7 @@ def summarize_source(sha256: str, body: ArticleRequest) -> JobStarted:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()
-        service = PaperService(_engine_library(paper), provider, cancel, progress=progress)
+        service = PaperService(paper, provider, cancel, progress=progress)
         content = service.article(paper.paper_id, pages=selected)
         return {"content": content, "usage": service.usage()}
 

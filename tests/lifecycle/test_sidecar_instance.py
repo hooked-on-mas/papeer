@@ -303,12 +303,6 @@ def test_instance_without_a_discovery_file_still_answers(client):
     assert answer["data_dir"] == str(deps.get_data_dir())
 
 
-def test_instance_is_answered_during_a_snapshot(client, monkeypatch):
-    monkeypatch.setattr(deps, "snapshot_running", lambda: True)
-    assert client.get("/api/instance", headers=AUTH).status_code == 200
-    assert client.get("/api/settings", headers=AUTH).status_code == 409
-
-
 def test_exit_process_withdraws_the_discovery_file_before_the_exit(root, monkeypatch):
     calls = []
     monkeypatch.setattr(system, "end_running_clis", lambda: calls.append("clis"))

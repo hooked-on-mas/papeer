@@ -1,7 +1,7 @@
 """Opaque host-created offline owner; every operation fences the same SQLite transaction."""
 from contextlib import contextmanager
 from copy import deepcopy
-from sidecar.canonical_host import AuthorityError, _READ, _WRITE, _existing, _current_grant, _require_clear, _schema_state
+from sidecar.canonical_host import AuthorityError, _READ, _WRITE, _existing, _current_grant, _schema_state
 from sidecar.provider.owner import ProviderCommitUnknown
 from . import snapshot, storage
 
@@ -26,7 +26,7 @@ class OfflineOperationOwner:
         self._service._check_session(self._session)
 
     def _check(self, db):
-        self._memory(); _require_clear()
+        self._memory()
         if _current_grant(db) != self._session['lease']['grant'] or _schema_state(db) != 'ready': raise AuthorityError('offline-unlock-failed')
         rows = storage.read(db, self._context)
         if rows['header'] != self._session['headerRaw'] or rows['grants'].get(self._record_id) != self._session['grants'][self._record_id]:

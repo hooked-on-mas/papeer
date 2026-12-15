@@ -4,13 +4,10 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.migrations.legacy_inputs import NativeLegacyInputs, assert_migration_input_set
 from papeer.core.migrations.legacy_startup import NativeLegacyStartup
-from sidecar import deps
-from sidecar.app import app
 
 
 def corpus():
@@ -63,29 +60,6 @@ def test_input_set_bounded_read_refuses_metadata_and_total_bytes(tmp_path):
         with pytest.raises(ValueError, match='backup-read-limit'):
             store.read(run_id, limits=limits)
     assert store.read(run_id) == record
-
-
-def test_input_set_api_is_authenticated_and_validates_before_writing(tmp_path, monkeypatch):
-    root = tmp_path / "old-library"
-    monkeypatch.setattr(deps, "get_data_dir", lambda: root)
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "0")
-    monkeypatch.setenv("PAPEER_TOKEN", "input-fixture")
-    client = TestClient(app)
-    base = "/api/edits/legacy-inputs/"
-    record = corpus()[0]["value"]
-    run_id = record["catalog"]["runId"]
-    assert client.post(base + "read", json={"runId": run_id}).status_code == 401
-    client.headers["Authorization"] = "Bearer input-fixture"
-    assert client.post(base + "read", json={"runId": run_id}).json() is None
-    assert client.post(base + "prepare", json={"inputSet": record}).status_code == 422
-    NativeLegacyStartup(root).hold({"version": 1, "runId": run_id})
-    for case in corpus():
-        if not case["valid"]:
-            assert client.post(base + "prepare", json={"inputSet": case["value"]}).status_code == 422, case["name"]
-    assert client.post(base + "prepare", json={"inputSet": record}).json() == {"status": "prepared"}
-    assert client.post(base + "read", json={"runId": run_id}).json() == record
-    assert client.post(base + "read", json={"runId": "../hold"}).status_code == 422
-    assert not root.exists(), "metadata operations must not initialize old Library"
 
 
 def test_declared_synthetic_input_backup_cold_process_and_private_analysis_copy(tmp_path):

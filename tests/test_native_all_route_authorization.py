@@ -23,9 +23,6 @@ TOKEN = AUTH['Authorization'].removeprefix('Bearer ')
 OTHER = 'native-foreign-token'
 ID = '00000000-0000-0000-0000-000000000077'
 
-# Legacy management (backup, legacy drive/startup/inputs) is a separate authenticated management path.
-MANAGEMENT = ('/api/edits/legacy-backup/', '/api/edits/backup-artifacts/', '/api/edits/legacy-drive/',
-              '/api/edits/legacy-startup/', '/api/edits/legacy-inputs/', '/api/edits/legacy-maintenance/')
 READS = {'read', 'receipt', 'pending', 'pending-records', 'pending-publications', 'checkpoint', 'datasets',
          'dataset-control', 'intent', 'pending-intents', 'read-resource', 'resource-metadata'}
 WRITES = {'commit', 'publish', 'store-resource', 'replace-intent'}
@@ -65,7 +62,6 @@ def client(tmp_path, monkeypatch):
     root = {'value': tmp_path / 'fixed-legacy'}
     monkeypatch.setenv('PAPEER_DATA_DIR', str(root['value']))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: token['value'])
-    monkeypatch.setattr(deps, 'get_library', lambda: pytest.fail('legacy library opened'))
     authority.revoke_all()
     with TestClient(app) as value:
         value.token, value.root = token, root
@@ -86,7 +82,7 @@ def _api_routes(routes, prefix=''):
 def canonical_routes():
     found = set()
     for path, route in _api_routes(app.routes):
-        if path.startswith('/api/edits/') and not path.startswith(MANAGEMENT):
+        if path.startswith('/api/edits/'):
             assert route.methods == {'POST'}, path
             found.add(path.removeprefix('/api/edits/'))
     assert found, 'no canonical route found; the route walker no longer matches FastAPI'

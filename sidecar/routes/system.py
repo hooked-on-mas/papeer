@@ -1,4 +1,4 @@
-"""Health, shutdown, remembered UI state and the job list."""
+"""Health, shutdown and the job list."""
 from __future__ import annotations
 
 import os
@@ -19,8 +19,7 @@ from papeer.providers.common import end_running_clis
 from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.lifecycle.job_types import JobInfo
-from sidecar.schemas.system import HealthResponse, InstanceResponse, UIStateModel
-from sidecar.ui_state import load_ui_state, save_ui_state
+from sidecar.schemas.system import HealthResponse, InstanceResponse
 
 public = APIRouter()
 router = APIRouter(dependencies=[Depends(deps.verify_token)])
@@ -42,13 +41,6 @@ SHUTDOWN_REQUEST_TIMEOUT = 5.0
 
 
 def exit_process() -> None:
-    from sidecar.migrations import preparation, preview_gate
-    # A Notebook preview still reading the backup keeps the process (its .analysis-* copy is removed
-    # first), and is waited for BEFORE the owner: owner.shutdown_wait releases the leases (r153 review).
-    if not preview_gate.gate.wait_idle(SHUTDOWN_JOB_TIMEOUT + SHUTDOWN_REQUEST_TIMEOUT):
-        return
-    if not preparation.shutdown_wait(SHUTDOWN_JOB_TIMEOUT + SHUTDOWN_REQUEST_TIMEOUT):
-        return
     # os._exit skips atexit and finally: the discovery file goes first, so that nobody is sent to a sidecar
     # that is gone (the lock itself is freed by the OS with the process).
     instance.withdraw()
@@ -59,31 +51,20 @@ def exit_process() -> None:
     os._exit(0)
 
 
-def stop_work(end_clis: bool = False) -> tuple[int, bool]:
-    """Refuse new jobs, cancel the running ones and wait for them and the library requests (bounded).
+def stop_work(end_clis: bool = False, own_requests: int = 0) -> tuple[int, bool]:
+    """Refuse new jobs, cancel the running ones and wait for them and the requests in flight (bounded).
 
     With end_clis (the app is gone, or wants the sidecar gone now), the running CLIs are ended at once,
     right after their jobs are cancelled (so that no job records the failure or starts its CLI again),
-    instead of when each job gets to it. Returns how many jobs were cancelled, and whether everything had
-    stopped in time.
+    instead of when each job gets to it. own_requests: how many requests in flight are the caller's own
+    (/shutdown). Returns how many jobs were cancelled, and whether everything had stopped in time.
     """
-    from sidecar.migrations import preview_gate
     # One deadline for everything below, so the whole wait stays within the documented budget.
     deadline = time.monotonic() + SHUTDOWN_JOB_TIMEOUT + SHUTDOWN_REQUEST_TIMEOUT
 
     def remaining() -> float:
         return max(0.0, deadline - time.monotonic())
 
-    # Sticky: from here on no Notebook preview is admitted until the process ends, and a running one is cancelled.
-    preview_gate.gate.close()
-    maintenance = instance.maintenance_owner()
-    if maintenance is not None:
-        cancelled = deps.job_manager.close()
-        if end_clis: end_running_clis()
-        # Never release the maintenance lease while a preview thread may still read the backup.
-        if not preview_gate.gate.wait_idle(remaining()):
-            return cancelled, False
-        return cancelled, maintenance.shutdown_wait(remaining())
     # Cancel the provider's own HTTP requests before waiting for request drain;
     # this is inert when no provider hub was ever opened.
     from sidecar.routes import provider_owner
@@ -95,12 +76,11 @@ def stop_work(end_clis: bool = False) -> tuple[int, bool]:
     if end_clis:
         end_running_clis()
     jobs_stopped = manager.wait_idle(min(SHUTDOWN_JOB_TIMEOUT, remaining()))
-    requests_finished = deps.wait_for_library_requests(min(SHUTDOWN_REQUEST_TIMEOUT, remaining()))
+    requests_finished = instance.activity.wait_requests(own_requests, min(SHUTDOWN_REQUEST_TIMEOUT, remaining()))
     if provider is not None:
         try: provider_stopped = provider.finish_shutdown(0, close_host=False) and provider_stopped
         except Exception: provider_stopped = False  # noqa: BLE001 - preserve unknown outcome or complete cleanup
-    previews_stopped = preview_gate.gate.wait_idle(remaining())
-    return cancelled, jobs_stopped and requests_finished and provider_stopped and previews_stopped
+    return cancelled, jobs_stopped and requests_finished and provider_stopped
 
 
 # The packaged app starts the sidecar with PAPEER_WATCH_STDIN=1 and a pipe as its standard input, which it
@@ -111,13 +91,7 @@ WATCH_STDIN_VARIABLE = "WATCH_STDIN"
 
 
 def _stop_before_process_exit() -> None:
-    _cancelled, stopped = stop_work(end_clis=True)
-    from sidecar.migrations import preparation, preview_gate
-    if not stopped and (instance.maintenance_owner() is not None or preview_gate.gate.inflight()):
-        # Keep the process and its library lease alive while a capture, its
-        # cleanup or a Notebook preview reader is still active. An OS-level
-        # forced kill can still interrupt it.
-        preparation.wait_for_shutdown()
+    stop_work(end_clis=True)
     exit_process()
 
 
@@ -174,10 +148,7 @@ def shutdown() -> dict[str, Any]:
     The caller waits for this response, so by the time it arrives nothing is writing any more;
     new jobs are refused from the first moment.
     """
-    from sidecar.migrations import preview_gate
-    cancelled, stopped = stop_work()
-    if not stopped and (instance.maintenance_owner() is not None or preview_gate.gate.inflight()):
-        return {"status": "pending", "cancelled": cancelled, "stopped": False}
+    cancelled, stopped = stop_work(own_requests=1)
 
     exit_now = exit_process  # looked up now, so a test's replacement is still the one called later
 
@@ -193,22 +164,9 @@ def shutdown() -> dict[str, Any]:
 def get_instance() -> dict[str, Any]:
     """Who answers: the CLI and a second window check the discovery file's claim here (papeer.core.instance).
 
-    Allowed during a sync, backup or restore (app.SNAPSHOT_READS), and not counted as activity by the idle
-    exit (sidecar/lifecycle/instance.py).
+    Not counted as activity by the idle exit (sidecar/lifecycle/instance.py).
     """
     return instance.describe()
-
-
-@router.get("/api/ui-state", response_model=UIStateModel)
-def get_ui_state() -> dict[str, Any]:
-    return load_ui_state(deps.get_data_dir())
-
-
-@router.put("/api/ui-state")
-def put_ui_state(body: UIStateModel) -> dict[str, str]:
-    deps.require_library_folder()
-    save_ui_state(deps.get_data_dir(), body.model_dump())
-    return {"status": "saved"}
 
 
 @router.get("/api/jobs", response_model=list[JobInfo])
@@ -220,8 +178,7 @@ def get_jobs() -> list[JobInfo]:
 @router.post("/api/jobs/cancel-all")
 def cancel_all_jobs() -> dict[str, int]:
     manager = deps.job_manager
-    # Only as the app closes (AppShell): not the user's 中止 of each job (JobManager.stopped_by_user).
-    return {"cancelled": sum(manager.cancel_job(job.job_id, by_user=False) for job in manager.get_jobs() if job.running)}
+    return {"cancelled": sum(manager.cancel_job(job.job_id) for job in manager.get_jobs() if job.running)}
 
 
 @router.get("/api/jobs/{job_id}", response_model=JobInfo)

@@ -12,8 +12,10 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
+from typing import Literal
 import uuid
 
+from pydantic import BaseModel, ConfigDict
 import pymupdf
 
 from papeer.core.collection_paths import normalize_collection_name
@@ -25,6 +27,26 @@ TEMPLATES = ("blank", "ruled7", "ruled6", "ruled5", "grid5", "grid10", "dot5", "
 COLORS = {"white": (1, 1, 1), "cream": (1, .97, .88), "dark": (.12, .14, .17)}
 _locks: dict[str, threading.RLock] = {}
 _locks_guard = threading.Lock()
+
+
+class NotebookPaper(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    size: Literal["A4", "B5", "A5", "Letter", "16:9"] = "A4"
+    orientation: Literal["portrait", "landscape"] = "portrait"
+    template: Literal["blank", "ruled7", "ruled6", "ruled5", "grid5", "grid10", "dot5", "cornell"] = "ruled7"
+    color: Literal["white", "cream", "dark"] = "white"
+
+
+class NotebookPage(NotebookPaper):
+    id: str
+    width_mm: float
+    height_mm: float
+
+
+class NotebookDocument(BaseModel):
+    version: Literal[1]
+    revision: int
+    pages: list[NotebookPage]
 
 
 def lock(root: Path, identity: str):

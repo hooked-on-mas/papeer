@@ -4,7 +4,6 @@ from pathlib import Path
 import threading
 
 import pytest
-from fastapi.testclient import TestClient
 
 from papeer.core.storage import Library
 from papeer.core.glossary.glossary_domains import select_domains, split_domain
@@ -244,23 +243,3 @@ def test_draft_excludes_routine_paper_specific_and_declined_terms_and_caps_entir
     assert [t["source"] for t in result["terms"]] == [f"choice{i}" for i in range(5, 10)]
     assert all(t["reason"] and t["context"] for t in result["terms"])
     assert paper_glossary(lib.root, paper)["terms"] == []
-
-
-def test_local_glossary_routes_do_not_save_shared_terms_and_reject_conflicts(library, monkeypatch):
-    from sidecar.app import app
-    lib, paper = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    with TestClient(app) as client:
-        endpoint = f"/api/papers/{paper}/glossary"
-        empty = client.get(endpoint).json()
-        assert empty == {"terms": [], "dismissed": []}
-        body = {"terms": [{"source": "slope", "target": "勾配"}], "dismissed": ["Work"], "expected": empty}
-        assert client.put(endpoint, json=body).status_code == 200
-        assert client.get(endpoint).json()["dismissed"] == ["work"]
-        assert client.get("/api/glossary").json() == []
-        assert client.put(endpoint, json=body).status_code == 409
-        body["expected"] = client.get(endpoint).json()
-        body["terms"][0]["domain"] = "自動運転"
-        assert client.put(endpoint, json=body).status_code == 400
-        assert client.get("/api/papers/missing/glossary").status_code == 404

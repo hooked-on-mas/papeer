@@ -20,7 +20,6 @@ F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').rea
 def owner(tmp_path, monkeypatch):
     monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'legacy'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
-    monkeypatch.setattr(deps,'get_library',lambda: pytest.fail('legacy opened'))
     authority = NativeAuthority(); auth = 'Bearer test-real-token'; lease_id = authority.provision(auth)
     return authority, auth, lease_id, canonical_storage_path()
 

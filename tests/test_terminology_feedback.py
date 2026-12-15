@@ -10,7 +10,8 @@ from papeer.core.errors import Conflict, Invalid
 from papeer.core.glossary.glossary_domains import select_domains
 from papeer.core.paragraph_revisions import adopt_revision, revision_history, translation_paragraphs
 from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService, cached_page_texts
+from papeer.core.reading_state import cached_page_texts
+from papeer.core.service import PaperService
 from papeer.core.terminology import (effective_glossary, global_glossary, paper_domains, paper_glossary,
                                      save_global_glossary, save_paper_glossary)
 from papeer.core.terminology_feedback import apply_replacement, replacement_preview, term_card

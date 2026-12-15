@@ -1,11 +1,9 @@
 """BibTeX entries made from the library's own data: keys, escaping, kinds, and saving a folder's .bib."""
-from fastapi.testclient import TestClient
 import pymupdf
 import pytest
 
 from papeer.core.bibtex import bibtex, citation_key, citation_keys, entry, escape, export_bibtex
 from papeer.core.storage import Library
-from sidecar import app as runtime
 
 
 def paper(**values) -> dict:
@@ -130,50 +128,3 @@ def test_papers_added_within_one_second_keep_the_order_they_were_added_in(client
         assert [p["id"] for p in lib.papers_by_id([ids[2], ids[0], ids[1]])] == ids
     assert [p["id"] for p in lib.collection_papers("研究")] == ids[:2]
     assert "insert_order" not in lib.papers_by_id(ids)[0]
-
-
-def test_copy_and_folder_export_through_the_api(client_env, tmp_path):
-    lib, (alpha, beta, gamma) = client_env
-    with TestClient(runtime.app) as client:
-        response = client.patch(f"/api/papers/{alpha}", json={"venue": "Journal of Tests", "arxiv_id": "arXiv:2101.00001v2"})
-        assert response.status_code == 200
-        assert client.patch(f"/api/papers/{alpha}", json={"doi": "no doi"}).status_code == 400
-        # A DOI that would be saved cut short (an old SICI DOI with <>) is refused, not truncated.
-        sici = "10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O"
-        assert client.patch(f"/api/papers/{alpha}", json={"doi": sici}).status_code == 400
-        paper = client.get(f"/api/papers/{alpha}").json()
-        assert (paper["doi"], paper["arxiv_id"], paper["venue"]) == ("10.1000/alpha", "2101.00001", "Journal of Tests")
-
-        copied = client.post("/api/papers/bibtex", json={"paper_ids": [gamma, alpha]}).json()
-        assert copied["count"] == 2
-        # Oldest first: Alpha was added before Gamma.
-        assert copied["text"].index("@article{smith2021alpha,") < copied["text"].index("@misc{smith2021gamma,")
-        assert "  doi = {10.1000/alpha}," in copied["text"]
-        assert client.post("/api/papers/bibtex", json={"paper_ids": ["0" * 32]}).status_code == 404
-        assert client.post("/api/papers/bibtex", json={"paper_ids": ["../x"]}).status_code == 400
-
-        destination = tmp_path / "out" / "研究.bib"
-        destination.parent.mkdir()
-        saved = client.post("/api/collections/bibtex", json={"collection": "研究", "destination": str(destination)})
-        assert saved.status_code == 200 and saved.json()["count"] == 2
-        written = destination.read_text("utf-8")
-        assert "smith2021alpha" in written and "smith2021beta" in written and "gamma" not in written
-        inside = client.post("/api/collections/bibtex", json={"collection": "研究", "destination": str(lib.root / "x.bib")})
-        assert inside.status_code == 400 and "ライブラリの外" in inside.json()["detail"]
-        assert not (lib.root / "x.bib").exists()
-        empty = client.post("/api/collections/bibtex", json={"collection": "無い", "destination": str(destination)})
-        assert empty.status_code == 400
-
-
-def test_bibtex_routes_never_reach_the_network(client_env, monkeypatch):
-    # Everything comes from the library: any attempt to open a connection fails the test.
-    import socket
-
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("network access")
-
-    _lib, ids = client_env
-    with TestClient(runtime.app) as client:
-        monkeypatch.setattr(socket, "create_connection", refuse)
-        monkeypatch.setattr(socket.socket, "connect", refuse)
-        assert client.post("/api/papers/bibtex", json={"paper_ids": ids}).status_code == 200

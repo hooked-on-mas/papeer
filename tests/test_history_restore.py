@@ -186,37 +186,6 @@ def wait(job_id):
     return deps.job_manager.get_job(job_id)
 
 
-def test_history_restore_api(lib, monkeypatch):
-    from fastapi.testclient import TestClient
-    from sidecar import deps
-    from sidecar.app import app
-    from sidecar.lifecycle.jobs import JobManager
-
-    first = record(lib)
-    sync.save_state(lib.root, {"connected": True, "base": "1", "hash": "h"})
-    set_memo(lib, lib.identity, note="second")
-    monkeypatch.setattr(deps, "get_data_dir", lambda: lib.root)
-    monkeypatch.setattr(deps, "get_library", lambda: Library(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-    with TestClient(app) as client:
-        overview = client.get("/api/history").json()
-        assert [(item["id"], item["group"]) for item in overview["entries"]] == [(first, "recent")]
-        assert overview["usage"]["unreadable"] == 0
-        assert client.get(f"/api/history/{first}/difference").json()["attachments"] == 1
-        assert client.get(f"/api/history/{'0' * 32}/difference").status_code == 400
-        job = wait(client.post("/api/history/restore", json={"entry_id": first}).json()["job_id"])
-        assert job.status == "succeeded", job.error
-        assert job.result.previous_path is None
-        failed = wait(client.post("/api/history/restore", json={"entry_id": "0" * 32}).json()["job_id"])
-        assert failed.status == "failed" and "履歴から戻せませんでした" in failed.error
-        assert client.get("/api/history/others").json() == {"items": [], "size": 0}
-        assert client.post("/api/history/others/remove", json={"keys": ["x"]}).json()["removed"] == []
-    assert read_memo(Library(lib.root), lib.identity) == "first"
-    # The state restored may be older than the sync folder's: the next sync asks first.
-    assert sync.status(lib.root)["restored"] is True
-
-
 def notes_in_history(lib):
     notes = {}
     for entry in history.entries(lib.root):

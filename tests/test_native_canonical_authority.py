@@ -20,7 +20,6 @@ def seeded(tmp_path, monkeypatch):
     monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'legacy'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
     # Prove the authority derives its path without opening a legacy library.
-    monkeypatch.setattr(deps,'get_library',lambda: pytest.fail('legacy opened'))
     path = canonical_storage_path(); path.parent.mkdir()
     grant = provision_local_grant(path); account = grant['namespaceId']; profile = deepcopy(F['profile'])
     profile['identity']['accountId'] = account; profile['origin']['installedScope']['accountId'] = account

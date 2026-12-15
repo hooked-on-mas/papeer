@@ -5,10 +5,8 @@ import json
 from pathlib import Path
 import sys
 import threading
-import time
 import zipfile
 
-from fastapi.testclient import TestClient
 import pymupdf as fitz
 import pytest
 
@@ -18,11 +16,9 @@ from papeer.core.paths import PaperFiles
 from papeer.core.reading_tools import create_backup, draft_revision, restore_backup, library_search, translation_paragraphs
 from papeer.core.terminology import effective_glossary, validate_revision, global_glossary, save_global_glossary
 from papeer.core.service import PaperService
-from papeer.core import local_history
 from papeer.core.storage import Library
 from _legacy_library import mark_unversioned
 from papeer.layout.math_layout import MATH_TOKEN
-from sidecar.lifecycle.jobs import JobManager, ConcurrencyConflict
 
 FIXTURE = Path(__file__).parent / "fixtures/sample.pdf"
 
@@ -95,107 +91,6 @@ def test_legacy_glossaries_migrate_once_and_survive_folder_deletion(library):
     assert (lib.folder(identity) / "glossary.json").is_file()
 
 
-def test_delete_tag_preserves_papers_notes_and_other_tags(library, tmp_path, monkeypatch):
-    from sidecar import app as runtime
-    lib, identity = library
-    other_pdf = tmp_path / "other.pdf"
-    other_pdf.write_bytes(FIXTURE.read_bytes() + b"\n% second paper\n")
-    other_id, _ = lib.import_pdf(other_pdf)
-    tag = "研究/制御 #1 & '引用'"
-    set_memo(lib, identity, tags=[tag, tag + "a", "残す"], note="大切な読書メモ", read_status="読了")
-    lib.update(other_id, tags=[tag, "別のタグ"])
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    with TestClient(runtime.app) as client:
-        response = client.delete("/api/tags", params={"name": tag})
-        assert response.status_code == 200
-        assert response.json() == {"affected": 2}
-        assert tag not in client.get("/api/tags").json()
-        assert client.delete("/api/tags", params={"name": tag}).json() == {"affected": 0}
-        assert client.delete("/api/tags", params={"name": " "}).status_code == 400
-        assert client.delete("/api/tags", params={"name": "x" * 81}).status_code == 422
-        assert client.delete("/api/tags").status_code == 422
-    assert lib.paper(identity)["tags"] == [tag + "a", "残す"]
-    assert lib.paper(other_id)["tags"] == ["別のタグ"]
-    assert read_memo(lib, identity) == "大切な読書メモ"
-    assert lib.paper(identity)["read_status"] == "読了"
-    assert not (lib.folder(identity) / "note.md").exists()
-    assert (lib.folder(other_id) / "original.pdf").is_file()
-
-
-def test_tag_choices_persist_without_papers_and_deleted_labels_stay_deleted(library, monkeypatch):
-    from sidecar import app as runtime
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    bookmark = lib.add_bookmark(identity, 1, "original", "引用", label="重要", note="残すメモ")
-    with TestClient(runtime.app) as client:
-        assert client.post("/api/tags", json={"name": " 未使用のタグ "}).status_code == 200
-        assert client.post("/api/tags", json={"name": "未使用のタグ"}).status_code == 200
-        assert client.get("/api/tags").json().count("未使用のタグ") == 1
-        assert Library(lib.root).paper(identity)["tags"] == []
-        lib.update(identity, tags=["取り外したタグ"])
-        lib.update(identity, tags=[])
-        assert "取り外したタグ" in client.get("/api/tags").json()
-        assert client.delete("/api/tags", params={"name": "未使用のタグ"}).json() == {"affected": 0}
-        assert "未使用のタグ" not in client.get("/api/tags").json()
-        assert client.post("/api/sticky-labels", json={"name": "実験する"}).status_code == 200
-        assert "実験する" in client.get("/api/sticky-labels").json()
-        assert client.delete("/api/sticky-labels", params={"name": "重要"}).status_code == 200
-        Library(lib.root)
-        assert "重要" not in client.get("/api/sticky-labels").json()
-        with lib.connection() as db:
-            row = db.execute("SELECT label,note FROM bookmarks WHERE id=?", (bookmark["id"],)).fetchone()
-            assert tuple(row) == ("重要", "残すメモ")
-        for path in ("/api/tags", "/api/sticky-labels", "/api/reading-statuses"):
-            assert client.post(path, json={"name": " "}).status_code == 400
-        assert client.post("/api/sticky-labels", json={"name": "a" * 41}).status_code == 400
-
-
-def test_reading_status_choices_can_be_deleted_and_restored(library, monkeypatch, tmp_path):
-    from sidecar import app as runtime
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    with TestClient(runtime.app) as client:
-        defaults = ["未読", "読書中", "読了", "再読したい"]
-        assert client.get("/api/reading-statuses").json() == defaults
-        for name in defaults:
-            assert client.delete("/api/reading-statuses", params={"name": name}).status_code == 200
-        lib = Library(lib.root)
-        assert client.get("/api/reading-statuses").json() == []
-        assert lib.paper(identity)["read_status"] == "未読"
-        other_pdf = tmp_path / "new-status.pdf"
-        other_pdf.write_bytes(FIXTURE.read_bytes() + b"\n% new status\n")
-        new_id, _ = lib.import_pdf(other_pdf)
-        assert lib.paper(new_id)["read_status"] == ""
-        with pytest.raises(ValueError):
-            lib.update(new_id, read_status="読了")
-        assert client.post("/api/reading-statuses", json={"name": "読了"}).status_code == 200
-        lib.update(new_id, read_status="読了")
-        assert lib.paper(new_id)["read_status"] == "読了"
-        lib.update(new_id, read_status="")
-        assert lib.paper(new_id)["read_status"] == ""
-
-
-def test_delete_tag_requires_authentication(library, monkeypatch):
-    from sidecar import app as runtime
-    lib, identity = library
-    lib.update(identity, tags=["残す"])
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_TOKEN", "test-secret")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    with TestClient(runtime.app) as client:
-        assert client.delete("/api/tags", params={"name": "残す"}).status_code == 401
-        for path in ("/api/tags", "/api/sticky-labels", "/api/reading-statuses"):
-            assert client.post(path, json={"name": "新しいタグ"}).status_code == 401
-        assert client.delete("/api/sticky-labels", params={"name": "重要"}).status_code == 401
-        assert client.delete("/api/reading-statuses", params={"name": "未読"}).status_code == 401
-    assert lib.paper(identity)["tags"] == ["残す"]
-
-
 def test_search_translation_note_and_literal_query(library):
     lib, identity = library
     set_memo(lib, identity, note="次の実験で検証したい。", tags=["検証"])
@@ -229,7 +124,6 @@ def test_revision_reuses_other_translations_and_updates_exports(library):
     service.translate(identity, set(paragraph["pages"]), replacements={paragraph["id"]: paragraph["text"]})
     assert len(provider.calls) == calls
     assert next(p for p in translation_paragraphs(lib, identity) if p["id"] == paragraph["id"])["text"] == paragraph["text"]
-    assert not (lib.folder(identity) / "interleaved.pdf").exists()
 
 
 def test_glossary_changes_only_retranslate_affected_pages(tmp_path):
@@ -284,60 +178,6 @@ def test_backup_restore_keeps_current_data_and_rejects_bad_archive(library, tmp_
     assert not list(tmp_path.glob("data-restore-*"))
 
 
-def test_maintenance_jobs_exclude_other_jobs():
-    manager = JobManager()
-    gate = threading.Event()
-    job = manager.submit_job("backup", lambda *_: gate.wait(2))
-    try:
-        with pytest.raises(ConcurrencyConflict):
-            manager.submit_job("translate", lambda *_: None, paper_id="a" * 32)
-    finally:
-        gate.set()
-    deadline = time.monotonic() + 3
-    while job.running and time.monotonic() < deadline:
-        time.sleep(.01)
-    assert not job.running
-
-
-def test_reading_api_templates_tags_search_and_revision(library, monkeypatch):
-    from sidecar import app as runtime
-    from sidecar import deps
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    monkeypatch.setattr("sidecar.deps.create_provider", FakeProvider)
-    PaperService(lib, FakeProvider(), threading.Event()).translate(identity)
-    with TestClient(runtime.app) as client:
-        assert client.patch(f"/api/papers/{identity}", json={"tags": ["自由なタグ"], "read_status": "読了"}).status_code == 200
-        assert client.get("/api/tags").json() == ["自由なタグ"]
-        assert client.put("/api/note-templates", json={"name": "実験", "content": "## 条件"}).status_code == 200
-        assert len(client.get("/api/note-templates").json()) == 2
-        assert client.get("/api/library-search", params={"q": "日本語訳"}).json()["results"]
-        paragraph = client.get(f"/api/papers/{identity}/paragraphs").json()[0]
-        assert client.post(f"/api/papers/{identity}/revision", json={"unit_id": paragraph["id"], "text": "修正", "expected_text": "stale"}).status_code == 409
-        assert client.post(f"/api/papers/{identity}/revision-draft",
-                           json={"unit_id": paragraph["id"], "char_budget": 0}).status_code == 422
-        response = client.post(f"/api/papers/{identity}/revision-draft", json={"unit_id": paragraph["id"]})
-        assert response.status_code == 200
-        job = deps.job_manager.get_job(response.json()["job_id"])
-        deadline = time.monotonic() + 60  # Generous: the whole suite may load the machine.
-        while job.running and time.monotonic() < deadline:
-            time.sleep(.02)
-        assert job.status == "succeeded", job.error
-        assert "修正した" in job.result.text
-        response = client.post(f"/api/papers/{identity}/revision", json={"unit_id": paragraph["id"], "text": job.result.text, "expected_text": paragraph["text"]})
-        assert response.status_code == 200
-        job = deps.job_manager.get_job(response.json()["job_id"])
-        deadline = time.monotonic() + 60  # Generous: the whole suite may load the machine.
-        while job.running and time.monotonic() < deadline:
-            time.sleep(.02)
-        assert job.status == "succeeded", job.error
-        assert client.get(f"/api/papers/{identity}/revisions").json()[0]["before"] == paragraph["text"]
-        assert client.get(f"/api/papers/{identity}/citation-excerpts", params={"page": 1}).json()["text"]
-        assert client.delete("/api/note-templates/実験").status_code == 200
-
-
 def test_shorter_revision_draft_asks_for_the_estimated_length(library):
     lib, identity = library
     provider = FakeProvider()
@@ -364,106 +204,6 @@ def test_restore_rejects_windows_unsafe_paths(library, tmp_path, name):
     assert lib.paper(identity)["id"] == identity
 
 
-def test_snapshot_api_and_write_guard(library, tmp_path, monkeypatch):
-    from sidecar import app as runtime
-    from sidecar import deps
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    def wait(job_id):
-        job = deps.job_manager.get_job(job_id)
-        deadline = time.monotonic() + 10
-        while job.running and time.monotonic() < deadline:
-            time.sleep(.02)
-        assert job.status == "succeeded", job.error
-        return job
-    with TestClient(runtime.app) as client:
-        gate = threading.Event()
-        active = deps.job_manager.submit_job("backup", lambda *_: {"path": str(tmp_path / "held.zip")} if gate.wait(3) else None)
-        try:
-            assert client.put("/api/prompts", json={"chat_answer": "changed"}).status_code == 409
-            assert client.patch(f"/api/papers/{identity}", json={"note": "changed"}).status_code == 409
-            assert client.get("/api/jobs").status_code == 200
-        finally:
-            gate.set()
-        wait(active.job_id)
-        backup = tmp_path / "api.zip"
-        response = client.post("/api/backup", json={"path": str(backup)})
-        assert response.status_code == 200
-        wait(response.json()["job_id"])
-        assert backup.is_file()
-        set_memo(lib, identity, note="復元前のメモ")
-        response = client.post("/api/restore", json={"path": str(backup)})
-        assert response.status_code == 200
-        job = wait(response.json()["job_id"])
-        # The library as it was is in this PC's history, so no folder stays beside it.
-        assert job.result.previous_path is None
-        [before] = local_history.entries(lib.root)
-        assert before["kind"] == "before_restore"
-        local_history.materialize(lib.root, before["id"], tmp_path / "before")
-        assert read_memo(Library(tmp_path / "before"), identity) == "復元前のメモ"
-        assert client.get(f"/api/papers/{identity}/attachments").json() == []
-
-
-def test_chat_explicit_reference_pages(library):
-    lib, identity = library
-    provider = FakeProvider()
-    result = PaperService(lib, provider, threading.Event()).ask(identity, "実験の条件は？", reference_pages={1})
-    request = provider.calls[-1][1]
-    assert f"[{identity}:p1]" in request["evidence"]
-    assert f"papeer://{identity}/1" in result
-    with pytest.raises(ValueError):
-        PaperService(lib, provider, threading.Event()).ask(identity, "条件は？", reference_pages={999})
-
-
-def test_ai_glossary_draft_is_reviewed_before_saving(library, monkeypatch):
-    from sidecar import app as runtime
-    from sidecar import deps
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    with lib.connection() as db:
-        db.execute("UPDATE pages SET text=? WHERE paper_id=?",
-                   ("Adaptive control improves tracking error.", identity))
-    existing = [{"source": "Adaptive control", "target": "修正済みの訳"}]
-    calls = []
-
-    class GlossaryProvider:
-        def __init__(self, settings, cancel):
-            assert settings.model == "draft-model"
-            assert settings.reasoning_effort == "low"
-
-        def generate(self, instruction, data, schema):
-            calls.append(json.loads(data))
-            return json.dumps({"terms": [
-                candidate("adaptive control", "上書きしない"),
-                candidate("tracking error", "追従誤差"),
-                candidate("invented term", "原文にない用語")]})
-
-    monkeypatch.setattr("sidecar.deps.create_provider", GlossaryProvider)
-    with TestClient(runtime.app) as client:
-        base = f"/api/papers/{identity}"
-        assert client.put("/api/glossary", json={"terms": existing, "expected_terms": []}).status_code == 200
-        response = client.post(base + "/glossary-draft", json={
-            "terms": existing, "model": "draft-model", "effort": "low"})
-        assert response.status_code == 200
-        job = deps.job_manager.get_job(response.json()["job_id"])
-        deadline = time.monotonic() + 10
-        while job.running and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert job.status == "succeeded"
-        terms = pairs(job.result.model_dump()["terms"])
-        assert terms == [{"source": "tracking error", "target": "追従誤差"}]
-        assert calls[0]["existing_terms"] == existing
-        assert client.get("/api/glossary").json() == existing
-        assert client.put("/api/glossary", json={"terms": existing + terms,
-                                                 "expected_terms": existing}).status_code == 200
-        assert len(client.get("/api/glossary").json()) == 2
-        assert client.post(base + "/glossary-draft", json={"terms": existing * 2}).status_code == 400
-
-
 def test_ai_glossary_failure_and_cancel_leave_dictionary_untouched(library):
     from papeer.core.reading_tools import draft_glossary
     from papeer.providers import Cancelled
@@ -482,32 +222,6 @@ def test_ai_glossary_failure_and_cancel_leave_dictionary_untouched(library):
     with pytest.raises(Cancelled):
         draft_glossary(lib, identity, InvalidProvider(), cancel, lambda _: None, [])
     assert path.read_text("utf-8") == "[]"
-
-
-def test_global_glossary_applies_to_unrelated_papers_and_checks_stale_edits(library, tmp_path, monkeypatch):
-    from sidecar import app as runtime
-    lib, identity = library
-    other = tmp_path / "other.pdf"
-    other.write_bytes(FIXTURE.read_bytes() + b"\n% other paper\n")
-    other_id, _ = lib.import_pdf(other, "unrelated")
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    terms = [{"source": f"term {i}", "target": f"訳語 {i}"} for i in range(250)]
-    with TestClient(runtime.app) as client:
-        assert client.get("/api/glossary").json() == []
-        assert client.put("/api/glossary", json={"terms": terms, "expected_terms": []}).status_code == 200
-        assert effective_glossary(lib, identity) == terms
-        assert effective_glossary(lib, other_id) == terms
-        assert client.put("/api/glossary", json={"terms": [], "expected_terms": []}).status_code == 409
-        assert client.get("/api/glossary").json() == terms
-        assert client.put("/api/glossary", json={"terms": terms * 2, "expected_terms": terms}).status_code == 400
-        assert client.put("/api/glossary", json={"terms": [], "expected_terms": terms}).status_code == 200
-        assert effective_glossary(lib, other_id) == []
-    monkeypatch.setenv("PAPEER_TOKEN", "secret")
-    with TestClient(runtime.app) as client:
-        assert client.get("/api/glossary").status_code == 401
-        assert client.put("/api/glossary", json={"terms": [], "expected_terms": []}).status_code == 401
 
 
 def test_global_glossary_survives_backup_restore(library, tmp_path):
@@ -600,49 +314,6 @@ def test_choices_templates_and_revisions_without_the_routes(library):
         tools.adopt_revision(lib, identity, paragraph["id"], edited, provider, threading.Event(),
                              lambda _: None, lambda *_: None, paragraph["text"])
     assert len(tools.revision_history(lib.folder(identity))) == 1
-
-
-def test_paper_domains_api_term_registration_and_delete(library, tmp_path, monkeypatch):
-    from sidecar import app as runtime
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    terms = [{"source": "cell", "target": "セル", "domain": "電池"}, {"source": "control", "target": "制御"},
-             {"source": "cell", "target": "細胞", "domain": "生物"}]
-    base = f"/api/papers/{identity}"
-    with TestClient(runtime.app) as client:
-        assert client.put("/api/glossary", json={"terms": terms, "expected_terms": []}).status_code == 200
-        assert client.get("/api/glossary").json() == terms
-        state = client.get(base + "/glossary-domains").json()
-        assert {k: v for k, v in state.items() if k not in {"scope_terms", "scope_stale", "selection_key"}} == {"domains": [], "new_domain": None, "chosen_by": None, "known_domains": [],
-                         "available": ["電池", "生物"], "stale": False, "split_at": 150}
-        assert client.get("/api/papers/nope/glossary-domains").status_code == 404
-        state = client.put(base + "/glossary-domains", json={"domains": ["生物", "無い", "生物"], "new_domain": "新"}).json()
-        assert (state["domains"], state["new_domain"], state["chosen_by"], state["stale"]) == (["生物"], "新", "user", False)
-        assert effective_glossary(lib, identity) == [{"source": "control", "target": "制御"}]
-        # Registered in the new domain first; the same source of another domain is not replaced.
-        assert client.post(base + "/glossary/terms", json={"source": "gain", "target": "利得"}).json() == {"domain": "新"}
-        assert client.post(base + "/glossary/terms", json={"source": "Gain", "target": "ゲイン"}).json() == {"domain": "新"}
-        assert client.get("/api/glossary").json()[-1] == {"source": "Gain", "target": "ゲイン", "domain": "新"}
-        # The new domain counts as chosen: what was registered there is in the paper's effective dictionary.
-        assert {"source": "Gain", "target": "ゲイン"} in effective_glossary(lib, identity)
-        assert len(client.get("/api/glossary").json()) == 4
-        client.put(base + "/glossary-domains", json={"domains": ["電池"]})
-        assert client.post(base + "/glossary/terms", json={"source": "CELL", "target": "電池セル"}).json() == {"domain": "電池"}
-        assert client.get("/api/glossary").json()[0] == {"source": "CELL", "target": "電池セル", "domain": "電池"}
-        for blank in ("", "  ", "共通"):
-            assert client.put(base + "/glossary-domains", json={"domains": [], "new_domain": blank}).json()["new_domain"] is None
-        client.put(base + "/glossary-domains", json={"domains": []})
-        assert client.post(base + "/glossary/terms", json={"source": "control", "target": "コントロール"}).json() == {"domain": "共通"}
-        assert client.get("/api/glossary").json()[1] == {"source": "control", "target": "コントロール"}
-        assert client.put("/api/glossary", json={"terms": terms[:1], "expected_terms": client.get("/api/glossary").json()}).status_code == 200
-        assert client.get(base + "/glossary-domains").json()["stale"] is True
-    with lib.connection() as db:
-        assert db.execute("SELECT COUNT(*) FROM paper_glossary_domains").fetchone()[0] == 1
-    lib.delete_paper(identity)
-    with lib.connection() as db:
-        assert db.execute("SELECT COUNT(*) FROM paper_glossary_domains").fetchone()[0] == 0
 
 
 def test_glossary_draft_may_suggest_a_source_that_another_domain_has_and_revisions_send_matching_terms(library):

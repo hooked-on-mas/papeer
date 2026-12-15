@@ -10,12 +10,9 @@ import sqlite3
 import subprocess
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.migrations.legacy_backup import NativeLegacyBackup, assert_backup_manifest, inventory_hash
-from sidecar import deps
-from sidecar.app import app
 
 
 def contents(root):
@@ -449,27 +446,3 @@ def test_common_manifest_rules_reject_duplicate_parent_collision_and_wrong_diges
             invalid["inventorySha256"] = inventory_hash(invalid)
         with pytest.raises(ValueError):
             assert_backup_manifest(invalid)
-
-
-def test_authenticated_api_never_initializes_source_library_and_rejects_drift(source, monkeypatch):
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "get_data_dir", lambda: source)
-    monkeypatch.setattr(deps, "get_library", lambda: (_ for _ in ()).throw(AssertionError("must not open source Library")))
-    client = TestClient(app)
-    base = "/api/edits/legacy-backup/"
-    identity = str(uuid4())
-    response = client.post(base + "inventory", json={"id": identity})
-    assert response.status_code == 200, response.text
-    plan = response.json()
-    assert client.post(base + "capture", json={"plan": plan}).json() == plan["manifest"]
-    assert client.post(base + "plan", json={"id": identity}).json() == plan
-    assert client.post(base + "load", json={"id": identity}).json() == plan["manifest"]
-    assert client.post(base + "assert-current", json={"plan": plan}).status_code == 200
-    (source / "late").write_text("late", "utf-8")
-    assert client.post(base + "assert-current", json={"plan": plan}).status_code == 422
-    assert client.post(base + "capture", json={"plan": plan}).status_code == 422
-    # Readback of a completed immutable input does not depend on the current source generation.
-    assert client.post(base + "load", json={"id": identity}).json() == plan["manifest"]
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "0")
-    monkeypatch.setenv("PAPEER_TOKEN", "fixture-secret")
-    assert client.post(base + "inventory", json={"id": str(uuid4())}).status_code == 401

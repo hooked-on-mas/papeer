@@ -1,13 +1,8 @@
 import json
-from pathlib import Path
-import sys
 
 import pytest
-from fastapi.testclient import TestClient
 
 from papeer.core.glossary.glossary_io import export_glossary, import_glossary
-from papeer.core.terminology import global_glossary, save_global_glossary
-from papeer.core.storage import Library
 
 
 def test_export_import_roundtrip_and_existing_wins(tmp_path):
@@ -56,38 +51,6 @@ def test_failed_export_preserves_destination_and_large_import_rejected(tmp_path,
     with pytest.raises(ValueError, match="10MB"):
         export_glossary(path, [], tmp_path / "library")
     assert path.read_text("utf-8") == "original"
-
-
-def test_api_stages_import_without_changing_global_dictionary(tmp_path, monkeypatch):
-    from sidecar import app as runtime
-    lib = Library(tmp_path / "library")
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    existing = [{"source": "a", "target": "既存"}]
-    incoming = [{"source": "b", "target": "追加"}]
-    save_global_glossary(lib.root, existing)
-    path = tmp_path / "glossary.json"
-    with TestClient(runtime.app) as client:
-        assert client.post("/api/glossary/export", json={"path": str(path), "terms": incoming}).json() == {"count": 1}
-        # Never inside the library, where it could replace library files and would be synced. On Windows,
-        # not through the long-path prefix either (elsewhere it would be an odd relative folder name).
-        long_form = "\\\\?\\" + str(lib.root.resolve())
-        windows_forms = [Path(long_form) / "glossary.json"] if sys.platform == "win32" else []
-        for inside in (lib.root / "glossary.json", *windows_forms):
-            refused = client.post("/api/glossary/export", json={"path": str(inside), "terms": incoming})
-            assert refused.status_code == 400 and refused.json()["detail"] == "辞書はライブラリの外に保存してください。"
-        assert not (lib.root / "glossary.json").exists()
-        response = client.post("/api/glossary/import", json={"path": str(path), "terms": existing})
-        assert response.status_code == 200
-        assert response.json()["terms"] == existing + incoming
-        assert global_glossary(lib.root) == existing
-        path.write_text("broken JSON", encoding="utf-8")
-        assert client.post("/api/glossary/import", json={"path": str(path), "terms": existing}).status_code == 400
-        assert global_glossary(lib.root) == existing
-    monkeypatch.setenv("PAPEER_TOKEN", "secret")
-    with TestClient(runtime.app) as client:
-        for action in ("import", "export"):
-            assert client.post(f"/api/glossary/{action}", json={"path": str(path), "terms": []}).status_code == 401
 
 
 def test_a_file_that_cannot_be_read_or_written_is_the_users_to_fix(tmp_path):

@@ -1,4 +1,4 @@
-"""The sidecar application: startup, CORS, the backup guard, job events, and the route modules."""
+"""The sidecar application: startup, CORS, job events, and the route modules."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
-import re
 import socket
 import sys
 from typing import Any, AsyncGenerator
@@ -21,38 +20,20 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from papeer import __version__
 from papeer.core.errors import AppError
 from papeer.core.paths import app_env
-from papeer.translation import translation_preview
-from sidecar import deps, html_documents
+from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
 from sidecar.lifecycle.job_types import event_schemas
-from sidecar.routes import notes, edits, canonical_bootstrap, provider_owner, ai, ai_jobs, attachments, item_links, notebooks, drive, cloud_drive, ink, ocr, papers, reading, research, discovery, settings, storage, system
+from sidecar.routes import ai, canonical_bootstrap, edits, provider_owner, settings, system
 from sidecar.canonical_host import AuthorityError
-from sidecar.migrations import preparation, routes as maintenance_routes
 from sidecar.edit_schema import add_edit_schemas
-from papeer.core.migrations.legacy_startup import legacy_startup_allowed, LegacyMigrationRequired
-
-
-def remove_unused_translation_runs() -> None:
-    """Page previews of translations that stopped when the app was forced to close; see remove_unused_translation_runs."""
-    try:
-        root = deps.get_data_dir()
-        if not legacy_startup_allowed(root) or deps.read_native_startup_presence() != 'clear':
-            return
-        translation_preview.remove_unused_translation_runs(root)
-    except Exception as exc:  # noqa: BLE001 - never a reason not to start (an odd library folder included): the next launch tries again.
-        print(f"警告: 翻訳の一時ファイルを掃除できませんでした: {exc!r}", file=sys.stderr)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     provider_owner.start_lifetime()
     deps.job_manager.set_loop(asyncio.get_running_loop())
-    # Before the first request, so no translation is writing a run folder its preview does not name yet. And
-    # only the sidecar that holds the library's lock gets here (main() claims it before the server starts),
-    # so no other sidecar's running translation has its run folder taken away.
-    await asyncio.to_thread(remove_unused_translation_runs)
     # Started here, not in main(): the idle timer begins when the server is about to answer, so a slow start
     # is never counted as idleness. Only a sidecar the CLI started, and asked to (PAPEER_IDLE_EXIT).
     grace = instance.idle_exit_grace()
@@ -61,7 +42,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        await asyncio.to_thread(preparation.wait_for_shutdown)
         await asyncio.to_thread(provider_owner.close_if_created)
 
 
@@ -110,64 +90,8 @@ class CanonicalNoStore:
 app.add_middleware(CanonicalNoStore)
 
 
-# What must still answer while a sync, backup or restore holds the library: reading its progress (and how
-# the jobs a reconnecting window waited on ended), and stopping it or the whole app (closing the window
-# cancels the job, then calls /shutdown). /api/instance is what the CLI and a second window check a discovery
-# file's claim with: a sidecar busy with a sync must still answer it as itself.
-SNAPSHOT_READS = {"/health", "/api/instance", "/api/jobs", "/api/storage", "/api/cloud-drive"}
-SNAPSHOT_JOB_READ = re.compile(r"/api/jobs/[^/]+")
-SNAPSHOT_CONTROLS = re.compile(r"/api/jobs/(?:cancel-all|[^/]+/cancel)|/shutdown")
-# What a background sync lets through (deps.snapshot_blocks): the PDFs, images and summary that pdf.js,
-# <img> and the summary pane load, which have no way to wait and send again (unlike apiRequest). Their
-# handlers only read files and query the database, and the background sync only reads the library too
-# (it never takes in another PC's), so neither changes what the other sees: the snapshot the sync hashes
-# and archives stays consistent. They are counted like other requests, so a sync, backup or restore that
-# starts later waits for them.
-BACKGROUND_SYNC_READS = re.compile(r"/api/papers/[0-9a-f]{32}/(?:files/[^?]+|media/[^/]+|article)")
-
-
-def read_beside_background_sync(method: str, path: str) -> bool:
-    return method == "GET" and BACKGROUND_SYNC_READS.fullmatch(path) is not None
-
-
-def allowed_during_snapshot(method: str, path: str) -> bool:
-    if method == "OPTIONS":
-        return True
-    if method == "GET":
-        return path in SNAPSHOT_READS or SNAPSHOT_JOB_READ.fullmatch(path) is not None
-    return method == "POST" and (SNAPSHOT_CONTROLS.fullmatch(path) is not None or path in {"/api/edits/legacy-startup/read", "/api/edits/legacy-maintenance/status"})
-
-
-def allowed_during_legacy_hold(method: str, path: str) -> bool:
-    if method == "OPTIONS" or path.startswith("/api/edits/"):
-        return True
-    if method == "GET":
-        return path in {"/health", "/api/instance", "/api/jobs"} or SNAPSHOT_JOB_READ.fullmatch(path) is not None
-    return method == "POST" and SNAPSHOT_CONTROLS.fullmatch(path) is not None
-
-
-class ProtectLegacyStartup:
-    """Refuse new old-runtime requests, including settings paths that do not initialize Library.
-
-    Already-admitted requests/jobs still require a separate drain before source capture.
-    """
-    def __init__(self, app: ASGIApp):
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            request = Request(scope)
-            if (not allowed_during_legacy_hold(request.method, request.url.path)
-                    and deps.token_matches(deps.provided_token(request.headers.get("authorization"), request.query_params.get("token")))
-                    and not legacy_startup_allowed(deps.get_data_dir())):
-                await error_response(LegacyMigrationRequired())(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
-
-
-# The one conversion of failures into answers (sidecar/errors.py): Invalid, NotFound and Conflict (a refused
-# snapshot's LibraryBusy and a job's ConcurrencyConflict included) with their status, the core's ValueErrors
-# with 400; a ValueError from elsewhere (json, pydantic) as a bug. Other bugs are answered by
+# The one conversion of failures into answers (sidecar/errors.py): Invalid, NotFound and Conflict (a job's
+# ConcurrencyConflict included) with their status, the core's ValueErrors with 400; a ValueError from elsewhere (json, pydantic) as a bug. Other bugs are answered by
 # AnswerUnexpectedErrors below, inside the CORS middleware.
 @app.exception_handler(AppError)
 @app.exception_handler(ValueError)
@@ -175,55 +99,10 @@ async def refused(request: Request, exc: Exception) -> JSONResponse:
     return error_response(exc, where(request.scope))
 
 
-class ProtectLibrarySnapshot:
-    """While a sync, backup or restore holds the library, answer everything else with 409.
-
-    A plain ASGI middleware rather than @app.middleware("http"): the app returns only once the response
-    is sent, file bodies included, so a request stays counted while pdf.js or <img> still reads its file.
-    A snapshot that waits for the counted requests therefore finds no file of the library held open by
-    the sidecar (a restore renames the whole folder, which Windows refuses while a file in it is open).
-    """
-
-    def __init__(self, app: ASGIApp):
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        request = Request(scope)
-        guarded = not allowed_during_snapshot(request.method, request.url.path)
-        if deps.maintenance_running():
-            controls = {('GET', '/health'), ('GET', '/api/instance'),
-                        ('POST', '/api/edits/legacy-maintenance/start'),
-                        ('POST', '/api/edits/legacy-maintenance/status'), ('POST', '/api/edits/legacy-maintenance/resume'),
-                        ('POST', '/api/edits/legacy-maintenance/abandon'), ('POST', '/shutdown'),
-                        ('POST', '/api/edits/legacy-maintenance/notebooks'),
-                        ('POST', '/api/edits/legacy-maintenance/notebook-preview')}
-            guarded = (request.method, request.url.path) not in controls
-        # Authentication comes first: a request without the token is refused by its route (401), and must
-        # neither learn that a snapshot is running nor be counted among the requests a snapshot waits for.
-        if not guarded or not deps.token_matches(deps.provided_token(request.headers.get("authorization"),
-                                                                     request.query_params.get("token"))):
-            await self.app(scope, receive, send)
-            return
-        admitted = deps.begin_library_request(read_beside_background_sync(request.method, request.url.path))
-        if not admitted:
-            # The request did not run at all, so the frontend may send it again once the job is over.
-            await error_response(deps.LibraryBusy())(scope, receive, send)
-            return
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            deps.end_library_request(admitted)
-
-
 # Before CORS: the last middleware added runs first, so refusals and answers to bugs get the CORS headers too.
-# TrackActivity (what the idle exit looks at) is outside ProtectLibrarySnapshot, so a request it refuses with
-# 409 counts as activity, and inside CORS, so its 503 `sidecar_closing` is readable by a window.
-app.add_middleware(ProtectLegacyStartup)
+# TrackActivity (what the idle exit and the shutdown look at) is inside CORS, so its 503 `sidecar_closing`
+# is readable by a window.
 app.add_middleware(AnswerUnexpectedErrors)
-app.add_middleware(ProtectLibrarySnapshot)
 app.add_middleware(TrackActivity)
 
 
@@ -246,12 +125,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (notes, edits, canonical_bootstrap, provider_owner, system, settings, papers, attachments, html_documents, item_links, notebooks, ai_jobs, ai, reading, ink, drive, cloud_drive, storage, ocr, research, discovery):
+for module in (edits, canonical_bootstrap, provider_owner, system, settings, ai):
     app.include_router(module.router)
 app.include_router(system.public)
-app.include_router(maintenance_routes.router)
-# The document viewer takes a ticket, not the token (sidecar/html_documents.py): it admits itself.
-app.include_router(html_documents.public)
 
 
 def openapi() -> dict[str, Any]:
@@ -271,14 +147,11 @@ app.openapi = openapi
 
 @app.websocket("/ws/events")
 async def ws_events(websocket: WebSocket, token: str | None = Query(None)) -> None:
-    """Job progress and library changes, pushed to the frontend (the events of sidecar/lifecycle/job_types.py)."""
+    """Job progress, pushed to whoever listens (the events of sidecar/lifecycle/job_types.py)."""
     if not deps.token_matches(token):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    if deps.maintenance_running():
-        await websocket.close(code=1013)
-        return
     await websocket.accept()
     manager = deps.job_manager
     queue: asyncio.Queue = asyncio.Queue()

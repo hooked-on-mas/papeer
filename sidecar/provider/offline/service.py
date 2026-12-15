@@ -6,7 +6,7 @@ import secrets
 import time
 
 from papeer.core.edits.provider.activation import query_prepared
-from sidecar.canonical_host import AuthorityError, _existing, _current_grant, _schema_state, _require_clear, _provider_proof
+from sidecar.canonical_host import AuthorityError, _existing, _current_grant, _schema_state, _provider_proof
 from sidecar.provider.owner import ProviderOperationOwner, ProviderCommitUnknown
 from . import crypto, snapshot, storage
 from .owner import create as create_owner
@@ -26,7 +26,6 @@ class NativeOfflineService:
     def _capture(self, authorization, lease_id):
         with self.registry._lock:
             lease = self.registry._lease(authorization, lease_id)
-            _require_clear()
             return {'authorization': authorization, 'leaseId': lease_id, 'lease': lease, 'generation': self._generation,
                     'leaseGeneration': lease.get('_offline_generation', 0), 'jobToken': self._jobs.capture()}
 
@@ -42,7 +41,6 @@ class NativeOfflineService:
         with self.registry._lock:
             self._check(job)
             with _existing(job['lease']['path'], False) as db:
-                _require_clear()
                 if _schema_state(db) != 'ready' or _current_grant(db) != job['lease']['grant']: raise AuthorityError('offline-unlock-failed')
                 rows = storage.read(db, job['lease']['grant']['contextId'])
             self._check(job)
@@ -319,7 +317,6 @@ class NativeOfflineService:
         with self.registry._lock:
             self._check(job)
             with _existing(job['lease']['path'], False) as db:
-                _require_clear()
                 if _current_grant(db) != job['lease']['grant'] or _schema_state(db) != 'ready': crypto.fail()
                 current = storage.read(db, context)
                 if current['header'] != rows['header'] or current['grants'] != rows['grants'] or current['pending'] != rows['pending']: crypto.fail()
@@ -367,7 +364,6 @@ class NativeOfflineService:
                 self._check_session(session)
                 context = session['lease']['grant']['contextId']
                 with _existing(session['lease']['path'], True) as db:
-                    _require_clear()
                     if _current_grant(db) != session['lease']['grant'] or _schema_state(db) != 'ready': crypto.fail()
                     current = storage.read(db, context)
                     if current['header'] != session['headerRaw']: crypto.fail()

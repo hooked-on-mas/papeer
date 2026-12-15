@@ -13,7 +13,6 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
 from urllib.request import ProxyHandler, build_opener
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core import cloud_drive_auth as auth
@@ -191,25 +190,6 @@ def test_refresh_preserves_existing_connection_identity_and_optional_legacy_secr
     assert saved[0]["refresh_token"] == "refresh"
 
 
-def test_connection_api_has_no_credential_body_and_ignores_client_selection(monkeypatch, tmp_path):
-    from sidecar.app import app
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "library"))
-    monkeypatch.setenv("PAPEER_TOKEN", "expected")
-    monkeypatch.delenv("PAPEER_DEV_NO_AUTH", raising=False)
-    calls = []
-    def connect():
-        calls.append(True)
-        return {"connecting": True}
-    monkeypatch.setattr(auth, "connect", connect)
-    with TestClient(app) as client:
-        assert client.post("/api/cloud-drive/connect").status_code == 401
-        assert client.post("/api/cloud-drive/connect", headers={"Authorization": "Bearer expected"}).status_code == 200
-        assert client.post("/api/cloud-drive/connect", headers={"Authorization": "Bearer expected"},
-                           json={"client_id": "attacker", "client_secret": "ignored"}).status_code == 200
-    assert len(calls) == 2
-    assert "requestBody" not in app.openapi()["paths"]["/api/cloud-drive/connect"]["post"]
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows desktop OAuth")
 def test_reopen_uses_same_pkce_attempt_and_cancel_allows_fresh_login(monkeypatch):
     opened = []
@@ -321,19 +301,6 @@ def test_denied_consent_reports_fixed_reason_without_error_description(monkeypat
     _wait_until_idle()
     assert auth.status()["auth_error_code"] == "access_denied"
     assert "DO-NOT-EXPOSE" not in json.dumps(auth.status())
-
-
-def test_cancel_and_reopen_api_require_local_api_authentication(monkeypatch, tmp_path):
-    from sidecar.app import app
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "library"))
-    monkeypatch.setenv("PAPEER_TOKEN", "expected")
-    monkeypatch.delenv("PAPEER_DEV_NO_AUTH", raising=False)
-    for name in ("reopen", "cancel"):
-        monkeypatch.setattr(auth, name, lambda: {"connecting": False})
-    with TestClient(app) as client:
-        for name in ("reopen", "cancel"):
-            assert client.post(f"/api/cloud-drive/{name}").status_code == 401
-            assert client.post(f"/api/cloud-drive/{name}", headers={"Authorization": "Bearer expected"}).status_code == 200
 
 
 def _synthetic_credential_file(monkeypatch):

@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 from papeer.core.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization
 from papeer.core.bootstrap.canonical_local_grant_sqlite import discover_local_grant
 from sidecar import deps
-from sidecar.canonical_host import authority, _bearer, _require_clear, AuthorityError
+from sidecar.canonical_host import authority, _bearer, AuthorityError
 
 router = APIRouter(prefix='/api/edits/bootstrap', dependencies=[Depends(deps.verify_token)])
 store = SqliteCanonicalInitialization()
@@ -30,7 +30,7 @@ def owner(authorization: str | None = Header(None), x_papeer_host_lease: str | N
 
 @router.post('/local-context/read')
 def read_context(body: Empty, authorization: str | None = Header(None)):
-    _bearer(authorization); _require_clear()
+    _bearer(authorization)
     state = discover_local_grant(deps.get_canonical_storage_path())
     if state['status'] != 'ready': return state
     try: return {'status':'ready','leaseId':authority.issue(authorization)}

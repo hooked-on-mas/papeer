@@ -6,7 +6,7 @@ import secrets
 import threading
 import re
 import time
-from sidecar.canonical_host import AuthorityError, _bearer, _require_clear
+from sidecar.canonical_host import AuthorityError, _bearer
 from sidecar.provider.create_service import ProviderCreateService
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.join_service import ProviderJoinService
@@ -41,7 +41,7 @@ class NativeProviderHub:
     def connect(self, authorization, attempt_id):
         with self._lock:
             self._assert_open()
-            bearer = _bearer(authorization); _require_clear()
+            bearer = _bearer(authorization)
             if not isinstance(attempt_id, str) or not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', attempt_id):
                 raise AuthorityError('provider-attempt-invalid')
             if self._auth_attempt is not None: raise AuthorityError('provider-attempt-active')
@@ -114,7 +114,6 @@ class NativeProviderHub:
     def finish_connect(self, authorization, attempt_id):
         with self._lock:
             self._check_attempt(authorization, attempt_id)
-        _require_clear()
         # The network phase must not hold the attempt lock: cancellation and
         # shutdown can retire this exact attempt and interrupt its owned I/O.
         self._host.finish_connect()
@@ -123,7 +122,7 @@ class NativeProviderHub:
     def reconnect_saved(self, authorization):
         with self._lock:
             self._assert_open()
-            _bearer(authorization); _require_clear()
+            _bearer(authorization)
             if self._auth_attempt is not None: raise AuthorityError('provider-attempt-active')
             from papeer.core import cloud_drive_auth
             saved_status = cloud_drive_auth.status()

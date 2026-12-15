@@ -166,29 +166,6 @@ def test_unavailable_os_lock_never_falls_back_to_unlocked_write(library, monkeyp
     assert not (library / 'settings.json').exists()
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='default-profile admission currently has only a Windows fixed-drive policy')
-def test_supported_local_selection_is_real_owned_and_does_not_use_controlled_registry(monkeypatch):
-    from sidecar import deps
-    from sidecar.lifecycle import instance
-    from sidecar.migrations import census
-
-    monkeypatch.delenv('PAPEER_DATA_DIR', raising=False)
-    monkeypatch.delenv('PAPERDESK_DATA_DIR', raising=False)
-    root = paths.default_data_directory(); root.mkdir(parents=True, exist_ok=True)
-    for name in ('_lock', '_owned_root', '_maintenance'):
-        monkeypatch.setattr(instance, name, None)
-    monkeypatch.setattr(deps, 'get_data_dir', lambda: root)
-    monkeypatch.setattr(census, '_controlled_roots', {})
-    held = instance.claim_library(root, 'dev', wait=0)
-    try:
-        assert held.held and held.writer_protocol_current(root)
-        selected = census.select_current()
-        assert selected.managed and selected.held_lock is held and not census._controlled_roots
-        assert selected.root == root and selected.history_refs
-    finally:
-        instance.release()
-
-
 _CHILD_SETUP = r'''
 import importlib.util, pathlib, sys
 root, candidate = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])

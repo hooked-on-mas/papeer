@@ -16,12 +16,12 @@ from typing import Callable
 
 import pymupdf as fitz
 
-from papeer.core import exports, prompts
+from papeer.core import prompts
 from papeer.core.code_version import loaded_version
 from papeer.core.config import Settings
 from papeer.core.fileio import atomic_write_json, atomic_write_text, replace_file
 from papeer.core.paths import PaperFiles
-from papeer.core.storage import Library
+from papeer.core.engine_paper import EnginePaper
 from papeer.core.terminology import (apply_glossary, effective_glossary, glossary_warnings, kept_glossary_warnings,
                                      validate_revision)
 from papeer.core.translation_status import translation_status
@@ -99,7 +99,7 @@ class TranslationRun:
     previous_markdown: str
     previous_report: dict
 
-    def __init__(self, library: Library, provider: ProviderBackend, cancel: threading.Event, paper_id: str,
+    def __init__(self, library: EnginePaper, provider: ProviderBackend, cancel: threading.Event, paper_id: str,
                  pages: set[int] | None = None, replacements: dict[str, str] | None = None, *,
                  progress: Callable[[str], None] = lambda _: None,
                  page_ready: Callable[[str, int], None] = lambda *_: None,
@@ -513,7 +513,6 @@ class TranslationRun:
             replace_file(merged, staged)
         replace_file(staged, self.files.translated_pdf)
         # The interleaved PDF is built when it is opened or exported (exports.interleaved_cache).
-        exports.discard_interleaved(self.files)
         return report
 
     def _write_report(self, report: dict) -> None:

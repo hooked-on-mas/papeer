@@ -193,23 +193,6 @@ def test_concurrent_publications_remain_branches(pair):
     assert run(b, remote)["status"] == "conflict"
 
 
-def test_snapshot_waits_for_existing_requests(monkeypatch):
-    from sidecar import deps
-    monkeypatch.setattr(deps, "snapshot_running", lambda: False)
-    assert deps.begin_library_request()
-    entered = threading.Event()
-    def worker():
-        deps.wait_for_library_requests()
-        entered.set()
-    thread = threading.Thread(target=worker)
-    thread.start()
-    assert not entered.wait(0.05)
-    deps.end_library_request()
-    thread.join(2)
-    assert entered.is_set()
-
-
-
 def test_cancel_during_the_final_replacement_keeps_the_library_and_retries_next_time(pair, monkeypatch):
     """Stopping just before the folders are swapped loses nothing: the next sync pulls the same revision."""
     from papeer.providers import Cancelled
@@ -478,39 +461,6 @@ def test_restore_marks_the_library_for_review_only_once_it_was_synced(pair):
     assert sync.status(b.root)["restored"] is True
 
 
-def test_restore_api_marks_the_library_for_review(pair, tmp_path, monkeypatch):
-    import time
-    from fastapi.testclient import TestClient
-    from papeer.core.reading_tools import create_backup
-    from sidecar.app import app
-    from sidecar import deps
-    from sidecar.lifecycle.jobs import JobManager
-
-    a, b, _, remote = pair
-    connect_pair(a, b, remote)
-    create_backup(a, tmp_path / "backup.zip")
-    monkeypatch.setattr(deps, "get_data_dir", lambda: a.root)
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-
-    def restore(client):
-        identity = client.post("/api/restore", json={"path": str(tmp_path / "backup.zip")}).json()["job_id"]
-        deadline = time.monotonic() + 10
-        while deps.job_manager.get_job(identity).running and time.monotonic() < deadline:
-            time.sleep(0.01)
-        return deps.job_manager.get_job(identity)
-
-    with TestClient(app) as client:
-        assert restore(client).status == "succeeded"
-        assert sync.status(a.root)["restored"] is True
-
-        # The restore has succeeded even when the mark cannot be saved.
-        def broken(_root):
-            raise OSError("device folder locked")
-        monkeypatch.setattr(sync, "mark_restored", broken)
-        assert restore(client).status == "succeeded"
-
-
 def test_missing_data_folder_is_not_recreated_empty(pair):
     import shutil
     from papeer.core.storage import LibraryMissingError
@@ -540,35 +490,6 @@ def test_missing_data_folder_without_folder_sync_starts_a_new_library(pair):
     sync.disconnect(a.root)
     shutil.rmtree(a.root)
     assert Library(a.root).papers() == []
-
-
-def test_missing_data_folder_api(pair, monkeypatch):
-    import shutil
-    from fastapi.testclient import TestClient
-    from sidecar.app import app
-    from sidecar import deps
-    from sidecar.lifecycle.jobs import JobManager
-
-    a, b, _, remote = pair
-    connect_pair(a, b, remote)
-    monkeypatch.setattr(deps, "get_data_dir", lambda: a.root)
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-    shutil.rmtree(a.root)
-    with TestClient(app) as client:
-        response = client.get("/api/papers")
-        assert response.status_code == 409 and "見つかりません" in response.json()["detail"]
-        assert client.get("/api/ui-state").status_code == 200
-        assert client.put("/api/ui-state", json={"reading_pages": {}, "last_paper": "", "sort": 0,
-                                                 "expanded_collections": []}).status_code == 409
-        assert client.put("/api/settings", json={"reasoning_effort": "low"}).status_code == 409
-        assert client.put("/api/prompts", json={}).status_code == 409
-        assert not a.root.exists()
-        assert client.get("/api/storage").json()["missing"] is True
-        assert client.post("/api/drive/new-library").status_code == 404
-        assert not a.root.exists()
-
-
 
 
 def test_pcs_updated_to_the_same_migration_do_not_conflict(pair, monkeypatch):
@@ -937,43 +858,6 @@ def test_zips_earlier_versions_set_aside_stay_listed(tmp_path):
     assert sync.side_backups(root)[0] == {
         "path": str(folder / (names[-1] + ".zip")), "name": names[-1] + ".zip", "size": 3,
         "device": None, "created": None, "saved": None, "side": None, "counts": None}
-
-
-def test_side_backups_api_and_restore(pair, monkeypatch):
-    import time
-    from fastapi.testclient import TestClient
-    from sidecar.app import app
-    from sidecar import deps
-    from sidecar.lifecycle.jobs import JobManager
-
-    from papeer.core.backup import create_backup
-
-    a, b, identity, remote = pair
-    connect_pair(a, b, remote)
-    set_memo(a, identity, note="A")
-    run(a, remote)
-    set_memo(b, identity, note="B")
-    # A ZIP an earlier version set aside.
-    folder = sync.side_backup_folder(b.root)
-    folder.mkdir()
-    create_backup(a, folder / "20260101-000000-abcdef-remote.zip")
-    (folder / "20260101-000000-abcdef-remote.json").write_text(json.dumps({"side": "remote", "device": "PC-A"}))
-    monkeypatch.setattr(deps, "get_data_dir", lambda: b.root)
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-    with TestClient(app) as client:
-        response = client.get("/api/drive/side-backups").json()
-        assert response["limit"] == sync.SIDE_BACKUP_LIMIT == local_history.SPECIAL_LIMIT
-        kept = response["items"]
-        assert [item["side"] for item in kept] == ["remote"]
-        # The usual restore: settings kept unless asked, the schema checked, and the next sync asks first.
-        job_id = client.post("/api/restore", json={"path": kept[0]["path"], "import_settings": False}).json()["job_id"]
-        deadline = time.monotonic() + 10
-        while deps.job_manager.get_job(job_id).running and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert deps.job_manager.get_job(job_id).status == "succeeded"
-    assert read_memo(Library(b.root), identity) == "A"
-    assert sync.status(b.root)["restored"] is True
 
 
 def test_a_choice_stopped_before_publishing_keeps_nothing_set_aside(pair, monkeypatch):

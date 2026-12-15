@@ -127,8 +127,6 @@ class WorkflowTests(unittest.TestCase):
         initial_calls = provider.calls
         service.translate(self.paper_id)
         self.assertEqual(provider.calls, initial_calls, "cached translation must avoid repeated AI calls")
-        # A new translated.pdf discards the paired copy built from the previous one.
-        self.assertFalse((folder / "interleaved.pdf").exists())
         self.assertTrue(page_png(folder / "translated.pdf", 0).startswith(b"\x89PNG"))
         bilingual_pdf(folder / "original.pdf", folder / "translated.pdf", self.root / "bilingual.pdf")
         with fitz.open(self.root / "bilingual.pdf") as pdf:
@@ -209,7 +207,7 @@ class WorkflowTests(unittest.TestCase):
     def test_split_block_marker_stays_inside_the_pdf_layout(self):
         from papeer.core.reading_tools import library_search, translation_paragraphs
         from papeer.core.search import search_paper
-        from papeer.core.service import page_translation_text
+        from papeer.core.reading_state import page_translation_text
         from papeer.layout.reading_flow import UNIT_JOINER
         # A low limit splits the fixture's longer paragraphs into several units.
         with patch("papeer.pdf.pdf_engine.UNIT_LIMIT", 120):
@@ -308,16 +306,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(read_preview(folder)["complete"])
         self.assertEqual(translated_page(folder, 1), (folder / "translated.pdf", 1))
 
-    def test_article_and_qa_are_persisted_with_citations(self):
+    def test_article_is_persisted_with_citations(self):
         service = PaperService(self.library, FakeProvider(), self.cancel)
         article = service.article(self.paper_id)
         self.assertTrue((self.library.folder(self.paper_id) / "article.md").exists())
         self.assertIn("papeer://", article)
-        answer = service.ask(self.paper_id, "追従誤差は？")
-        self.assertIn("papeer://", answer)
-        self.assertEqual(len(self.library.messages(self.paper_id)), 2)
-        answer = service.ask(self.paper_id, "実験の限界は？", entire_library=True)
-        self.assertIn("抜粋", answer)
+
+    def test_a_marker_of_an_html_document_is_never_read_as_a_page(self):
+        answer = link_citations(f"[{self.paper_id}:html:{'0123456789abcdef' * 2}]", {self.paper_id: 50})
+        self.assertIn("参照未確認", answer)
+        self.assertNotIn("papeer://", answer)
 
     def test_partial_batch_failure_saves_valid_items_and_resumes_only_missing(self):
         class DamagedProvider(FakeProvider):

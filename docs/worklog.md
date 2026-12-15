@@ -18,6 +18,7 @@
 ## 記録
 
 ### 2026-12-15
+- 構成の整理 Stage 1a（docs のみ）・1b・1c：到達不能なコードを削除し、sidecar の旧ルートと CLI の旧コマンドを外して、残すコードが旧モジュールを import しない状態にした（旧モジュール本体の削除は 1d）。CLI は status・job・server stop・setup-path だけ。
 - 構成の整理 Stage 0（開発モードの分離）：`PAPEER_HOME` を追加し、ソース実行の既定を `%LOCALAPPDATA%\PapeerDev` に（ライブラリ・端末ファイル・`.Papeer-shared-app`・ログ・デバッグ版の WebView2）。開発モードは名前が「開発」で始まる Drive ライブラリだけ作成・参加・オープンできる。これまで開発版で使っていたデータと接続は引き継がれない。
 
 ### 2026-12-14

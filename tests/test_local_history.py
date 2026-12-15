@@ -486,32 +486,3 @@ def test_a_link_is_never_listed_or_followed(lib, tmp_path):
     history.remove_legacy(lib.root, [str(history.side_backup_folder(lib.root) / "20260101-000000-abcdef-local.zip")])
     assert (precious / "20260101-000000-abcdef-local.zip").exists()
     os.rmdir(history.side_backup_folder(lib.root))
-
-
-def test_history_api(lib, monkeypatch):
-    from fastapi.testclient import TestClient
-    from sidecar import deps
-    from sidecar.app import app
-    from sidecar.lifecycle.jobs import JobManager
-
-    entry_id = record(lib)
-    backups, moved = legacy_setup(lib.root)
-    sync.save_state(lib.root, {"connected": True, "previous_path": str(moved)})
-    monkeypatch.setattr(deps, "get_data_dir", lambda: lib.root)
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-    with TestClient(app) as client:
-        answer = client.get("/api/history").json()
-        assert [item["id"] for item in answer["entries"]] == [entry_id] and answer["entries"][0]["complete"]
-        assert answer["settings"] == {"recent": 5, "days": 3} and answer["usage"]["entries"] == 1
-        assert client.get("/api/history/preview", params={"recent": 1, "days": 0}).json() == {"removed": []}
-        assert client.get("/api/history/preview", params={"recent": 0, "days": 0}).status_code == 400
-        assert client.put("/api/history/settings", json={"recent": 2, "days": 1}).json() == {"recent": 2, "days": 1}
-        assert client.put("/api/history/settings", json={"recent": 99, "days": 1}).status_code == 400
-        legacy = client.get("/api/history/legacy").json()
-        assert legacy["size"] == 1024 + 102 and len(legacy["items"]) == 2
-        result = client.post("/api/history/legacy/remove", json={"paths": [str(moved), str(lib.root)]}).json()
-        assert result["removed"] == [str(moved)] and [item["kind"] for item in result["items"]] == ["side_backup"]
-    assert lib.root.exists() and not moved.exists() and backups.exists()
-    # The status no longer points at the folder removed.
-    assert sync.status(lib.root)["previous_path"] is None

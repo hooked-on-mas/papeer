@@ -5,7 +5,6 @@ import sqlite3
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core.paths import PaperFiles
 from papeer.core.storage import Library, SCHEMA_VERSION, database_version
 from papeer.core import memo_migration
 
@@ -19,52 +18,6 @@ def memos(tmp_path, monkeypatch):
     from sidecar.app import app
     with TestClient(app) as client:
         yield lib, identity, client
-
-
-def test_memo_crud_reorder_and_owner_isolation(memos):
-    lib, owner, client = memos
-    base = f"/api/papers/{owner}/attachments"
-    first = client.post(base, json={"title": "最初.md", "content": "## 見出し\n\n- 候補"}).json()
-    second = client.post(base, json={"title": "追加.md", "source": "imported"}).json()
-    assert first["format"] == "md" and second["source"] == "imported"
-    assert client.get(f"/api/papers/{owner}").json()["attachment_count"] == 2
-    assert "note" not in client.get(f"/api/papers/{owner}").json()
-    assert client.patch(f"/api/papers/{owner}", json={"note": "旧 API"}).status_code == 422
-    edited = client.patch(f"{base}/{first['id']}", json={"title": "改名.md", "content": "変更"}).json()
-    assert edited["title"] == "改名.md" and edited["content"] == "変更" and edited["updated_at"] != first["updated_at"]
-    assert not (lib.folder(owner) / "note.md").exists()
-    assert (lib.folder(first["id"]) / "note.md").read_text("utf-8") == "変更"
-    assert client.put(f"{base}/order", json={"ids": [second["id"], first["id"]]}).status_code == 200
-    assert [row["id"] for row in client.get(base).json()] == [second["id"], first["id"]]
-    assert client.put(f"{base}/order", json={"ids": [first["id"], first["id"]]}).status_code == 400
-    assert client.put(f"{base}/order", json={"ids": [first["id"]]}).status_code == 400
-    assert client.patch(f"{base}/{first['id']}", json={"title": " "}).status_code == 400
-    other = "a" * 32
-    with lib.connection() as db:
-        db.execute("INSERT INTO papers(id,sha256,title,original_name,pages) VALUES(?,?,?,?,1)", (other, "different", "other", "other.pdf"))
-    foreign = f"/api/papers/{other}/attachments/{first['id']}"
-    assert client.get(foreign).status_code == 404
-    assert client.patch(foreign, json={"content": "不正"}).status_code == 404
-    assert client.delete(foreign).status_code == 404
-    assert client.delete(f"{base}/{first['id']}").status_code == 200
-    assert not PaperFiles(lib.folder(owner)).attachment(first["id"], "md").exists()
-    assert client.get(f"/api/papers/{owner}").json()["attachment_count"] == 1
-    lib.delete_paper(owner)
-    assert client.get("/api/attachments").json() == []
-
-
-def test_import_validation_and_utf8(memos, tmp_path):
-    lib, owner, client = memos
-    base = f"/api/papers/{owner}/attachments/import"
-    path = tmp_path / "持込.md"
-    path.write_text("見出し\n本文", "utf-8-sig")
-    rows = client.post(base, json={"paths": [str(path)]}).json()
-    assert rows[0]["title"] == "持込.md" and rows[0]["source"] == "imported"
-    assert lib.attachment_text(rows[0]["id"]) == "見出し\n本文"
-    path.write_bytes(b"\xff")
-    assert client.post(base, json={"paths": [str(path)]}).status_code == 400
-    assert client.post(base, json={"paths": [str(path.with_suffix('.pdf'))]}).status_code == 400
-    assert len(lib.attachments(owner)) == 1
 
 
 @pytest.mark.parametrize("database,disk,count", [("DB", "DB", 1), ("DB", "ファイル", 2), ("", "ファイル", 1), ("DB", None, 1), ("", "", 0)])

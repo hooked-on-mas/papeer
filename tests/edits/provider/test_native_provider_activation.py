@@ -74,7 +74,6 @@ class SyntheticVerifier:
 def context(tmp_path, monkeypatch):
     monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'isolated'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
-    monkeypatch.setattr(deps, 'get_library', lambda: pytest.fail('legacy library opened'))
     registry = NativeAuthority(); auth = 'Bearer synthetic-token'; lease = registry.provision(auth)
     plan = deepcopy(FIXTURE['plans']['join']); plan['intent']['phase'] = 'published'
     plan['ownerNamespace'] = registry._lease(auth, lease)['grant']['namespaceId']
@@ -481,17 +480,6 @@ def test_hub_construction_and_connect_do_not_provision_before_auth(tmp_path, mon
     with pytest.raises(AuthorityError, match='provider-unavailable'): hub.connect('Bearer synthetic-token', attempt)
 
 
-def test_hub_does_not_bypass_legacy_hold_on_connect(tmp_path, monkeypatch):
-    data = tmp_path / 'held-isolated'; monkeypatch.setenv('PAPEER_DATA_DIR', str(data))
-    monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
-    def held(): raise AuthorityError('legacy-held')
-    monkeypatch.setattr('sidecar.provider.hub._require_clear', held)
-    verifier = SyntheticVerifier(); verifier.connect = lambda: pytest.fail('connect bypassed legacy hold')
-    with pytest.raises(AuthorityError, match='legacy-held'):
-        NativeProviderHub(NativeAuthority(), verifier).connect('Bearer synthetic-token', '00000000-0000-0000-0000-000000001117')
-    assert not data.exists()
-
-
 def test_cancel_is_bound_to_exact_attempt_and_cannot_cancel_new_login(tmp_path, monkeypatch):
     monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'attempts'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
@@ -656,6 +644,7 @@ def test_actual_shutdown_route_signals_provider_before_bounded_request_drain(mon
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
     from sidecar.app import app
+    from sidecar.lifecycle import instance
     from sidecar.routes import system
     events = []
     provider_drained = False
@@ -667,7 +656,7 @@ def test_actual_shutdown_route_signals_provider_before_bounded_request_drain(mon
     fake_manager = SimpleNamespace(close=lambda: 0, wait_idle=lambda _timeout: True, set_loop=lambda _loop: None, get_jobs=lambda: [])
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     monkeypatch.setattr(deps, 'job_manager', fake_manager)
-    monkeypatch.setattr(deps, 'wait_for_library_requests', lambda timeout: (events.append(('request-drain', timeout)) or True))
+    monkeypatch.setattr(instance.activity, 'wait_requests', lambda _at_most, timeout: (events.append(('request-drain', timeout)) or True))
     monkeypatch.setattr(system, 'exit_process', lambda: None)
     with TestClient(app) as client:
         monkeypatch.setattr(provider_owner, '_hub', fake_hub)

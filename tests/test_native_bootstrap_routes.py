@@ -9,8 +9,6 @@ from papeer.core.edits.datasets import checkpoint_hash
 from sidecar import deps
 from sidecar.app import app
 from sidecar.canonical_host import authority
-from sidecar.canonical_host import AuthorityError
-from papeer.core.migrations.legacy_startup import NativeLegacyStartup
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 ROOT = '/api/edits/bootstrap'
@@ -20,7 +18,6 @@ AUTH = {'Authorization':'Bearer native-test-token'}
 def client(tmp_path,monkeypatch):
     monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'fixed-legacy'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'native-test-token')
-    monkeypatch.setattr(deps,'get_library',lambda: pytest.fail('legacy library opened'))
     authority.revoke_all()
     with TestClient(app) as value: yield value
     authority.revoke_all()
@@ -115,43 +112,3 @@ def canonical_rows():
     with sqlite3.connect(deps.get_canonical_storage_path()) as db:
         names = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'edit_%' OR name LIKE 'canonical_%') ORDER BY name")]
         return {name: db.execute('SELECT * FROM "' + name.replace('"','""') + '" ORDER BY rowid').fetchall() for name in names}
-
-def test_hold_revokes_all_existing_capabilities_even_after_clear(client):
-    lease,headers,scope,_ = established(client)
-    bootstrap = authority.bind_initialization(AUTH['Authorization'],lease)
-    listing = client.post(ROOT+'/discover',json={},headers=headers).json()
-    old_handle = listing['libraries'][0]['handleId']; before = canonical_rows()
-    hold = {'version':1,'runId':F['requestId']}
-    response = client.post('/api/edits/legacy-startup/hold',json={'hold':hold},headers=AUTH)
-    assert response.status_code == 200 and response.json() == hold
-    with pytest.raises(AuthorityError): bootstrap.assert_current()
-    assert client.post(ROOT+'/revalidate',json={},headers=headers).status_code == 403
-    assert client.post(ROOT+'/inspect',json={'handleId':old_handle},headers=headers).status_code == 403
-    assert client.post(ROOT+'/local-context/read',json={},headers=AUTH).status_code == 403
-    assert canonical_rows() == before
-    # Test-only hold removal simulates a separately authorized management clear.
-    startup = NativeLegacyStartup(deps.get_data_dir())
-    startup.path.unlink()
-    assert client.post(ROOT+'/local-context/read',json={},headers=AUTH).status_code == 403
-    # Isolated test-only removal of the now-empty orphan footprint, not a production cancel.
-    startup.path.parent.rmdir()
-    new_lease = client.post(ROOT+'/local-context/read',json={},headers=AUTH).json()['leaseId']
-    assert new_lease != lease
-    assert client.post(ROOT+'/inspect',json={'handleId':old_handle},headers={**AUTH,'X-Papeer-Host-Lease':new_lease}).status_code == 403
-    assert client.post('/api/edits/read',json={'scope':scope,'targetId':scope['libraryId']},headers=headers).status_code == 403
-    assert canonical_rows() == before
-
-def test_uncertain_hold_write_still_revokes_old_capabilities(client,monkeypatch):
-    lease,headers,_,_ = established(client); bound = authority.bind_initialization(AUTH['Authorization'],lease); before = canonical_rows()
-    original = NativeLegacyStartup.hold
-    def committed_then_error(self,value):
-        original(self,value)
-        raise OSError('injected lost hold response')
-    monkeypatch.setattr(NativeLegacyStartup,'hold',committed_then_error)
-    response = client.post('/api/edits/legacy-startup/hold',json={'hold':{'version':1,'runId':F['requestId']}},headers=AUTH)
-    assert response.status_code == 503
-    with pytest.raises(AuthorityError): bound.assert_current()
-    assert NativeLegacyStartup(deps.get_data_dir()).read() is not None
-    assert client.post(ROOT+'/revalidate',json={},headers=headers).status_code == 403
-    assert client.post(ROOT+'/local-context/read',json={},headers=AUTH).status_code == 403
-    assert canonical_rows() == before

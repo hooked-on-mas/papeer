@@ -7,7 +7,6 @@ from pathlib import Path
 import threading
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 import pymupdf as fitz
 import pytest
 
@@ -18,9 +17,7 @@ from papeer.core.service import PaperService
 from papeer.core.storage import Library
 from papeer.providers import Cancelled
 from papeer.translation.translation_preview import (
-    PREVIOUS_CACHE, read_preview, remove_unused_runs, remove_unused_translation_runs, translated_page,
-    translated_page_numbers)
-from sidecar.app import app
+    PREVIOUS_CACHE, read_preview, remove_unused_runs, translated_page, translated_page_numbers)
 from test_workflow import FakeProvider
 
 
@@ -89,46 +86,6 @@ def test_runs_without_a_preview_are_removed_and_unreadable_previews_keep_everyth
         (folder / "translation-preview.json").write_text(text, "utf-8")
         remove_unused_runs(folder)
         assert _contents(folder) == {f"{A}/page-1.pdf", f"{B}/page-1.pdf"}
-
-
-def _library_with_leftovers(root: Path) -> tuple[Path, Path, Path]:
-    unfinished = _paper(root / "papers" / ("1" * 32), A, False, {A: ["page-1.pdf"], B: ["page-1.pdf"]})
-    finished = _paper(root / "papers" / ("2" * 32), C, True, {C: ["page-1.pdf", PREVIOUS_CACHE], A: ["page-1.pdf"]})
-    stray = _paper(root / "papers" / "not-a-paper", A, None, {B: ["page-1.pdf"]})
-    return unfinished, finished, stray
-
-
-def test_cleanup_removes_leftover_runs_of_every_paper(tmp_path):
-    root = tmp_path / "library"
-    unfinished, finished, stray = _library_with_leftovers(root)
-    remove_unused_translation_runs(tmp_path / "missing")  # No library yet: nothing to do.
-    remove_unused_translation_runs(root)
-    assert _contents(unfinished) == {f"{A}/page-1.pdf"}
-    # Only orphan runs go at startup; a complete run is tidied by the paper's next translation.
-    assert _contents(finished) == {f"{C}/page-1.pdf", f"{C}/{PREVIOUS_CACHE}"}
-    assert _contents(stray) == {f"{B}/page-1.pdf"}
-
-
-def test_startup_leaves_a_library_that_holds_files_untouched(tmp_path, monkeypatch):
-    # The sidecar's startup cleanup runs only on a root without any legacy input (sidecar.app.remove_unused_translation_runs,
-    # read_native_startup_presence): an old library is recovered or migrated first, never written by startup.
-    root = tmp_path / "library"
-    leftovers = _library_with_leftovers(root)
-    before = [_contents(folder) for folder in leftovers]
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(root))
-    with TestClient(app):
-        pass
-    assert [_contents(folder) for folder in leftovers] == before
-    assert before[0] == {f"{A}/page-1.pdf", f"{B}/page-1.pdf"}
-
-
-def test_startup_cleanup_failure_does_not_stop_the_sidecar(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "library"))
-    with patch("papeer.translation.translation_preview.remove_unused_translation_runs",
-               side_effect=RuntimeError("unexpected")):
-        with TestClient(app) as client:
-            assert client.get("/health").status_code == 200
-    assert "unexpected" in capsys.readouterr().err
 
 
 def _three_page_paper(tmp_path):

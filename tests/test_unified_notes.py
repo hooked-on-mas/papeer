@@ -70,23 +70,6 @@ def test_capture_image_survives_detach_and_owner_deletion(lib):
     assert (lib.folder(row['id']) / 'media' / (owner + '-capture.png')).read_bytes() == b'image'
 
 
-def test_api_revision_checks_and_body_search(lib, monkeypatch):
-    from fastapi.testclient import TestClient
-    from papeer.core.library_search import library_search
-    from sidecar.app import app
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(lib.root))
-    monkeypatch.setenv('PAPEER_DEV_NO_AUTH', '1')
-    with TestClient(app) as client:
-        created = client.post('/api/notes', json={'kind': 'markdown', 'title': 'API', 'content': 'uniquelysearchable'}).json()
-        assert created['id'] in {item['id'] for item in client.get('/api/notes').json()}
-        path = '/api/notes/' + created['id']
-        assert client.patch(path, json={'revision': created['revision'], 'content': 'changed'}).status_code == 200
-        assert client.patch(path, json={'revision': created['revision'], 'content': 'lost'}).status_code == 409
-        assert client.delete(path, params={'revision': created['revision']}).status_code == 409
-    row = notes.create(lib, 'Search', content='uniquelysearchable')
-    assert row['id'] in {hit['paper_id'] for hit in library_search(lib, 'uniquelysearchable')['results']}
-
-
 def test_web_replay_is_idempotent_and_conflicts_preserve_text(lib):
     row = notes.create(lib, 'Shared', content='Base')
     base = cloud_notes.record(lib, row['id'])

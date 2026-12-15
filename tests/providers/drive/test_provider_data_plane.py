@@ -23,7 +23,6 @@ def context(google_http, monkeypatch, tmp_path):  # noqa: F811 - imported pytest
     http = google_http
     monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'isolated-library'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-owner-token')
-    monkeypatch.setattr(deps, 'get_library', lambda: pytest.fail('legacy library opened'))
     plan = json.loads((Path(__file__).parents[2] / 'fixtures/synthetic-provider-owner-plan.json').read_text('utf8'))['plans']['join']
     host, principal = connected()
     registry = NativeAuthority(); authorization = 'Bearer synthetic-owner-token'; lease = registry.provision(authorization)

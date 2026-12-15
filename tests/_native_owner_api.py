@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import sqlite3
 
-import pytest
 from fastapi.testclient import TestClient
 
 from native_core_test_authority import core_repository, provision_for_core_test
@@ -58,7 +57,6 @@ def owner_api(tmp_path, monkeypatch, library_id, epoch, seed=None, data_dir=None
     monkeypatch.setenv('PAPEER_DATA_DIR', str(data_dir))
     monkeypatch.setattr(paths, 'device_directory', lambda: tmp_path / 'owner-device')
     monkeypatch.setattr(deps, 'get_auth_token', lambda: TOKEN)
-    monkeypatch.setattr(deps, 'get_library', lambda: pytest.fail('legacy library opened'))
     authority.revoke_all()
     path = deps.get_canonical_storage_path(); path.parent.mkdir(parents=True, exist_ok=True)
     account = provision_local_grant(path)['namespaceId']

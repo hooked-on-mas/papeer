@@ -22,18 +22,13 @@ from papeer.core import ocr
 from papeer.core import ai_ocr
 from papeer.core.ai_ocr import AiOcrEngine, batches, ink_rows, lines_for
 from papeer.core.config import Settings
-from papeer.core.paths import PaperFiles
-from papeer.core.storage import Library
 from papeer.layout import ocr_engines
-from papeer.layout.math_layout import LAYOUT_VERSION
 from papeer.layout.ocr_engines import (OcrError, OcrLine, OcrOptions, OcrWord, VisionEngine, WindowsOcrEngine,
                                        download_tessdata)
-from papeer.core.search_index import SearchIndex
 from papeer.pdf import pdf_ocr
 from papeer.pdf.pdf_engine import PDF_LOCK, OcrRun, extract_pdf
 from papeer.pdf.pdf_ocr import OcrPage
 from papeer.providers import Cancelled, ProviderBackend, ProviderSpec, create_provider
-from sidecar import deps
 from sidecar.app import app
 from sidecar.deps import job_manager
 
@@ -172,57 +167,6 @@ def _wait(job_id: str):
     raise AssertionError("job did not finish")
 
 
-def test_the_download_job_reports_its_progress_and_why_it_failed(client, monkeypatch):
-    client, root = client
-    content = b"language data " * 20_000
-    _fake_data(monkeypatch, content)
-    answers = {"body": content}
-    monkeypatch.setattr(ocr_engines.urllib.request, "urlopen", lambda url, timeout: _Response(answers["body"]))
-    messages = []
-    original = job_manager.broadcast
-    monkeypatch.setattr(job_manager, "broadcast", lambda event: messages.append(getattr(event, "message", "")) or original(event))
-
-    job = _wait(client.post("/api/ocr/language-data", json={"langs": ["en"]}).json()["job_id"])
-    assert job.status == "succeeded" and job.result.installed == ["en"]
-    assert (root / "tessdata" / "eng.traineddata").read_bytes() == content
-    assert any(message.startswith("英語の言語データをダウンロードしています") and "KB" in message for message in messages)
-    assert client.get("/api/ocr").json()["language_data"][0]["installed"]
-
-    (root / "tessdata" / "eng.traineddata").unlink()
-    answers["body"] = b"something else" * 20_000
-    job = _wait(client.post("/api/ocr/language-data", json={"langs": ["en"]}).json()["job_id"])
-    assert job.status == "failed" and "SHA-256" in job.error
-    assert not (root / "tessdata" / "eng.traineddata").exists()
-    assert client.post("/api/ocr/language-data", json={"langs": []}).status_code == 422
-
-
-def test_settings_route_saves_and_status_tells_whether_the_ai_can_read_images(client, engine):
-    client, _ = client
-    assert client.put("/api/ocr/settings", json={"mode": "off", "engine": "tesseract", "lang": "en"}).json() == {
-        "mode": "off", "engine": "tesseract", "lang": "en"}
-    assert client.put("/api/ocr/settings", json={"mode": "never", "engine": "auto", "lang": "auto"}).status_code == 422
-    for provider in ("claude", "codex", "api"):
-        Settings(provider=provider).save(deps.get_data_dir())
-        assert client.get("/api/ocr").json()["ai"]["available"], provider
-
-
-@pytest.mark.parametrize("provider", ["antigravity", "gemini"])
-def test_retired_connection_keeps_local_ocr_status_and_explains_migration(client, engine, monkeypatch, provider):
-    client, _ = client
-    Settings(provider=provider).save(deps.get_data_dir())
-    monkeypatch.setattr(deps, "provider_for", lambda *args, **kwargs: pytest.fail("Retired AI must not be constructed"))
-    response = client.get("/api/ocr")
-    assert response.status_code == 200
-    status = response.json()
-    assert status["settings"] == ocr.DEFAULT_SETTINGS
-    assert status["readable"] == {"en": ["tesseract"], "ja": ["tesseract"]}
-    # Loading old settings already normalizes the Gemini alias to Antigravity.
-    assert not status["ai"]["available"] and status["ai"]["provider"] == "antigravity"
-    assert "提供を終了" in status["ai"]["reason"] and "設定のAI接続" in status["ai"]["reason"]
-    assert deps.get_settings().provider == "antigravity"
-    assert client.put("/api/ocr/settings", json={"mode": "off", "engine": "tesseract", "lang": "en"}).status_code == 200
-
-
 # ---------------------------------------------------------------- readings and extraction
 
 def test_a_page_read_once_is_built_again_from_its_reading_without_any_engine(engine, tmp_path):
@@ -254,78 +198,6 @@ def test_a_cancelled_reading_stops_between_regions(engine, tmp_path):
     with pytest.raises(Cancelled):
         extract_pdf(scan_pdf(tmp_path), run=ocr.ocr_run(OcrOptions(enabled=True, engine="tesseract", lang="en"), cancel))
     assert engine.calls == 0
-
-
-def test_a_scanned_pdf_is_added_and_read_by_the_job_and_kept_through_a_new_layout_version(client, engine):
-    client, root = client
-    source = scan_pdf(root, pages=2)
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(source)]}).json()["job_id"])
-    assert job.status == "succeeded"
-    paper_id = job.result.paper_ids[0]
-    # "ask" (the default): nothing read while adding; the frontend offers it.
-    assert job.result.needs_ocr == [paper_id] and engine.calls == 0
-    reading = client.get(f"/api/papers/{paper_id}/reading").json()
-    assert reading["ocr_pages"] == [{"page": 1, "reason": "image"}] and reading["ocr_applied"] == []
-
-    assert client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "local", "pages": [9]}).status_code == 400
-    job = _wait(client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "local", "pages": None}).json()["job_id"])
-    assert job.status == "succeeded", job.error
-    assert job.result.read_pages == [1] and job.result.ocr_pages == [] and 1 in job.result.changed_pages
-    assert job.result.retranslate_pages == [] and job.result.usage is None
-    reading = client.get(f"/api/papers/{paper_id}/reading").json()
-    assert reading["ocr_pages"] == [] and reading["ocr_applied"][0]["engine"] == "tesseract"
-    assert 1 in reading["translation_required_pages"]
-    lib = Library(root / "library")
-    files = PaperFiles(lib.folder(paper_id))
-    assert set(json.loads(files.ocr_text.read_text("utf-8"))["pages"]) == {"1"}
-    assert "stand-in engine" in lib.page_text(paper_id, 1)
-
-    # A new LAYOUT_VERSION extracts the paper again inside a request: no engine runs, the reading is used.
-    calls = engine.calls
-    document = json.loads(files.document_json.read_text("utf-8"))
-    files.document_json.write_text(json.dumps({**document, "layout_version": LAYOUT_VERSION - 1}), "utf-8")
-    refreshed = lib.document(paper_id)
-    assert engine.calls == calls
-    assert refreshed["layout_version"] == LAYOUT_VERSION and refreshed["ocr_applied"] == document["ocr_applied"]
-    assert refreshed["pages"][0]["text"] == document["pages"][0]["text"]
-
-
-def test_the_pages_whose_translation_is_made_again_are_told(client, engine):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root, pages=2))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    _wait(client.post(f"/api/papers/{paper_id}/ocr", json={}).json()["job_id"])
-    lib = Library(root / "library")
-    files = PaperFiles(lib.folder(paper_id))
-    files.translation_cache.write_text(json.dumps({"completed_pages": {"1": {}, "2": {}}}), "utf-8")
-    engine.text = "Other words the engine reads now"
-    job = _wait(client.post(f"/api/papers/{paper_id}/ocr", json={"pages": [1]}).json()["job_id"])
-    assert job.result.read_pages == [1] and job.result.changed_pages == [1] and job.result.retranslate_pages == [1]
-
-
-def test_reading_a_paper_can_be_cancelled_and_leaves_it_as_it_was(client, engine):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    engine.release = threading.Event()
-    job_id = client.post(f"/api/papers/{paper_id}/ocr", json={}).json()["job_id"]
-    assert engine.entered.wait(30)
-    assert client.post(f"/api/jobs/{job_id}/cancel").status_code == 200
-    engine.release.set()
-    job = _wait(job_id)
-    assert job.status == "cancelled"
-    reading = client.get(f"/api/papers/{paper_id}/reading").json()
-    assert reading["ocr_pages"] == [{"page": 1, "reason": "image"}] and reading["ocr_applied"] == []
-
-
-def test_added_papers_are_read_at_once_with_the_auto_setting(client, engine):
-    client, root = client
-    ocr.save_ocr_settings("auto", "auto", "en")
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root))]}).json()["job_id"])
-    assert job.status == "succeeded" and job.result.needs_ocr == []
-    lib = Library(root / "library")
-    assert lib.document(job.result.paper_ids[0])["ocr_applied"][0]["page"] == 1
-    assert PaperFiles(lib.folder(job.result.paper_ids[0])).ocr_text.is_file()
 
 
 # ---------------------------------------------------------------- the AI
@@ -375,36 +247,6 @@ def test_the_ai_engine_reads_every_region_of_a_page_in_one_request():
     provider._generate_images = lambda instruction, images, schema: json.dumps({"texts": ["only one"]})
     with pytest.raises(OcrError, match="数"):
         engine.recognize_many(images, "en")
-
-
-def test_a_page_is_read_again_by_the_ai_and_its_usage_reported(client, engine, monkeypatch):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root, pages=2))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    provider = ImageReader()
-    monkeypatch.setattr(deps, "provider_for", lambda settings=None, cancel=None, api_key=None: provider)
-    assert client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "ai", "pages": None}).status_code == 400
-    assert client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "ai", "pages": [1, 2]}).status_code == 400
-    calls = engine.calls
-    job = _wait(client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "ai", "pages": [1]}).json()["job_id"])
-    assert job.status == "succeeded", job.error
-    assert engine.calls == calls and len(provider.images) == 1  # One request for the page, no local engine.
-    assert job.result.read_pages == [1] and job.result.usage.calls == 1 and job.result.usage.input_tokens == 100
-    lib = Library(root / "library")
-    assert lib.document(paper_id)["ocr_applied"][0]["engine"] == "ai"
-    assert "Read by the model" in lib.page_text(paper_id, 1)
-
-
-@pytest.mark.parametrize("provider", ["antigravity", "gemini"])
-def test_a_retired_connection_is_refused_before_anything_is_sent(client, engine, monkeypatch, provider):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root))]}).json()["job_id"])
-    Settings(provider=provider).save(deps.get_data_dir())
-    monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: pytest.fail("Retired AI must not launch"))
-    calls = engine.calls
-    answer = client.post(f"/api/papers/{job.result.paper_ids[0]}/ocr", json={"engine": "ai", "pages": [1]})
-    assert answer.status_code == 400 and "提供を終了" in answer.json()["detail"]
-    assert engine.calls == calls
 
 
 def test_the_cli_connections_get_the_images_and_keep_their_tools_off(tmp_path):
@@ -549,43 +391,6 @@ def test_reading_a_page_holds_no_pdf_lock(engine, tmp_path):
     assert document["ocr_applied"] and held and not any(held)
 
 
-def test_a_new_layout_version_keeps_every_saved_reading(client, engine):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    _wait(client.post(f"/api/papers/{paper_id}/ocr", json={}).json()["job_id"])
-    lib = Library(root / "library")
-    folder = lib.folder(paper_id)
-    readings = {**ocr.load_readings(folder), "9": {"version": 1, "note": "a page the new code no longer flags"}}
-    ocr.save_readings(folder, readings)
-    files = PaperFiles(folder)
-    document = json.loads(files.document_json.read_text("utf-8"))
-    files.document_json.write_text(json.dumps({**document, "layout_version": LAYOUT_VERSION - 1}), "utf-8")
-    lib.document(paper_id)
-    assert ocr.load_readings(folder) == readings
-    ocr.save_readings(folder, {})
-    assert not files.ocr_text.exists()
-
-
-def test_the_search_index_takes_in_pages_read_on_another_pc(client, engine):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root, pages=2))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    lib = Library(root / "library")
-    index = SearchIndex(lib.root)
-    index.refresh(lib)
-    with index.reader() as reader:
-        assert not reader.counts("stand-in").get(paper_id)
-    # Another PC read the page: the synced library brings the page texts and ocr-text.json, and this PC's
-    # index is not told (no forget_pages here).
-    run = ocr.ocr_run(OcrOptions(enabled=True, engine="tesseract", lang="en"))
-    document = extract_pdf(PaperFiles(lib.folder(paper_id)).original_pdf, run=run)
-    lib.replace_extraction(paper_id, document, run.readings)
-    index.refresh(lib)
-    with index.reader() as reader:
-        assert reader.counts("stand-in").get(paper_id)
-
-
 def test_images_go_in_batches_small_enough_to_send():
     assert batches([]) == []
     assert batches([1] * 45) == [(0, 20), (20, 40), (40, 45)]
@@ -598,19 +403,3 @@ def test_images_go_in_batches_small_enough_to_send():
     assert len(found) == 25 and [len(images) for images in provider.images] == [20, 5]
     image = Image.new("L", (5000, 100), 255)
     assert max(Image.open(io.BytesIO(ai_ocr._png(image))).size) == ai_ocr.MAX_SIDE
-
-
-def test_a_failure_of_the_ai_connection_ends_the_job_as_it_is_and_leaves_the_paper(client, engine, monkeypatch):
-    client, root = client
-    job = _wait(client.post("/api/papers/import", json={"paths": [str(scan_pdf(root))]}).json()["job_id"])
-    paper_id = job.result.paper_ids[0]
-    provider = ImageReader()
-
-    def out_of_plan(instruction, images, schema):
-        raise RuntimeError("Claude Code接続に失敗しました。ログイン状態・利用枠を確認してください。\nYou have hit your usage limit")
-
-    provider._generate_images = out_of_plan
-    monkeypatch.setattr(deps, "provider_for", lambda settings=None, cancel=None, api_key=None: provider)
-    job = _wait(client.post(f"/api/papers/{paper_id}/ocr", json={"engine": "ai", "pages": [1]}).json()["job_id"])
-    assert job.status == "failed" and job.error.startswith("Claude Code接続に失敗しました") and "usage limit" in job.error
-    assert client.get(f"/api/papers/{paper_id}/reading").json()["ocr_pages"] == [{"page": 1, "reason": "image"}]

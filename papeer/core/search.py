@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from papeer.core.paths import PaperFiles
-from papeer.core.service import cached_page_texts
+from papeer.core.reading_state import cached_page_texts
 from papeer.core.storage import Library
 
 MAX_RESULTS = 200

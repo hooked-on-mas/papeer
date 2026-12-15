@@ -1,10 +1,9 @@
 import json
 
 import pymupdf as fitz
-from fastapi.testclient import TestClient
 
+from papeer.core.reading_state import reading_state
 from papeer.core.storage import Library
-from sidecar.app import app
 from papeer.core.translation_review import required_translation_pages
 from papeer.layout.reference_layout import reference_evidence
 
@@ -25,10 +24,7 @@ def test_review_only_requires_pages_with_translatable_content(tmp_path, monkeypa
     root = tmp_path / "library"
     lib = Library(root)
     paper_id, _ = lib.import_pdf(source)
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    with TestClient(app) as client:
-        reading = client.get(f"/api/papers/{paper_id}/reading").json()
+    reading = reading_state(lib, paper_id)
     assert reading["translation_required_pages"] == [1, 4]
     assert reading["completed_pages"] == []
     assert reading["empty_pages"] == []

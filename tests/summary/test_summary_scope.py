@@ -2,16 +2,16 @@
 import threading
 
 from _summary_responses import clean_summary_response
+import hashlib
 import time
 
 from fastapi.testclient import TestClient
 import pymupdf as fitz
 import pytest
 
+from papeer.core.ai_cache import CachedPaper
 from papeer.core.config import Settings
-from papeer.core.paths import PaperFiles
 from papeer.core.service import PaperService
-from papeer.core.storage import Library
 from papeer.core.summary.scope import page_ranges, summary_plan, validate_summary_pages
 from sidecar import deps
 from sidecar.app import app
@@ -41,16 +41,19 @@ def summary_env(tmp_path, monkeypatch):
             page.insert_text((50, 200), f"Figure {number}: Architecture of method {number}.")
         pdf.set_toc([[1, "Introduction", 1], [1, "Methods", 3], [2, "Experiments", 5], [1, "Results", 9]])
         pdf.save(path)
-    lib = Library(tmp_path / "library")
-    identity, _ = lib.import_pdf(path)
+    content = path.read_bytes()
     provider = RecordingProvider()
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path))
+    data = tmp_path / "data"
+    monkeypatch.setenv("PAPEER_DATA_DIR", str(data))
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
     monkeypatch.setenv("PAPEER_TOKEN", "")
-    monkeypatch.setattr(deps, "get_library", lambda: lib)
     monkeypatch.setattr(deps, "get_settings", lambda: Settings())
     monkeypatch.setattr(deps, "provider_for", lambda *_: provider)
-    return TestClient(app), lib, identity, provider
+    paper = CachedPaper(data, hashlib.sha256(content).hexdigest())
+    client = TestClient(app)
+    source = f"/api/ai/sources/{paper.sha256}"
+    assert client.put(source, content=content).status_code == 200
+    return client, paper, source, provider
 
 
 @pytest.mark.parametrize("count,requires_choice", [(29, False), (30, True), (186, True)])
@@ -69,8 +72,8 @@ def test_threshold_and_explicit_choice(count, requires_choice):
 
 
 def test_plan_reads_chapters_locally_and_respects_nesting(summary_env, monkeypatch):
-    client, lib, identity, provider = summary_env
-    native_plan = summary_plan(lib, identity)
+    _, paper, _, provider = summary_env
+    native_plan = summary_plan(paper, paper.paper_id)
     assert [chapter["title"] for chapter in native_plan["chapters"]] == ["Introduction", "Methods", "Experiments", "Results"]
     assert native_plan["chapters"][-1]["end_page"] == 30
     # Use top-of-page bookmarks here so exact intervals are independent of set_toc's default y.
@@ -81,9 +84,7 @@ def test_plan_reads_chapters_locally_and_respects_nesting(summary_env, monkeypat
         {"title": "Experiments", "depth": 1, "page": 5},
         {"title": "Results", "depth": 0, "page": 9},
     ])
-    response = client.get(f"/api/papers/{identity}/summary-plan")
-    assert response.status_code == 200
-    plan = response.json()
+    plan = summary_plan(paper, paper.paper_id)
     assert plan["requires_selection"] is True and plan["page_count"] == 30
     assert [(c["start_page"], c["end_page"]) for c in plan["chapters"]] == [(1, 2), (3, 8), (5, 8), (9, 30)]
     assert not provider.calls
@@ -92,26 +93,26 @@ def test_plan_reads_chapters_locally_and_respects_nesting(summary_env, monkeypat
         {"title": "B", "depth": 0, "page": 4, "anchor_y": 0.5},
         {"title": "C", "depth": 0, "page": 4, "anchor_y": 0.8},
     ])
-    assert [(c["start_page"], c["end_page"]) for c in summary_plan(lib, identity)["chapters"]] == [(2, 4), (4, 4), (4, 30)]
+    assert [(c["start_page"], c["end_page"]) for c in summary_plan(paper, paper.paper_id)["chapters"]] == [(2, 4), (4, 4), (4, 30)]
     monkeypatch.setattr("papeer.core.summary.scope.original_outline", lambda _: None)
-    assert summary_plan(lib, identity)["chapters"] == []
+    assert summary_plan(paper, paper.paper_id)["chapters"] == []
 
 
 def test_implicit_full_summary_is_rejected_before_job_or_provider(summary_env, monkeypatch):
-    client, lib, identity, provider = summary_env
+    client, paper, source, provider = summary_env
     def forbidden(*_args, **_kwargs):
         pytest.fail("no job or provider should be created before choosing a scope")
     monkeypatch.setattr(deps, "submit_job", forbidden)
     monkeypatch.setattr(deps, "provider_for", forbidden)
-    for body in [None, {}, {"full_document": False}]:
-        response = client.post(f"/api/papers/{identity}/article", **({"json": body} if body is not None else {}))
+    for body in [{}, {"full_document": False}]:
+        response = client.post(f"{source}/summary", json=body)
         assert response.status_code == 400
         assert response.json()["code"] == "summary_scope_required"
     for body in [{"pages": ""}, {"pages": "31"}, {"pages": "3-1"}, {"pages": "1", "full_document": True}]:
-        assert client.post(f"/api/papers/{identity}/article", json=body).status_code == 400
+        assert client.post(f"{source}/summary", json=body).status_code == 400
     with pytest.raises(ValueError, match="対象を選択"):
-        PaperService(lib, provider, threading.Event()).article(identity)
-    assert not provider.calls and not PaperFiles(lib.folder(identity)).media.exists()
+        PaperService(paper, provider, threading.Event()).article(paper.paper_id)
+    assert not provider.calls and not paper.files.media.exists()
 
 
 def wait_for_job(job_id):
@@ -126,12 +127,13 @@ def wait_for_job(job_id):
 
 
 def test_selected_pages_exclude_other_text_and_figures_and_preserve_source_numbers(summary_env):
-    client, lib, identity, provider = summary_env
-    response = client.post(f"/api/papers/{identity}/article", json={"pages": "3-4, 7"})
+    client, paper, source, provider = summary_env
+    identity = paper.paper_id
+    response = client.post(f"{source}/summary", json={"pages": "3-4, 7"})
     assert response.status_code == 200
     wait_for_job(response.json()["job_id"])
     assert len(provider.calls) == 2
-    image_ids = {block["page"]: block["id"] for block in lib.document(identity)["blocks"]
+    image_ids = {block["page"]: block["id"] for block in paper.document()["blocks"]
                  if block.get("kind") == "figure"}
     for _, data in provider.calls:
         for page in [3, 4, 7]:
@@ -142,18 +144,18 @@ def test_selected_pages_exclude_other_text_and_figures_and_preserve_source_numbe
             assert f"UNIQUE_PAGE_{page:03d}" not in data
             assert f"media/{image_ids[page]}.png" not in data
     assert "partial-document summary" in provider.calls[-1][0]
-    article = PaperFiles(lib.folder(identity)).article_md.read_text("utf-8")
+    article = paper.files.article_md.read_text("utf-8")
     assert article.startswith("> サマリー対象：PDF p.3-4, 7（全30ページ中3ページ）")
     assert f"papeer://{identity}/7" in article
-    assert len(PaperFiles(lib.folder(identity)).summary_images()) == 3
+    assert len(paper.files.summary_images()) == 3
     assert page_ranges({1, 2, 4, 7, 8, 9}) == "1-2, 4, 7-9"
 
 
 def test_explicit_full_document_is_allowed(summary_env):
-    client, lib, identity, provider = summary_env
-    response = client.post(f"/api/papers/{identity}/article", json={"full_document": True})
+    client, paper, source, provider = summary_env
+    response = client.post(f"{source}/summary", json={"full_document": True})
     assert response.status_code == 200
     wait_for_job(response.json()["job_id"])
     assert "UNIQUE_PAGE_001" in provider.calls[0][1]
     assert "UNIQUE_PAGE_030" in provider.calls[-1][1]
-    assert not PaperFiles(lib.folder(identity)).article_md.read_text("utf-8").startswith("> サマリー対象")
+    assert not paper.files.article_md.read_text("utf-8").startswith("> サマリー対象")

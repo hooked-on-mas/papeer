@@ -1,6 +1,5 @@
 """Background metadata work requires a saved opt-in; all AI and network calls are stand-ins."""
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import time
 
@@ -108,60 +107,6 @@ def test_information_lookup_uses_the_selected_connection_and_its_model(tmp_path)
     assert (loaded.provider, loaded.model, loaded.reasoning_effort) == ("codex", "translation-model", "high")
     assert loaded.updated({"paper_metadata_model": ""}).for_paper_metadata().model == "local-default"
     assert loaded.updated({"paper_metadata_provider": "", "paper_metadata_model": ""}).for_paper_metadata().model == "translation-model"
-
-
-def test_import_uses_local_openai_compatible_api_only_for_opted_in_metadata(tmp_path, monkeypatch):
-    """Use the real registry/HTTP backend, with an Ollama-shaped server and no external AI calls."""
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr(deps, "_runtime_api_key", "")
-    for key in ("PAPEER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(metadata, "lookup_records", lambda known: [])
-    requests = []
-
-    class LocalAPI(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802
-            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            requests.append((self.path, payload, self.headers.get("Authorization")))
-            content = Provider().generate("", "", {})
-            body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), LocalAPI)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-    try:
-        with TestClient(app) as client:
-            assert client.put("/api/settings", json={"provider": "codex", "model": "translation-model",
-                "paper_metadata_provider": "api", "paper_metadata_model": "qwen3:8b", "api_key": "",
-                "provider_options": {"api": {"base_url": f"http://127.0.0.1:{server.server_port}/v1"}}}).status_code == 200
-            first = wait_import(client, source_pdf(tmp_path / "off.pdf"))
-            assert first.status == "succeeded" and requests == []
-            assert client.put("/api/settings", json={"paper_metadata_ai_enabled": True}).status_code == 200
-            job = wait_import(client, source_pdf(tmp_path / "on.pdf"))
-            assert job.status == "succeeded" and not job.result.metadata_failures
-            [(path, payload, authorization)] = requests
-            assert path == "/v1/chat/completions" and payload["model"] == "qwen3:8b" and authorization is None
-            assert "reasoning_effort" not in payload
-            assert set(payload["response_format"]["json_schema"]["schema"]["properties"]) == set(metadata.FIELDS)
-            paper = client.get(f"/api/papers/{job.result.paper_ids[0]}").json()
-            assert (paper["first_author"], paper["publication_year"]) == ("Jane Smith", "2024")
-            saved = client.get("/api/settings").json()
-            assert (saved["provider"], saved["model"], saved["paper_metadata_provider"]) == ("codex", "translation-model", "api")
-            assert client.put("/api/settings", json={"paper_metadata_provider": "unknown"}).status_code == 400
-            assert client.get("/api/settings").json()["paper_metadata_provider"] == "api"
-    finally:
-        server.shutdown()
-        worker.join(timeout=2)
-        server.server_close()
 
 
 @pytest.mark.parametrize("model", ["--config=x", "-c", "two models", "bad\nmodel", None])
@@ -298,39 +243,6 @@ def wait_import(client, path):
     pytest.fail("Import did not finish")
 
 
-def test_api_opt_in_gates_import_and_duplicate_imports_do_not_call_ai(tmp_path, monkeypatch):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    provider = Provider()
-    calls = []
-    def factory(settings, *args, **kwargs):
-        calls.append(settings.model)
-        return provider
-    monkeypatch.setattr(deps, "provider_for", factory)
-    monkeypatch.setattr(metadata, "lookup_records", lambda known: [metadata._crossref_record(crossref())])
-    with TestClient(app) as client:
-        assert client.get("/api/settings").json()["paper_metadata_ai_enabled"] is False
-        first = wait_import(client, source_pdf(tmp_path / "first.pdf"))
-        assert first.status == "succeeded" and not calls
-        assert client.put("/api/settings", json={"paper_metadata_ai_enabled": "true"}).status_code == 422
-        assert client.put("/api/settings", json={"paper_metadata_ai_enabled": True,
-                                                "model": "translation-model", "paper_metadata_model": "lookup-model"}).status_code == 200
-        assert client.put("/api/settings", json={"translation_concurrency": 2}).status_code == 200
-        assert client.get("/api/settings").json()["paper_metadata_ai_enabled"] is True
-        assert client.get("/api/settings").json()["paper_metadata_model"] == "lookup-model"
-        second = wait_import(client, source_pdf(tmp_path / "second.pdf"))
-        assert second.status == "succeeded" and len(calls) == 1
-        assert calls == ["lookup-model"]
-        assert client.get("/api/settings").json()["model"] == "translation-model"
-        paper = client.get(f"/api/papers/{second.result.paper_ids[0]}").json()
-        assert paper["first_author"] == "Jane Smith" and paper["doi"] == "10.1000/control"
-        duplicate = wait_import(client, tmp_path / "second.pdf")
-        assert duplicate.status == "succeeded" and duplicate.result.added == 0 and len(calls) == 1
-        assert client.put("/api/settings", json={"paper_metadata_ai_enabled": False}).status_code == 200
-        third = wait_import(client, source_pdf(tmp_path / "third.pdf"))
-        assert third.status == "succeeded" and len(calls) == 1
-
-
 def test_information_model_api_rejects_unsafe_names_and_clears_the_override(tmp_path, monkeypatch):
     monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
@@ -343,16 +255,3 @@ def test_information_model_api_rejects_unsafe_names_and_clears_the_override(tmp_
         saved = client.get("/api/settings").json()
         assert saved["paper_metadata_model"] == "" and saved["model"] == "translation-model"
         assert saved["paper_metadata_ai_enabled"] is False
-
-
-def test_failed_ai_metadata_lookup_does_not_fail_pdf_import(tmp_path, monkeypatch):
-    root = tmp_path / "data"
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    Settings(paper_metadata_ai_enabled=True).save(root)
-    monkeypatch.setattr(deps, "provider_for", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("AI offline")))
-    with TestClient(app) as client:
-        job = wait_import(client, source_pdf(tmp_path / "source.pdf"))
-        assert job.status == "succeeded" and job.result.added == 1
-        assert len(job.result.metadata_failures) == 1
-        assert client.get(f"/api/papers/{job.result.paper_ids[0]}").status_code == 200

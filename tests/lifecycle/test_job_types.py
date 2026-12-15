@@ -14,25 +14,13 @@ from sidecar import deps
 from sidecar.lifecycle import jobs
 from sidecar.app import app
 from sidecar.lifecycle.job_types import (
-    RESULT_TYPES, ArticleResult, BackupResult, ImportResult, JobKind, ServerEvent,
-    TranslateResult, job_result,
+    RESULT_TYPES, ArticleResult, JobKind, ServerEvent, TranslateResult, job_result,
 )
 from sidecar.lifecycle.jobs import JobManager
 
 
 def test_every_job_kind_has_a_result_model():
     assert set(RESULT_TYPES) == set(JobKind)
-
-
-def test_the_domain_jobs_have_results_of_their_shape():
-    assert job_result(JobKind.GLOSSARY_SELECT, {"domains": ["電池"], "new_domain": None}).model_dump() == {
-        "domains": ["電池"], "new_domain": None}
-    split = {"moved": 3, "domains": [{"name": "電池", "count": 5}]}
-    assert job_result(JobKind.GLOSSARY_SPLIT, split).model_dump() == {**split, "terms": None, "original": None}
-    preview = {**split, "terms": [{"source": "cell", "target": "セル", "domain": "電池"}], "original": []}
-    assert job_result(JobKind.GLOSSARY_SPLIT, preview).model_dump() == preview
-    with pytest.raises(ValueError):
-        job_result(JobKind.GLOSSARY_SPLIT, {"moved": 3})
 
 
 @pytest.fixture
@@ -53,8 +41,8 @@ def _run(manager: JobManager, kind: str, result, paper_id: str | None = None):
 
 
 def test_a_result_becomes_its_kinds_model(manager):
-    job = _run(manager, "import", {"paper_ids": ["a" * 32], "added": 1})
-    assert job.status == "succeeded" and job.result == ImportResult(paper_ids=["a" * 32], added=1)
+    job = _run(manager, "article", {"content": "本文", "usage": None}, paper_id="a")
+    assert job.status == "succeeded" and job.result == ArticleResult(content="本文", usage=None)
     assert _run(manager, "check", "応答を受信しました").result == "応答を受信しました"
     # A translation report keeps the fields the model does not name.
     report = {"pages": 2, "requested_pages": [1], "selected_pages": [1], "already_translated_pages": [],
@@ -86,7 +74,7 @@ def test_the_reports_a_translation_really_gives_are_translate_results(tmp_path):
 
 def test_a_result_of_another_shape_fails_the_job_as_a_bug(manager, caplog):
     with caplog.at_level(logging.ERROR, logger="papeer.sidecar"):
-        job = _run(manager, "backup", {"destination": "x.zip"})
+        job = _run(manager, "article", {"destination": "x.zip"})
     assert job.status == "failed" and job.result is None
     assert job.error and job.error.startswith("予期しないエラーが発生しました（ValidationError）")
     assert caplog.records[-1].exc_info is not None
@@ -97,15 +85,14 @@ def test_finished_jobs_are_kept_for_a_while_and_told_by_their_id(manager, monkey
     client = TestClient(app)
     gate = threading.Event()
     running = manager.submit_job("translate", lambda *_: gate.wait(5) and None, paper_id="p")
-    # Adding PDFs may run beside a paper's job.
-    finished = [_run(manager, "import", {"paper_ids": [str(i)], "added": 1}) for i in range(4)]
+    # A connection check may run beside a paper's job.
+    finished = [_run(manager, "check", f"応答{i}") for i in range(4)]
     try:
         # Only the running ones in the list; a finished one by its id, with its result.
         assert [job["job_id"] for job in client.get("/api/jobs").json()] == [running.job_id]
         told = client.get(f"/api/jobs/{finished[-1].job_id}").json()
-        assert told["status"] == "succeeded" and not told["running"] and told["result"] == {
-            "paper_ids": ["3"], "added": 1, "added_ids": [], "needs_ocr": [], "metadata_failures": []}
-        assert told["kind"] == "import" and told["error"] is None
+        assert told["status"] == "succeeded" and not told["running"] and told["result"] == "応答3"
+        assert told["kind"] == "check" and told["error"] is None
         assert client.get(f"/api/jobs/{running.job_id}").json()["running"] is True
         # Beyond FINISHED_JOBS_KEPT the oldest is forgotten.
         assert client.get(f"/api/jobs/{finished[0].job_id}").status_code == 404
@@ -122,24 +109,24 @@ def test_finished_jobs_are_kept_for_a_while_and_told_by_their_id(manager, monkey
 def test_the_events_follow_their_models(manager, monkeypatch):
     events = []
     monkeypatch.setattr(manager, "broadcast", events.append)
-    job = manager.submit_job("backup", lambda cancel, progress, page_ready: (
-        progress("コピー 1/2"), page_ready(3), {"path": "b.zip"})[-1])
+    job = manager.submit_job("article", lambda cancel, progress, page_ready: (
+        progress("生成 1/2"), page_ready(3), {"content": "本文", "usage": None})[-1], paper_id="p")
     assert manager.wait_idle(5)
     sent = [event.model_dump(mode="json") for event in events]
     assert [event["type"] for event in sent] == ["job.started", "job.progress", "job.page_ready", "job.finished"]
-    assert sent[1] | {"message": None} == {"type": "job.progress", "job_id": job.job_id, "paper_id": None,
-                                            "kind": "backup", "message": None, "done": 1, "total": 2}
+    assert sent[1] | {"message": None} == {"type": "job.progress", "job_id": job.job_id, "paper_id": "p",
+                                            "kind": "article", "message": None, "done": 1, "total": 2}
     # job.finished is the job as GET /api/jobs/{job_id} tells it afterwards.
     assert sent[-1] == {"type": "job.finished", **job.model_dump(mode="json")}
-    assert sent[-1]["result"] == BackupResult(path="b.zip").model_dump()
+    assert sent[-1]["result"] == ArticleResult(content="本文", usage=None).model_dump()
     adapter = TypeAdapter(ServerEvent)
     assert [type(adapter.validate_python(event)) for event in sent] == [type(event) for event in events]
 
 
 def test_the_api_schema_has_the_results_and_the_events():
     schemas = app.openapi()["components"]["schemas"]
-    for name in ("JobInfo", "JobKind", "TranslateResult", "DriveSyncResult", "GlossaryDraftResult", "Usage",
-                 "ServerEvent", "JobFinishedEvent", "JobProgressEvent", "PaperChangedEvent", "ImportPagesEvent"):
+    for name in ("JobInfo", "JobKind", "TranslateResult", "ArticleResult", "Usage",
+                 "ServerEvent", "JobFinishedEvent", "JobProgressEvent", "JobPageReadyEvent"):
         assert name in schemas, name
     kinds = set(schemas["JobKind"]["enum"])
     assert kinds == {kind.value for kind in JobKind}

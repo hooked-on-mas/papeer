@@ -16,7 +16,6 @@ from _legacy_library import LATER_COLUMNS, LATER_TABLES, STAGES, legacy_backup, 
 from papeer import __version__
 from papeer.core import storage
 from papeer.core.drive_sync import fingerprint
-from papeer.core.errors import Conflict
 from papeer.core.reading_tools import create_backup, restore_backup
 from papeer.core.storage import SCHEMA_VERSION, Library, NewerSchemaError, database_version
 from papeer.core.translation_status import LEGACY_LABELS, TranslationStatus
@@ -442,21 +441,6 @@ def test_translation_states_stored_as_labels_become_codes(tmp_path, monkeypatch)
         "not_translated", "translating", "partial", "resumable", "incomplete", "translated",
         "translated", "not_translated"]
     assert {paper["status"] for paper in lib.papers()} <= set(TranslationStatus)
-
-
-def test_a_library_from_a_newer_papeer_is_refused(tmp_path, monkeypatch):
-    lib = Library(tmp_path / "library")
-    set_version(lib.root, SCHEMA_VERSION + 1)
-    before = dump(lib.root)
-    with pytest.raises(NewerSchemaError, match="新しいバージョンのPapeer"):
-        Library(lib.root)
-    assert dump(lib.root) == before
-    assert database_version(lib.root / "library.sqlite3") == SCHEMA_VERSION + 1
-    from sidecar import deps
-    monkeypatch.setattr(deps, "get_data_dir", lambda: lib.root)
-    with pytest.raises(Conflict) as error:
-        deps.get_library()
-    assert error.value.status_code == 409 and "Papeerを最新版に更新" in error.value.message
 
 
 def test_backup_records_the_schema_and_app_versions(tmp_path):

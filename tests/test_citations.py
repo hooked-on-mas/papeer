@@ -1,15 +1,12 @@
 """References stay grounded in bibliography text, even with uncertain or missing metadata."""
 import json
 
-from fastapi.testclient import TestClient
 import pymupdf
 
 from papeer.core.citations import citation_graph, extract_references
 from papeer.core.storage import Library
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_engine import extract_pdf
-from sidecar import deps
-from sidecar.app import app
 
 
 def document(*texts):
@@ -189,16 +186,3 @@ def test_missing_extraction_is_reported_without_breaking_other_papers(tmp_path):
     graph = citation_graph(lib)
     assert graph["references"][0]["source"] == source
     assert graph["warnings"][0]["paper_id"] == broken
-
-
-def test_api_schema_and_auth(tmp_path, monkeypatch):
-    lib = Library(tmp_path / "library")
-    add_paper(lib, 1, "Source", '[1] A. Smith, Research paper, 2020. doi:10.1234/abc.')
-    monkeypatch.setattr(deps, "get_library", lambda: lib)
-    monkeypatch.setenv("PAPEER_TOKEN", "test-token")
-    monkeypatch.delenv("PAPEER_DEV_NO_AUTH", raising=False)
-    client = TestClient(app)
-    assert client.get("/api/citations").status_code == 401
-    response = client.get("/api/citations", headers={"Authorization": "Bearer test-token"})
-    assert response.status_code == 200, response.text
-    assert response.json() == citation_graph(lib)

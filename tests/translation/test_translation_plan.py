@@ -113,23 +113,3 @@ class TranslationPlanTests(unittest.TestCase):
             plan = self.plan()
         self.assertTrue(plan["needs_ai"])
         self.assertEqual(plan["retranslated_pages"], [1, 2, 3])
-
-
-def test_route_reads_the_plan_without_starting_a_job():
-    from fastapi.testclient import TestClient
-    from sidecar.app import app
-    from sidecar.deps import job_manager
-    from test_sidecar_api import FIXTURE_PDF, _wait
-
-    with tempfile.TemporaryDirectory() as tmp_dir, patch.dict(
-            "os.environ", {"PAPEER_DATA_DIR": tmp_dir, "PAPEER_TOKEN": "", "PAPEER_DEV_NO_AUTH": "1"}):
-        client = TestClient(app)
-        _wait(client.post("/api/papers/import", json={"paths": [str(FIXTURE_PDF)]}).json()["job_id"])
-        paper_id = client.get("/api/papers").json()[0]["id"]
-        jobs = len(job_manager.get_jobs())
-        response = client.get(f"/api/papers/{paper_id}/translation-plan", params={"pages": "1", "model": "other"})
-        assert response.status_code == 200
-        plan = response.json()
-        assert plan["model"] == "other" and 1 in plan["selected_pages"] and plan["needs_ai"]
-        assert len(job_manager.get_jobs()) == jobs
-        assert client.get(f"/api/papers/{paper_id}/translation-plan", params={"pages": "0"}).status_code == 400

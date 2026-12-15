@@ -13,9 +13,7 @@ import pytest
 from papeer.core import cloud_drive, paths, storage_location as location
 from papeer.core.instance import LibraryLock
 from papeer.core.storage import Library, LibraryMissingError
-from sidecar import deps
 from sidecar.app import app
-from sidecar.lifecycle.jobs import JobManager
 
 
 @pytest.fixture
@@ -179,20 +177,6 @@ def test_oversized_location_setting_does_not_fall_back_to_empty_library(library)
     assert (library.root / "memo.md").read_text("utf-8") == "initial"
 
 
-def test_storage_api_authentication_selection_and_cancel(library, tmp_path, monkeypatch):
-    monkeypatch.setenv("PAPEER_TOKEN", "storage-test-token")
-    monkeypatch.setattr(deps, "job_manager", JobManager())
-    headers = {"Authorization": "Bearer storage-test-token"}
-    with TestClient(app) as client:
-        assert client.get("/api/storage").status_code == 401
-        assert client.put("/api/storage", json={"path": str(tmp_path / "new")}).status_code == 401
-        result = client.put("/api/storage", headers=headers, json={"path": str(tmp_path / "new")})
-        assert result.status_code == 200
-        assert result.json()["path"] == str(library.root)
-        assert result.json()["pending_path"] == str(tmp_path / "new")
-        assert client.delete("/api/storage/pending", headers=headers).json()["pending_path"] is None
-
-
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/api/drive"), ("POST", "/api/drive/folder"), ("PUT", "/api/drive"),
     ("GET", "/api/drive/check"), ("POST", "/api/drive/sync"), ("POST", "/api/drive/migrate"),
@@ -207,7 +191,6 @@ def test_folder_sync_is_no_longer_available(library, monkeypatch, method, path):
 def test_real_startup_preserves_pending_location_until_explicit_admission(library, tmp_path, occupied):
     """Canonical startup keeps both old roots/settings unchanged for deliberate P6 admission."""
     from papeer.core.instance import read_instance
-    from urllib.request import Request, urlopen
 
     root, target = library.root, tmp_path / "new-library"
     location.schedule(root, str(target))
@@ -237,13 +220,6 @@ def test_real_startup_preserves_pending_location_until_explicit_admission(librar
             time.sleep(0.05)
         assert info is not None, "sidecar did not advertise the selected library"
         assert info.data_dir == str(selected)
-        request = Request(f"http://127.0.0.1:{info.port}/api/storage",
-                          headers={"Authorization": "Bearer storage-startup-token"})
-        with urlopen(request, timeout=15) as response:
-            state = json.load(response)
-        assert state["path"] == str(selected)
-        assert state["error"] is None
-        assert state["pending_path"] == str(target)
         assert (setting.read_bytes(), setting.stat().st_mtime_ns) == setting_before
         assert bodies(root) == source_before
         assert bodies(target) == target_before

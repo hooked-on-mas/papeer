@@ -2,7 +2,6 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from uuid import uuid4
 
 from native_core_test_authority import core_repository
 from papeer.core.edit_storage import canonical_edit_connection, edit_storage_root
@@ -51,15 +50,7 @@ def test_default_native_api_does_not_depend_on_legacy_library_initialization(tmp
                            headers={key: value for key, value in api.headers.items() if key != "Authorization"}).status_code == 403
         monkeypatch.delenv("PAPEER_DEV_NO_AUTH")
         monkeypatch.setattr(deps, "get_auth_token", lambda: TOKEN)
-        # An old source appearing beside canonical storage stays untouched without blocking ordinary I/O (M4),
-        # while explicit raw backup remains available for deliberate recovery.
+        # An old source appearing beside canonical storage stays untouched without blocking ordinary I/O (M4).
         (source / "library.sqlite3").write_bytes(b"raw input")
-        assert client.post('/api/edits/legacy-startup/presence', json={}, headers={"Authorization": api.headers["Authorization"]}).json() == 'legacy-present'
         assert api.post("read", {"scope": scope, "targetId": FIXTURE["document"]["id"]}).status_code == 200
         assert (source / "library.sqlite3").read_bytes() == b"raw input"
-        auth = {"Authorization": api.headers["Authorization"]}
-        plan = client.post("/api/edits/legacy-backup/inventory", json={"id": str(uuid4()), "area": "canonical"}, headers=auth).json()
-        assert plan["manifest"]["entries"][0]["key"] == ["content.sqlite3"]
-        assert client.post("/api/edits/legacy-backup/capture", json={"plan": plan, "area": "canonical"}, headers=auth).json() == plan["manifest"]
-        assert client.post("/api/edits/legacy-backup/load", json={"id": plan["manifest"]["id"], "area": "legacy"}, headers=auth).json() is None
-        assert client.post("/api/edits/legacy-backup/inventory", json={"id": str(uuid4()), "area": "arbitrary-path"}, headers=auth).status_code == 422

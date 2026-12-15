@@ -76,7 +76,7 @@ def _remove(path: Path) -> None:
             pass
 
 
-def remove_unused_runs(folder: Path, tidy_complete: bool = True) -> None:
+def remove_unused_runs(folder: Path) -> None:
     """Delete the page previews under translation-pages/ that nothing shows any more.
 
     Only an unfinished translation shows pages from its run folder (see translated_page), and a
@@ -84,7 +84,6 @@ def remove_unused_runs(folder: Path, tidy_complete: bool = True) -> None:
     kept whole while it is unfinished (the reader and resuming need it); once it is complete the
     reader shows translated.pdf and only the translation cache the run replaced is kept. Runs the
     preview does not name are left over from a stopped, failed or crashed run and are removed.
-    With tidy_complete=False only those orphan runs go and a complete run is left as it is.
 
     Call it only while no translation of this paper runs: a starting run writes its folder before
     the preview names it. Nothing is removed when the preview cannot be read. Never raises OSError:
@@ -104,7 +103,7 @@ def remove_unused_runs(folder: Path, tidy_complete: bool = True) -> None:
                 continue
             if run.name != current:
                 _remove(run)
-            elif complete and tidy_complete:
+            elif complete:
                 for item in list(run.iterdir()):
                     if item.name != PREVIOUS_CACHE:
                         _remove(item)
@@ -115,18 +114,3 @@ def remove_unused_runs(folder: Path, tidy_complete: bool = True) -> None:
                 pass
     except OSError:
         pass
-
-
-def remove_unused_translation_runs(root: Path) -> None:
-    """Remove the orphan runs of every paper of the library at `root`; for startup, before any job runs.
-
-    Complete runs are tidied by each paper's next translation instead: tidying them all at once on
-    the first launch after an update would delete page PDFs across the whole library, making the
-    next sync see a changed library (and a conflict with other devices) and delaying the start.
-    """
-    papers = root / "papers"
-    if not papers.is_dir():
-        return
-    for folder in papers.iterdir():
-        if RUN_NAME.fullmatch(folder.name) and (folder / "translation-pages").is_dir():
-            remove_unused_runs(folder, tidy_complete=False)

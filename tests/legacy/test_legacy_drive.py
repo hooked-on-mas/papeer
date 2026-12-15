@@ -3,14 +3,10 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.migrations.legacy_drive import LegacyDriveRead
 from papeer.core.migrations.legacy_backup import FileLegacyBackupStore, inventory_hash
-from sidecar import deps
-from sidecar.app import app
-from sidecar.routes import edits
 from tools.legacy_drive_fixture import FixtureLegacyDrive
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -76,36 +72,3 @@ def test_file_artifacts_require_a_fixed_plan_and_all_bodies_before_publication_a
     with pytest.raises(ValueError, match="backup-object-hash"):
         restarted.manifest(plan["manifest"]["id"])
     assert restarted.reference(plan["manifest"]["id"]) == plan["manifest"]
-
-
-def test_authenticated_artifact_and_drive_api_do_not_initialize_or_mutate_the_legacy_library(tmp_path, monkeypatch):
-    root = tmp_path / "library"
-    root.mkdir()
-    (root / "library.sqlite3").write_bytes(b"do not open or recover")
-    before = (root / "library.sqlite3").read_bytes()
-    monkeypatch.setattr(deps, "get_data_dir", lambda: root)
-    monkeypatch.setattr(deps, "get_library", lambda: (_ for _ in ()).throw(AssertionError("must not initialize old Library")))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "0")
-    monkeypatch.setenv("PAPEER_TOKEN", "fixture-secret")
-    monkeypatch.setattr(edits, "legacy_drive_storage", lambda: LegacyDriveRead(FixtureLegacyDrive(FIXTURE)))
-    client = TestClient(app)
-    fixture = artifact()
-    plan = fixture["plan"]
-    source = plan["manifest"]["source"]
-    route = "/api/edits/backup-artifacts/"
-    assert client.post(route + "plan", json={"source": source, "id": plan["manifest"]["id"]}).status_code == 401
-    client.headers["Authorization"] = "Bearer fixture-secret"
-    assert client.post("/api/edits/legacy-drive/account", json={}).json() == FIXTURE["identity"]["accountId"]
-    assert client.post("/api/edits/legacy-drive/metadata", json={"fileId": "bad'query"}).status_code == 422
-    assert client.post(route + "prepare", json={"source": source, "plan": plan}).status_code == 200
-    assert client.post(route + "publish", json={"source": source, "manifest": plan["manifest"]}).status_code == 503
-    bodies = {body["sha256"]: body["dataBase64"] for body in fixture["bodies"]}
-    for entry in plan["manifest"]["entries"]:
-        result = client.post(route + "put-object", json={"source": source, "entry": entry, "dataBase64": bodies[entry["sha256"]]})
-        assert result.status_code == 200, result.text
-    assert client.post(route + "publish", json={"source": source, "manifest": plan["manifest"]}).status_code == 200
-    assert client.post(route + "manifest", json={"source": source, "id": plan["manifest"]["id"]}).json() == plan["manifest"]
-    other = {"kind": "drive", "id": "another account/library"}
-    assert client.post(route + "manifest", json={"source": other, "id": plan["manifest"]["id"]}).json() is None
-    assert (root / "library.sqlite3").read_bytes() == before
-    assert list(root.iterdir()) == [root / "library.sqlite3"]

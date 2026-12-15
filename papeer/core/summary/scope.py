@@ -4,7 +4,7 @@ from __future__ import annotations
 from papeer.core.errors import Invalid
 from papeer.core.paths import PaperFiles
 from papeer.core.pdf_outline import original_outline
-from papeer.core.storage import Library
+from papeer.core.engine_paper import EnginePaper
 
 SUMMARY_SELECTION_THRESHOLD = 30
 SELECTION_REQUIRED = "30ページ以上の資料は、サマリーの対象を選択してください。章・ページ範囲を指定するか、全文を明示的に選択できます。"
@@ -34,7 +34,7 @@ def page_ranges(pages: set[int]) -> str:
     return ", ".join(ranges)
 
 
-def summary_plan(library: Library, paper_id: str) -> dict:
+def summary_plan(library: EnginePaper, paper_id: str) -> dict:
     """Read PDF bookmarks locally; planning never creates a provider or sends text to AI."""
     document = library.document(paper_id)
     count = document["page_count"]

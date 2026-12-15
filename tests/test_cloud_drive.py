@@ -7,7 +7,6 @@ import sqlite3
 import sys
 import threading
 
-from fastapi.testclient import TestClient
 import pymupdf
 import pytest
 
@@ -246,22 +245,3 @@ def test_credentials_use_dpapi_and_never_reveal_tokens_in_status():
     assert "secret" not in json.dumps(auth.status())
     auth.disconnect()
     assert not auth.status()["connected"]
-
-
-def test_api_requires_auth_and_upload_is_exclusive(monkeypatch, library):
-    from sidecar import deps
-    from sidecar.app import app, allowed_during_snapshot
-    from sidecar.lifecycle.job_types import JobKind, SNAPSHOT_KINDS
-    lib, *_ = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.delenv("PAPEER_DEV_NO_AUTH", raising=False)
-    monkeypatch.setenv("PAPEER_TOKEN", "expected")
-    with TestClient(app) as client:
-        assert client.get("/api/cloud-drive").status_code == 401
-        assert client.post("/api/cloud-drive/upload", json={}).status_code == 401
-        response = client.get("/api/cloud-drive", headers={"Authorization": "Bearer expected"})
-        assert response.status_code == 200
-    assert JobKind.CLOUD_UPLOAD in SNAPSHOT_KINDS
-    assert allowed_during_snapshot("GET", "/api/cloud-drive")
-    assert not allowed_during_snapshot("PUT", "/api/cloud-drive")
-    assert not deps.snapshot_running()

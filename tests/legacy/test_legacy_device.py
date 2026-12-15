@@ -1,16 +1,12 @@
 """Device input is captured before settings migration, without following credentials or unrelated state."""
-import hashlib
 import json
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core import paths
 from papeer.core.migrations.legacy_device import NativeLegacyDeviceBackup
-from sidecar import deps
-from sidecar.app import app
 
 
 @pytest.fixture
@@ -136,22 +132,3 @@ def test_history_selection_refreshes_each_scan_and_damaged_location_keeps_raw_by
     assert any(entry["key"] == ["history", other, "state.json"] for entry in damaged["manifest"]["entries"])
     assert port.capture(damaged) == damaged["manifest"]
     assert NativeLegacyDeviceBackup(library, root).load(completed["id"]) == completed
-
-
-def test_device_api_uses_the_server_footprint_and_never_settings_load_or_legacy_library(device, monkeypatch):
-    library, root, _key, _custom, _other, _values = device
-    before = hashlib.sha256((library / "library.sqlite3").read_bytes()).hexdigest()
-    monkeypatch.setattr(paths, "device_directory", lambda: root)
-    monkeypatch.setattr(deps, "get_data_dir", lambda: library)
-    monkeypatch.setattr(deps, "get_library", lambda: (_ for _ in ()).throw(AssertionError("must not initialize old Library")))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    client = TestClient(app)
-    base = "/api/edits/legacy-backup/"
-    plan = client.post(base + "inventory", json={"area": "device", "id": str(uuid4())}).json()
-    result = client.post(base + "capture", json={"area": "device", "plan": plan})
-    assert result.status_code == 200, result.text
-    assert result.json() == plan["manifest"]
-    assert client.post(base + "load", json={"area": "device", "id": plan["manifest"]["id"]}).json() == plan["manifest"]
-    assert client.post(base + "load", json={"area": "legacy", "id": plan["manifest"]["id"]}).json() is None
-    assert client.post(base + "inventory", json={"area": "device", "id": str(uuid4()), "path": str(root.parent)}).status_code == 422
-    assert hashlib.sha256((library / "library.sqlite3").read_bytes()).hexdigest() == before

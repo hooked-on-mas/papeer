@@ -19,8 +19,7 @@ from sidecar.lifecycle.jobs import JobManager
 from sidecar.routes import system
 
 TOKEN = "correct-token"
-# /html-view/<ticket> takes a ticket from the authenticated API instead of the token (tests/test_html_documents.py).
-PUBLIC_PATHS = {"/health", "/html-view/1"}
+PUBLIC_PATHS = {"/health"}
 
 
 def _flatten_with_prefix(routes, prefix=""):

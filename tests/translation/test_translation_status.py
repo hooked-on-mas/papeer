@@ -2,15 +2,11 @@
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.storage import SCHEMA_VERSION, Library, database_version
 from papeer.core.translation_status import LEGACY_LABELS, TranslationStatus, stored_status, translation_status
-from sidecar import deps
-from sidecar.app import app
 
 
 def test_translation_status_decides_the_stored_code():
@@ -50,14 +46,3 @@ def test_labels_written_after_the_conversion_are_read_as_codes(tmp_path):
         assert lib.paper(identity)["status"] == code
         assert [paper["status"] for paper in lib.papers()] == [code]
         assert stored_status(value) == code
-
-
-def test_the_api_returns_codes_for_labels_in_the_database(tmp_path):
-    with patch.dict("os.environ", {"PAPEER_DATA_DIR": str(tmp_path), "PAPEER_TOKEN": "", "PAPEER_DEV_NO_AUTH": "1"}):
-        client = TestClient(app)
-        lib = Library(deps.get_data_dir())
-        identity, _ = lib.import_pdf(Path(__file__).parent.parent / "fixtures" / "sample.pdf")
-        with closing(sqlite3.connect(lib.root / "library.sqlite3")) as db, db:
-            db.execute("UPDATE papers SET status='翻訳未完了' WHERE id=?", (identity,))
-        assert [paper["status"] for paper in client.get("/api/papers").json()] == ["incomplete"]
-        assert client.get(f"/api/papers/{identity}").json()["status"] == "incomplete"

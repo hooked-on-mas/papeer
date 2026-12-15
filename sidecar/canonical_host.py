@@ -20,7 +20,6 @@ from papeer.core.edit_contracts import validate_canonicaldevicepeer
 from papeer.core.edits.dataset_control import assert_dataset_control, dataset_access
 from papeer.core.edits.datasets import assert_dataset_manifest
 from papeer.core.edit_model import canonical_json
-from papeer.core.migrations.legacy_startup import NativeLegacyStartup, legacy_startup_allowed
 from sidecar import deps
 
 _READ = frozenset({'read','receipt','pending','pending-records','pending-publications','intent','pending-intents','checkpoint','datasets','dataset-control','read-resource','resource-metadata'})
@@ -75,9 +74,6 @@ class _InitializationAuthority:
 def canonical_storage_path():
     """Single server-selected path; no legacy Library is opened."""
     return deps.get_canonical_storage_path()
-
-def _require_clear():
-    if not legacy_startup_allowed(deps.get_data_dir()): raise AuthorityError('migration-held')
 
 def _bearer(authorization):
     # verify_token permits dev-no-auth and query credentials; neither grants owner
@@ -221,7 +217,7 @@ class NativeAuthority:
     def issue(self, authorization):
         """Only actual bearer + existing durable grant can issue a lease."""
         with self._lock:
-            token_hash = _bearer(authorization); _require_clear(); path = canonical_storage_path()
+            token_hash = _bearer(authorization); path = canonical_storage_path()
             with _existing(path, False) as db:
                 grant = _current_grant(db)
                 if _schema_state(db) != 'ready': raise AuthorityError('setup-required')
@@ -256,7 +252,7 @@ class NativeAuthority:
         from papeer.core.edit_repository import initialize_edit_schema
         from papeer.core.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
         with self._lock:
-            token_hash = _bearer(authorization); _require_clear(); path = canonical_storage_path()
+            token_hash = _bearer(authorization); path = canonical_storage_path()
             _refuse_link(path); path.parent.mkdir(mode=0o700, parents=True, exist_ok=True); _refuse_link(path)
             grant = provision_local_grant(path)
             with _existing(path, True) as db:
@@ -266,25 +262,12 @@ class NativeAuthority:
                     initialize_edit_schema(db); initialize_canonical_metadata(db)
                 if _schema_state(db) != 'ready' or _current_grant(db) != grant: raise AuthorityError('recovery-required')
                 if not hmac.compare_digest(token_hash, _bearer(authorization)): raise AuthorityError('unauthorized')
-                _require_clear()
             return self.issue(authorization)
 
     def revoke_all(self):
         with self._lock:
             for service in list(self._offline_services): service._retire_locked()
             self._generation += 1; self._leases.clear(); self._admissions.clear(); self._handles.clear()
-
-    def save_legacy_hold(self, value):
-        """Legacy management route authenticates before invoking this operation.
-
-        Serialize hold publication with canonical commit. Even an exception may
-        follow durable publication, so every attempt invalidates old capability.
-        """
-        with self._lock:
-            try:
-                return NativeLegacyStartup(deps.get_data_dir()).hold(value)
-            finally:
-                self.revoke_all()
 
     def bind_repository(self, authorization, lease_id, admission_id):
         with self._lock:
@@ -301,7 +284,7 @@ class NativeAuthority:
     def admit(self, authorization, lease_id, library_id):
         """The requested library is merely a selector; evidence comes from DB."""
         with self._lock:
-            lease = self._lease(authorization,lease_id); _require_clear()
+            lease = self._lease(authorization,lease_id)
             with _existing(lease['path'],False) as db:
                 if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
                 proof = _proof(db,lease['grant']['namespaceId'],library_id)
@@ -490,7 +473,6 @@ class NativeAuthority:
                 library_id = admission['proof']['scope']['libraryId']  # == scope['libraryId'], checked above
             def check(db):
                 self._lease(authorization,lease_id)
-                _require_clear()
                 if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
                 if _schema_state(db) != 'ready': raise AuthorityError('recovery-required')
                 if admission and _proof(db,lease['grant']['namespaceId'],library_id) != admission['proof']:

@@ -6,7 +6,6 @@ from pathlib import Path
 import threading
 import time
 
-from fastapi.testclient import TestClient
 import pytest
 
 from papeer.core.errors import Invalid
@@ -15,7 +14,6 @@ from papeer.core.storage import Library
 from papeer.core.terminology import (
     GlossaryConflict, global_glossary, paper_domains, save_global_glossary, save_paper_domains)
 from papeer.providers import Cancelled
-from sidecar.lifecycle.jobs import JobManager
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/sample.pdf"
 
@@ -288,43 +286,3 @@ def wait(job_manager, job_id):
     while job.running and time.monotonic() < deadline:
         time.sleep(0.01)
     return job
-
-
-def test_the_routes_start_paper_jobs_with_the_chosen_model(library, monkeypatch):
-    from sidecar import app as runtime
-    from sidecar import deps
-    lib, identity = library
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(lib.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    save_global_glossary(lib.root, DOMAIN_TERMS + numbered(10, domain="電池"))
-    made = []
-
-    class Provider:
-        def __init__(self, settings, cancel):
-            made.append((settings.model, settings.reasoning_effort))
-
-        def generate(self, instruction, data, schema):
-            if "available_domains" in data:
-                return json.dumps({"domains": ["電池"], "new_domain": None, "allowed_terms": []})
-            return json.dumps({"domains": [{"name": "新", "sources": [f"term {i}" for i in range(5)]}]})
-
-    monkeypatch.setattr("sidecar.deps.create_provider", Provider)
-    with TestClient(runtime.app) as client:
-        base = f"/api/papers/{identity}"
-        response = client.post(base + "/glossary-domains/select", json={"model": "m1", "effort": "low"})
-        assert response.status_code == 200
-        job = wait(deps.job_manager, response.json()["job_id"])
-        assert (job.status, job.kind, job.paper_id) == ("succeeded", "glossary-select", identity)
-        assert job.result.model_dump() == {"domains": ["電池"], "new_domain": None}
-        assert client.get(base + "/glossary-domains").json()["chosen_by"] == "ai"
-        response = client.post(base + "/glossary/split", json={"domain": "電池", "model": "m2"})
-        assert response.status_code == 200
-        job = wait(deps.job_manager, response.json()["job_id"])
-        assert (job.status, job.kind, job.paper_id) == ("succeeded", "glossary-split", identity)
-        assert job.result.model_dump()["moved"] == 5
-        assert made[0] == ("m1", "low") and made[1][0] == "m2"
-        # A dictionary that does not exist, and a paper that does not exist, are refused before a job starts.
-        assert client.post(base + "/glossary/split", json={"domain": "なし"}).status_code == 400
-        assert client.post("/api/papers/nope/glossary/split", json={"domain": "電池"}).status_code == 404
-        assert client.post("/api/papers/nope/glossary-domains/select", json={}).status_code == 404

@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 import shutil
 import threading
-import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -230,32 +229,6 @@ def test_unwritable_device_folder_leaves_library_settings_for_next_time(tmp_path
     device_directory().unlink()
     assert Settings.load(tmp_path).options("codex") == {"cli_path": "C:/codex.exe", "model": "m"}
     assert "cli_path" not in (tmp_path / "settings.json").read_text("utf-8")
-
-
-def test_restore_api_keeps_current_settings_by_default(library, tmp_path, monkeypatch):
-    from sidecar import deps
-    from sidecar.app import app
-    from sidecar.lifecycle.jobs import JobManager
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(library.root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    monkeypatch.setattr("sidecar.deps.job_manager", JobManager())
-    Settings(model="backup-model").save(library.root)
-    backup = tmp_path / "snapshot.zip"
-    create_backup(library, backup)
-    Settings(model="current-model").save(library.root)
-
-    with TestClient(app) as client:
-        def restore(body):
-            job = deps.job_manager.get_job(client.post("/api/restore", json=body).json()["job_id"])
-            deadline = time.monotonic() + 10
-            while job.running and time.monotonic() < deadline:
-                time.sleep(.02)
-            assert job.status == "succeeded", job.error
-
-        restore({"path": str(backup)})
-        assert client.get("/api/settings").json()["model"] == "current-model"
-        restore({"path": str(backup), "import_settings": True})
-        assert client.get("/api/settings").json()["model"] == "backup-model"
 
 
 def test_settings_update_keeps_what_was_left_out_and_merges_connection_options():

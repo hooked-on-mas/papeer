@@ -11,8 +11,8 @@ import time
 
 import pymupdf as fitz
 import pytest
-from fastapi.testclient import TestClient
 
+from papeer.core.reading_state import reading_state
 from papeer.core.storage import Library
 from papeer.core.translation_review import required_translation_pages
 from papeer.core.paths import PaperFiles
@@ -20,7 +20,6 @@ from papeer.core.service import PaperService
 from papeer.layout.math_layout import annotate_math_fonts
 from papeer.layout.ocr_pages import GARBLED_RATIO, PARTIAL_RATIO, garbled_ratio
 from papeer.pdf.pdf_engine import extract_pdf, translation_units
-from sidecar.app import app
 from test_workflow import FakeProvider
 
 PROSE = ("We show that the proposed controller improves the tracking accuracy of the plant. "
@@ -243,10 +242,7 @@ def test_garbled_page_is_listed_and_kept_out_of_translation(tmp_path, monkeypatc
     root = tmp_path / "library"
     lib = Library(root)
     paper_id, _ = lib.import_pdf(source)
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(root))
-    monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
-    with TestClient(app) as client:
-        reading = client.get(f"/api/papers/{paper_id}/reading").json()
+    reading = reading_state(lib, paper_id)
     assert reading["translation_required_pages"] == [1, 3]
     assert [(e["page"], e["reason"]) for e in reading["ocr_pages"]] == [(2, "garbled")]
 

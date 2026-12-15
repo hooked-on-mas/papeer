@@ -139,60 +139,12 @@ _idle_grace: float | None = None
 
 _lifetime_guard = threading.RLock()
 _owned_root: Path | None = None
-_maintenance = None
-_release_requested = False
 
 
 def _install_library_lock(lock, root):
     global _lock, _owned_root
     with _lifetime_guard:
-        if _maintenance is not None: raise ValueError('maintenance-lifetime-active')
         _lock, _owned_root = lock, root.absolute()
-
-
-def current_library_root() -> Path | None:
-    """Read-only namespace binding, never a claim that an old lock is still held."""
-    with _lifetime_guard:
-        return _owned_root
-
-
-def current_library_lock(root):
-    with _lifetime_guard:
-        return _lock if _lock is not None and _lock.held and _owned_root == root.absolute() else None
-
-
-def owns_library_lock(root, expected):
-    return expected is not None and current_library_lock(root) is expected
-
-
-def retain_for_maintenance(owner, root):
-    global _maintenance
-    with _lifetime_guard:
-        held = current_library_lock(root)
-        if held is None or not held.try_acquire(root): raise ValueError('maintenance-lock-unavailable')
-        if _maintenance is not None and _maintenance is not owner: raise ValueError('maintenance-lifetime-active')
-        _maintenance = owner
-        return held
-
-
-def maintenance_owner():
-    with _lifetime_guard: return _maintenance
-
-
-def abandon_maintenance(owner):
-    global _maintenance
-    with _lifetime_guard:
-        if _maintenance is not owner or owner._thread is not None: raise ValueError('maintenance-retirement-mismatch')
-        _maintenance = None
-
-
-def finish_maintenance(owner):
-    global _maintenance, _release_requested
-    with _lifetime_guard:
-        if _maintenance is not owner or not owner.ready_for_release(): raise ValueError('maintenance-retirement-incomplete')
-        _maintenance = None
-        release_pending, _release_requested = _release_requested, False
-        if release_pending: release()
 
 
 def handover_wait() -> float:
@@ -222,8 +174,6 @@ def claim_library(
     be taken at all (OSError) is logged and not insisted on.
     """
     global _lock
-    with _lifetime_guard:
-        if _maintenance is not None: raise ValueError('maintenance-lifetime-active')
     ask_shutdown = ask_shutdown or request_shutdown
     verify = verify or verify_holder
     lock = LibraryLock()
@@ -268,12 +218,9 @@ def claim_library(
 
 
 def release() -> None:
-    """Defer actual LibraryLock release while a retained maintenance owner exists."""
-    global _lock, _owned_root, _release_requested
+    """Release the library's lock, if this process holds one."""
+    global _lock, _owned_root
     with _lifetime_guard:
-        if _maintenance is not None:
-            _release_requested = True
-            return
         lock, _lock, _owned_root = _lock, None, None
         if lock is not None: lock.release()
 
@@ -375,6 +322,15 @@ class Activity:
             self._sockets -= 1
             self._last = self._clock()
 
+    def wait_requests(self, at_most: int, timeout: float) -> bool:
+        """Wait until no more than `at_most` requests are in flight; False if more still are after `timeout`."""
+        deadline = time.monotonic() + timeout
+        while self.requests > at_most:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
     def close_if_idle(self, grace: float, jobs_running: Callable[[], bool]) -> bool:
         """Decide to leave: True (and `closing` from now on) when nothing is going on and nothing has for
         `grace` seconds. Under the lock that begin_request takes, so no request is admitted meanwhile."""
@@ -397,7 +353,7 @@ def _jobs_running() -> bool:
 class TrackActivity:
     """Count what the sidecar is asked (HTTP requests in flight, /ws/events open) and refuse once it is leaving.
 
-    A plain ASGI middleware, like app.ProtectLibrarySnapshot and for the same reason: a streamed file
+    A plain ASGI middleware rather than @app.middleware("http"): a streamed file
     stays counted until its last byte is sent, and a WebSocket is not wrapped in a response (a
     BaseHTTPMiddleware would break both).
     """

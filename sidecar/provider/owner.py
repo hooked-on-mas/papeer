@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 import threading
 from typing import cast
-from sidecar.canonical_host import AuthorityError, _current_grant, _existing, _require_clear, _schema_state
+from sidecar.canonical_host import AuthorityError, _current_grant, _existing, _schema_state
 
 
 class ProviderCommitUnknown(AuthorityError):
@@ -80,7 +80,7 @@ class ProviderOperationOwner:
         if self._invalid.is_set(): raise AuthorityError('provider-operation-invalid')
         lease = self._registry._lease(self._authorization, self._lease_id)
         if lease['grant'] != self._grant or lease['path'] != self._path: raise AuthorityError('lease-expired')
-        _require_clear(); self._verifier.assert_current(self._principal)
+        self._verifier.assert_current(self._principal)
 
     def assert_local_cancel(self):
         """Authenticate a stop request without waiting for the held network lock."""

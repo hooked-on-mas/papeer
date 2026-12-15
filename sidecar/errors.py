@@ -1,7 +1,7 @@
 """How a failure reaches the frontend: one rule for every route and job (papeer/core/errors.py).
 
 - AppError (Invalid 400, NotFound 404, Conflict 409): its status, its message as the detail, and its
-  code when it has one ({"detail": ..., "code": "library_busy"}, frontend/src/lib/libraryBusy.ts).
+  code when it has one ({"detail": ..., "code": "summary_scope_required"}).
 - A ValueError the core raises for the user (user_value_error): 400 with its message, the core's older
   way of saying the input is wrong. That is a plain ValueError or one of the core's own subclasses
   (InsufficientSpaceError, NewerSchemaError, LibraryMissingError, RetryLimitExceeded, ...); the

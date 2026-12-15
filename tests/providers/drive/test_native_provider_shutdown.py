@@ -53,7 +53,6 @@ def test_concurrent_stop_shares_real_hub_active_replication_and_closes_host_once
     importlib.import_module('sidecar.routes.provider_owner')
     monkeypatch.setattr(sidecar.routes, 'provider_owner', owner)
     monkeypatch.setattr(deps, 'job_manager', SimpleNamespace(close=lambda: 0, wait_idle=lambda timeout: True))
-    monkeypatch.setattr(deps, 'wait_for_library_requests', lambda timeout: True)
 
     def flush():
         try: rep.flush()

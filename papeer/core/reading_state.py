@@ -7,9 +7,62 @@ from typing import Any
 
 from papeer.core.paths import PaperFiles
 from papeer.core.pdf_outline import original_outline
-from papeer.core.service import page_translation_text
 from papeer.core.storage import Library
+from papeer.core.terminology import apply_glossary, glossary_for_folder
+from papeer.layout.math_layout import restore_formula_text
+from papeer.layout.reading_flow import unit_pages, materialize_flows, join_unit_translations, resolve_unit_joins
+from papeer.pdf.pdf_engine import translation_units
+from papeer.translation.translation import same_page_source
 from papeer.translation.translation_preview import read_preview, translated_page, translated_page_numbers
+
+
+def cached_translations(folder: Path, document: dict) -> tuple[list[dict], dict[str, str]]:
+    """The paper's units (with their glossary) and the saved translations of those still current.
+
+    Cached pages count only while they match the current extraction: after a re-extraction
+    the math tokens of renumbered blocks would resolve to other formulas.
+    """
+    units = translation_units(document)
+    apply_glossary(units, glossary_for_folder(folder))
+    cache = PaperFiles.read_json(PaperFiles(folder).translation_cache, {})
+    done = {}
+    for number, entry in cache.get("completed_pages", {}).items():
+        page_units = [u for u in units if int(number) in unit_pages(u)]
+        if page_units and same_page_source(entry, page_units):
+            done.update(entry.get("translations", {}))
+    return units, done
+
+
+def cached_page_texts(folder: Path, document: dict) -> dict[int, list[str]]:
+    """The translated blocks of every page in the translation cache, by page number, with inline math as text.
+
+    The translated PDF draws inline math as images, so text copied from it lacks the formulas.
+    Blocks continued in the next column or on the next page are divided (materialize_flows) once
+    for the whole paper, so a caller reading many pages asks for them once.
+    """
+    units, done = cached_translations(folder, document)
+    started = {u["block"] for u in units if u["id"] in done}
+    block_text = {}
+    for unit in units:
+        if unit["block"] in started:
+            block_text.setdefault(unit["block"], []).append(done.get(unit["id"], unit["text"]))
+    rendered_document, rendered_text = materialize_flows(
+        document, {key: join_unit_translations(parts) for key, parts in block_text.items()})
+    pages: dict[int, list[str]] = {}
+    for block in rendered_document["blocks"]:
+        if block["id"] in rendered_text:
+            pages.setdefault(block["page"], []).append(
+                restore_formula_text(resolve_unit_joins(rendered_text[block["id"]]), block))
+    return pages
+
+
+def page_translation_text(folder: Path, document: dict, page: int) -> list[str]:
+    """Translated blocks of one page with inline math as text (cached_page_texts)."""
+    blocks = cached_page_texts(folder, document).get(page)
+    if blocks:
+        return blocks
+    # Otherwise the last completed translation.
+    return [text for number, _, text in PaperFiles(folder).translation_sections() if number == page and text]
 
 
 def reading_state(lib: Library, paper_id: str, last_page: int = 0) -> dict[str, Any]:

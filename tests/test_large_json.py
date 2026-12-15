@@ -18,7 +18,6 @@ from papeer.core.fileio import atomic_write_json
 from papeer.core.paths import PaperFiles
 from papeer.core.reading_state import reading_state, translation_text
 from papeer.core.reading_tools import translation_paragraphs
-import papeer.core.service as service_module
 from papeer.core.service import PaperService, stored_translations
 from papeer.core.storage import Library
 import papeer.core.translation_review as translation_review
@@ -410,7 +409,6 @@ def test_readers_leave_the_shared_document_as_it_was(tmp_path):
     translation_paragraphs(library, identity)
     service.translate(identity)
     service.article(identity)
-    service.ask(identity, "追従誤差は？")
     assert library.document(identity) is shared
     assert shared == json.loads(PaperFiles(library.folder(identity)).document_json.read_text("utf-8"))
 
@@ -425,12 +423,13 @@ def test_reference_recognition_leaves_the_document_as_it_was(tmp_path):
 
 
 def test_search_of_an_unfinished_translation_divides_the_flows_once(tmp_path, monkeypatch):
+    from papeer.core import reading_state as reading_state_module
     library, identity = make_paper(tmp_path, [[f"Original content on page {n}."] for n in (1, 2, 3)])
     PaperService(library, FakeProvider(), threading.Event()).translate(identity)
     (library.folder(identity) / "translation.md").unlink()
     calls = []
-    original = service_module.materialize_flows
-    monkeypatch.setattr(service_module, "materialize_flows", lambda *args: calls.append(1) or original(*args))
+    original = reading_state_module.materialize_flows
+    monkeypatch.setattr(reading_state_module, "materialize_flows", lambda *args: calls.append(1) or original(*args))
     found = search.search_paper(library, identity, "適応", "translated")
     assert [item["page"] for item in found["results"]] == [1, 2, 3]
     assert len(calls) == 1

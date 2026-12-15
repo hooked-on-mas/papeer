@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
-import threading
 import uuid
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from papeer.core.errors import Invalid, NotFound
 from papeer.core.library_list import library_rows
 from papeer.core.paths import PaperFiles
 from papeer.core.storage import Library
-from sidecar import deps
 from sidecar.app import app
 
 SAMPLE_PDF = Path(__file__).parent / "fixtures" / "sample.pdf"
@@ -349,77 +347,3 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("PAPEER_TOKEN", "")
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
     return TestClient(app)
-
-
-def test_the_list_and_detail_answer_kind_parent_and_counts(client):
-    lib = deps.get_library()
-    paper, _ = lib.import_pdf(SAMPLE_PDF)
-    notebook = add_notebook(lib, title="独立ノート")
-    held = add_notebook(lib, parent=paper)
-    lib.add_attachment(paper, "md", "メモ", "x")
-    lib.link_items(paper, notebook)
-    rows = {row["id"]: row for row in client.get("/api/papers").json()}
-    assert set(rows) == {paper, notebook}
-    assert (rows[paper]["kind"], rows[paper]["parent_id"]) == ("pdf", None)
-    assert (rows[paper]["attachment_count"], rows[paper]["owned_notebook_count"], rows[paper]["link_count"]) == (1, 1, 1)
-    assert (rows[notebook]["kind"], rows[notebook]["link_count"]) == ("notebook", 1)
-    detail = client.get(f"/api/papers/{held}").json()
-    assert (detail["kind"], detail["parent_id"], detail["attachment_count"]) == ("notebook", paper, 0)
-    # An item holding and linked to nothing says zero.
-    lone = add_notebook(lib, title="ひとりノート")
-    row = next(row for row in client.get("/api/papers").json() if row["id"] == lone)
-    assert (row["attachment_count"], row["owned_notebook_count"], row["link_count"]) == (0, 0, 0)
-
-
-def test_bibtex_of_a_notebook_is_not_found(client):
-    lib = deps.get_library()
-    notebook = add_notebook(lib)
-    assert client.post("/api/papers/bibtex", json={"paper_ids": [notebook]}).status_code == 404
-
-
-def test_deleting_an_item_waits_for_jobs_on_what_it_holds(client):
-    lib = deps.get_library()
-    paper, _ = lib.import_pdf(SAMPLE_PDF)
-    held = add_notebook(lib, parent=paper)
-    started, release = threading.Event(), threading.Event()
-
-    def action(cancel, progress, page_ready):
-        started.set()
-        release.wait(5)
-
-    deps.job_manager.submit_job("translate", action, paper_id=held)
-    try:
-        assert started.wait(5)
-        refused = client.delete(f"/api/papers/{paper}")
-        assert refused.status_code == 409 and lib.folder(held).is_dir()
-    finally:
-        release.set()
-        assert deps.job_manager.wait_idle(5)
-    assert client.delete(f"/api/papers/{paper}").json() == {"status": "deleted"}
-    assert not lib.folder(paper).exists() and not lib.folder(held).exists()
-    assert lib.all_ids() == set()
-
-
-def test_idle_covers_several_papers_at_once():
-    from sidecar.lifecycle.jobs import ConcurrencyConflict, JobManager
-
-    manager = JobManager()
-    started, release = threading.Event(), threading.Event()
-
-    def action(cancel, progress, page_ready):
-        started.set()
-        release.wait(5)
-
-    manager.submit_job("translate", action, paper_id="held")
-    assert started.wait(5)
-    try:
-        with pytest.raises(ConcurrencyConflict):
-            with manager.idle("busy", {"owner", "held"}):
-                pass
-        with manager.idle("free", {"owner", "elsewhere"}):
-            # Until the change is over no job on any of them starts.
-            with pytest.raises(ConcurrencyConflict):
-                manager.submit_job("translate", lambda *_: None, paper_id="elsewhere")
-    finally:
-        release.set()
-        assert manager.wait_idle(5)

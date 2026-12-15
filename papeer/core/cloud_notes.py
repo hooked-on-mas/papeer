@@ -26,7 +26,6 @@ def record(lib, identity):
 
 
 def validate(value):
-    from sidecar.routes.notebooks import NotebookDocument
     if not isinstance(value, dict) or not re.fullmatch(r'[0-9a-f]{32}', value.get('id', '')):
         raise ValueError('ノートIDが不正です。')
     if value.get('kind') not in ('markdown', 'notebook') or not isinstance(value.get('title'), str) or not value['title'].strip() or len(value['title']) > 200:
@@ -39,7 +38,7 @@ def validate(value):
         if not isinstance(value.get('content'), str):
             raise ValueError('Markdown本文が不正です。')
     else:
-        document = NotebookDocument.model_validate(value.get('document')).model_dump()
+        document = notebook.NotebookDocument.model_validate(value.get('document')).model_dump()
         if not 1 <= len(document['pages']) <= 500 or len({p['id'] for p in document['pages']}) != len(document['pages']):
             raise ValueError('ノートのページが不正です。')
         for page in document['pages']:
