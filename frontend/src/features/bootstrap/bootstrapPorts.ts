@@ -102,26 +102,7 @@ export interface OwnerInitializationFacade {
  execute(requestId: string, signal: AbortSignal): Promise<InitializationOutcome>;
  acknowledge(requestId: string, signal: AbortSignal): Promise<void>;
 }
-export type NativePreparationStatus = Readonly<{ state: 'idle' | 'running' | 'captured' | 'failed' | 'recovery-required' | 'cancelled' | 'blocked'; phase?: string; runId?: string; failure?: string | null; scope: 'native-preparation-only' }>;
-export interface NativePreparationFacade {
- status(signal: AbortSignal): Promise<NativePreparationStatus>;
- start(signal: AbortSignal): Promise<NativePreparationStatus>;
- resume(runId: string, signal: AbortSignal): Promise<NativePreparationStatus>;
- abandon(runId: string, signal: AbortSignal): Promise<NativePreparationStatus>;
- /** Read-only Notebook preview (optional: only the real Native driver offers it). Refusals are values, not exceptions. */
- notebookSelectors?(runId: string, signal: AbortSignal): Promise<NativePreviewResult<{ selectors: readonly string[] }>>;
- notebookPreview?(runId: string, selector: string, signal: AbortSignal): Promise<NativePreviewResult<{ value: NativeNotebookPreview }>>;
-}
-export type NativePreviewBlockedReason = 'preview-busy' | 'preview-shutdown-pending' | 'preview-cancelled' | 'preview-capacity-exceeded' | 'preview-unavailable';
-export type NativePreviewBlocked = Readonly<{ status: 'blocked'; reason: NativePreviewBlockedReason }>;
-export type NativePreviewResult<T extends object> = Readonly<{ status: 'ok' } & T> | NativePreviewBlocked;
-export type NativeNotebookPreview = Readonly<{
-  libraryId: string; sourceDocumentId: string; entry: Readonly<{ sha256: string; byteLength: number }>;
-  bytesBase64: string; annotations: readonly { pageId: string; ink: unknown; bookmarks: unknown }[]; incomplete: readonly string[];
-  coverage: Readonly<{ pageRows: number; inkRows: number; bookmarkRows: number }>;
-}>;
 export interface BootstrapHostDriver {
- getNativePreparation?(): NativePreparationFacade;
  /** Stable ordinary provider entry; needs no local Library provisioning and starts no OAuth itself. */
  getProvider?(): ProviderOwnerFacade;
  getOffline?(): ProviderOfflineFacade;

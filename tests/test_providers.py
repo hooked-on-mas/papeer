@@ -18,7 +18,6 @@ from urllib.request import Request
 
 from papeer.core.config import Settings
 from papeer.providers import AnswerRejected, Cancelled, ProviderBackend, ProviderSpec, create_provider, parse_json_answer
-from papeer.providers.antigravity import AntigravityProvider
 from papeer.providers.base import TRANSPORT_WAIT_LIMIT
 from papeer.providers.claude_code import ClaudeCodeProvider
 from papeer.providers.codex import CodexProvider, codex_limit_windows
@@ -49,13 +48,6 @@ def nothing_installed_on_posix():
     stack.enter_context(patch("papeer.providers.common._windows", return_value=False))
     stack.enter_context(patch("papeer.providers.common.unix_candidates", return_value=[]))
     return stack
-
-
-def agy_stream(response: str, status: str = "SUCCESS") -> bytes:
-    """What agy --output-format stream-json prints: an init event, then the result event."""
-    lines = [{"event": "init", "init": {"tools": []}},
-             {"event": "result", "result": {"status": status, "response": response}}]
-    return "\n".join(json.dumps(line) for line in lines).encode("utf-8")
 
 
 def capture_popen(launched: list, stdout_bytes: bytes = b"answer"):
@@ -145,8 +137,7 @@ class ProvidersTests(unittest.TestCase):
             for cls, configured in ((ClaudeCodeProvider, str(folder / "claude.exe")),
                                     # A missing shim is missing, not refused for cmd.exe (even with the npm entry beside it).
                                     (CodexProvider, str(folder / "codex.cmd")),
-                                    (CodexProvider, str(folder)),  # A folder, not a program.
-                                    (AntigravityProvider, "agy-not-on-path")):
+                                    (CodexProvider, str(folder))):  # A folder, not a program.
                 with self.subTest(configured=configured):
                     provider = cls(Settings(provider=cls.spec.id, provider_options={cls.spec.id: {"cli_path": configured}}))
                     with patch("shutil.which", return_value=None), patch(POPEN) as popen, patch(RUN) as run:
@@ -186,17 +177,6 @@ class ProvidersTests(unittest.TestCase):
                     with self.subTest(configured=configured):
                         provider = cls(Settings(provider=cls.spec.id, provider_options={cls.spec.id: {"cli_path": configured}}))
                         self.assertEqual([Path(part) for part in provider.command()], command)
-
-    def test_antigravity_command_detection(self):
-        provider = AntigravityProvider(Settings(provider="antigravity", provider_options={"antigravity": {"cli_path": "my-agy"}}))
-        with patch("shutil.which", return_value="/opt/bin/my-agy"):
-            self.assertEqual(provider.command(), [str(Path("/opt/bin/my-agy"))])
-        provider = AntigravityProvider(Settings(provider="antigravity"))
-        with patch("shutil.which", return_value="/usr/bin/agy"):
-            self.assertEqual(provider.command(), [str(Path("/usr/bin/agy"))])
-        with patch("shutil.which", return_value=None), nothing_installed_on_posix():
-            with self.assertRaisesRegex(RuntimeError, "Antigravity CLI"):
-                provider.command()
 
     def test_cli_installed_where_macos_and_linux_installers_put_it_is_found_off_path(self):
         # An app started from the Finder has launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin) only.
@@ -239,8 +219,6 @@ class ProvidersTests(unittest.TestCase):
             self.assertEqual(found(ClaudeCodeProvider), [str(legacy)])  # Its own candidates first.
             legacy.unlink()
             self.assertEqual(found(ClaudeCodeProvider), [str(native)])
-            agy = install(".gemini/bin/agy")
-            self.assertEqual(found(AntigravityProvider), [str(agy)])
 
     def test_cli_path_on_macos_and_linux_holds_its_folders_and_the_install_folders(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -507,24 +485,6 @@ class ProvidersTests(unittest.TestCase):
             self.assertIn("--json-schema", command)
             self.assertIn("Translate this", stdin_content)
 
-    def test_antigravity_provider_execution(self):
-        launched = []
-        response = '{"translation": "Gemini Agy Output"}'
-        schema = {"type": "object", "properties": {"translation": {"type": "string"}}, "required": ["translation"]}
-        with cli(AntigravityProvider), patch(POPEN, side_effect=capture_popen(launched, agy_stream(response))):
-            settings = Settings(provider="antigravity", model="gemini-3.8-flash", reasoning_effort="high")
-            provider = AntigravityProvider(settings, threading.Event())
-            result = provider.generate("Translate this", '{"text": "hello"}', schema=schema)
-            self.assertEqual(json.loads(result), {"translation": "Gemini Agy Output"})
-            self.assertNotIn("--json-schema", launched[0][0])
-            self.assertIn(json.dumps(schema), json.loads(launched[0][1])["message"]["content"])
-            command = launched[0][0]
-            self.assertIn("--print=", command)
-            self.assertEqual(command[command.index("--model") + 1], "gemini-3.8-flash")
-            self.assertEqual(command[command.index("--effort") + 1], "high")
-            self.assertIn("--sandbox", command)
-            self.assertIn("--disable-slash-commands", command)
-
     def test_cli_failure_reports_clear_error(self):
         def mock_popen(command, cwd=None, stdin=None, stdout=None, stderr=None, **kwargs):
             stderr.write(b"You've hit your weekly limit")
@@ -537,14 +497,6 @@ class ProvidersTests(unittest.TestCase):
                 provider.generate("Translate", "data")
         # Running it again cannot get past a plan limit.
         self.assertEqual(popen.call_count, 1)
-
-    def test_antigravity_models(self):
-        fake_stdout = "Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.1-pro-high\tGemini 3.1 Pro (High)\n"
-        with cli(AntigravityProvider), patch(RUN, return_value=Mock(returncode=0, stdout=fake_stdout)):
-            models = AntigravityProvider(Settings(provider="antigravity")).list_models()
-        self.assertEqual(len(models), 2)
-        self.assertEqual(models[0][0], "gemini-3.8-flash-high")
-        self.assertIn("Gemini 3.8 Flash (High)", models[0][1])
 
     def test_codex_models(self):
         fake_json = json.dumps({"models": [
@@ -561,15 +513,12 @@ class ProvidersTests(unittest.TestCase):
 
     def test_models_fall_back_when_the_cli_fails(self):
         with patch(RUN, side_effect=OSError("CLI not found")), \
-             patch("papeer.providers.antigravity.subprocess.run", side_effect=OSError("CLI not found")), \
              patch("papeer.providers.codex.subprocess.run", side_effect=OSError("CLI not found")):
-            self.assertTrue(AntigravityProvider(Settings(provider="antigravity")).list_models())
             codex_models = [model[0] for model in CodexProvider(Settings()).list_models()]
             self.assertEqual(codex_models[:3], ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"])
             self.assertNotIn("o3-mini", codex_models)
 
     def test_efforts(self):
-        self.assertEqual(AntigravityProvider(Settings(provider="antigravity")).list_efforts(), [])
         self.assertIn("xhigh", [e[0] for e in CodexProvider(Settings()).list_efforts()])
         with patch("papeer.providers.claude_code._catalog_models", return_value=[]):
             self.assertIn("max", [e[0] for e in ClaudeCodeProvider(Settings(provider="claude")).list_efforts("opus")])
@@ -616,46 +565,6 @@ class ProvidersTests(unittest.TestCase):
         answers, usage = self.run_cli(CodexProvider, "codex", lines)
         self.assertEqual(answers, ["訳文", "訳文"])
         self.assertEqual((usage["input_tokens"], usage["cached_tokens"], usage["output_tokens"]), (600, 400, 14))
-
-    def test_agy_usage_from_json_output(self):
-        usage = {"input_tokens": 12, "output_tokens": 3, "thinking_tokens": 1, "cache_read_tokens": 4}
-        lines = [{"event": "init", "init": {}}, {"event": "step_update", "step_update": {"state": "DONE"}},
-                 {"event": "result", "result": {"status": "SUCCESS", "response": "訳文\n", "usage": usage}}]
-        answers, usage = self.run_cli(AntigravityProvider, "antigravity", lines)
-        self.assertEqual(answers, ["訳文", "訳文"])
-        self.assertEqual((usage["input_tokens"], usage["cached_tokens"], usage["reasoning_tokens"]), (24, 8, 2))
-        self.assertIsNone(usage["cost_usd"])
-
-    @patch.object(AntigravityProvider, "transport_backoff", 0.0)  # "stalled" below is temporary and is sent again.
-    def test_agy_error_result_is_reported(self):
-        lines = [{"event": "result", "result": {"status": "ERROR", "response": "", "error": "Individual quota reached."}}]
-        with self.assertRaisesRegex(RuntimeError, "quota reached"):
-            self.run_cli(AntigravityProvider, "antigravity", lines)
-        with self.assertRaisesRegex(RuntimeError, "応答を読み取れません.*agy を更新"):
-            self.run_cli(AntigravityProvider, "antigravity", [{"event": "init", "init": {}}])
-        # No result event, but an error event: its message, not the update hint.
-        with self.assertRaisesRegex(RuntimeError, "利用枠を確認.*\n.*stalled for 5s"):
-            self.run_cli(AntigravityProvider, "antigravity",
-                         [{"event": "init", "init": {}}, {"event": "error", "error": {"message": "stalled for 5s"}}])
-
-    def test_agy_without_stream_json_input_asks_for_an_update(self):
-        def old_agy(command, cwd=None, stdin=None, stdout=None, stderr=None, **kwargs):
-            stderr.write(b"flag provided but not defined: -input-format\nUsage of agy.exe:\n")
-            stderr.flush()
-            return Mock(poll=Mock(return_value=2), returncode=2)
-
-        def agy_error_line(command, cwd=None, stdin=None, stdout=None, stderr=None, **kwargs):
-            stdout.write(b'{"event":"init","init":{}}\nAGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429)"}\n')
-            stdout.flush()
-            return Mock(poll=Mock(return_value=0), returncode=0)
-
-        provider = AntigravityProvider(Settings(provider="antigravity"))
-        with cli(AntigravityProvider), patch(POPEN, side_effect=old_agy):
-            with self.assertRaisesRegex(RuntimeError, "(?s)古いため.*agy を更新してください.*input-format"):
-                provider.generate("Translate", "data")
-        with cli(AntigravityProvider), patch(POPEN, side_effect=agy_error_line):
-            with self.assertRaisesRegex(RuntimeError, "利用枠を確認.*\nAGY_ERROR:.*RESOURCE_EXHAUSTED"):
-                provider.generate("Translate", "data")
 
     def test_codex_limit_windows(self):
         windows = codex_limit_windows({"primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1},
@@ -739,21 +648,6 @@ class CliSafetyTests(unittest.TestCase):
         self.assertIn("features.plugins=false", second)
         self.assertFalse(any(arg.startswith("mcp_servers.") for arg in second))
 
-    def test_agy_prompt_goes_through_stdin(self):
-        document = "本文 " * 20000  # Longer than the 32,767 characters a Windows command line holds.
-        launched = []
-        with cli(AntigravityProvider), patch(POPEN, side_effect=capture_popen(launched, agy_stream("訳文"))):
-            answer = AntigravityProvider(Settings(provider="antigravity", model=""), threading.Event()).generate(
-                "Translate", document)
-        self.assertEqual(answer, "訳文")
-        command, stdin_text, _ = launched[0]
-        self.assertLess(len(" ".join(command)), 1000)
-        self.assertEqual(command[command.index("--input-format") + 1], "stream-json")
-        self.assertEqual(command[command.index("--output-format") + 1], "stream-json")
-        message = json.loads(stdin_text)
-        self.assertEqual(message["event"], "user")
-        self.assertIn(json.dumps(document, ensure_ascii=False), message["message"]["content"])
-
     def test_cli_processes_do_not_inherit_app_secrets(self):
         secrets = {"PAPEER_TOKEN": "sidecar-token", "PAPERDESK_TOKEN": "old-token", "PAPEER_API_KEY": "api-key",
                    "KEEP_THIS": "1"}
@@ -799,13 +693,6 @@ class CliSafetyTests(unittest.TestCase):
                 other.write_text("", "utf-8")
                 shim.write_text('"%dp0%\\node_modules\\other.js" %*\r\n', "utf-8")
                 self.assertEqual(provider.command(), ["/bin/node", str(entry)])
-            for name in ("agy.cmd", "agy.bat", "agy.ps1", "AGY.CMD"):
-                script = folder / name
-                script.write_text("", "utf-8")
-                agy = AntigravityProvider(Settings(provider="antigravity",
-                                                   provider_options={"antigravity": {"cli_path": str(script)}}))
-                with self.assertRaisesRegex(RuntimeError, r"agyの実行ファイル\(\.exe\)が必要.*pnpm・yarn"):
-                    agy.command()
 
     @patch("papeer.providers.common._windows", new=lambda: True)
     def test_program_named_in_npm_and_pnpm_shims_runs_directly(self):
@@ -1357,36 +1244,6 @@ class UnusableAnswerTests(unittest.TestCase):
         error, _ = self.claude((1, [codex_answer, {"type": "turn.failed", "error": {"message": "Not logged in"}}], "warn"),
                                provider_id="codex", cls=CodexProvider)
         self.assertEqual(str(error), "Codex接続に失敗しました。ログイン状態・利用枠を確認してください。\nwarn\nNot logged in")
-
-    def test_agy_error_status_is_sent_again_only_when_known_to_pass(self):
-        def status(value, error):
-            return [{"event": "result", "result": {"status": value, "response": "", "error": error}}]
-        success = [{"event": "result", "result": {"status": "SUCCESS", "response": "訳文"}}]
-        error, runs = self.claude((0, status("ERROR", "something odd"), ""), (0, success, ""),
-                                  provider_id="antigravity", cls=AntigravityProvider)
-        self.assertIs(type(error), RuntimeError)
-        self.assertEqual(runs, 1)
-        for value, message in (("UNAVAILABLE", "try later"), ("ERROR", "503 Service Unavailable"),
-                               ("DEADLINE_EXCEEDED", ""),
-                               ("ERROR", "The stream was interrupted. Please continue the task you were working on.")):
-            with self.subTest(status=value):
-                error, runs = self.claude((0, status(value, message), ""), (0, success, ""),
-                                          provider_id="antigravity", cls=AntigravityProvider)
-                self.assertIsNone(error)
-                self.assertEqual(runs, 2)
-        error, runs = self.claude((0, status("ERROR", "The stream was interrupted: quota exceeded"), ""),
-                                  (0, success, ""), provider_id="antigravity", cls=AntigravityProvider)
-        self.assertIs(type(error), RuntimeError)
-        self.assertEqual(runs, 1)
-        error, runs = self.claude((0, [{"event": "result", "result": {"status": "SUCCESS", "response": " "}}], ""),
-                                  provider_id="antigravity", cls=AntigravityProvider)
-        self.assertIsInstance(error, AnswerRejected)
-        self.assertEqual(runs, 1)
-
-        error, runs = self.claude((0, status("ERROR", "Your previous response was cut off because it exceeded the output token limit"), ""),
-                                  provider_id="antigravity", cls=AntigravityProvider)
-        self.assertIsInstance(error, AnswerRejected)
-        self.assertEqual(runs, 1)  # A shorter repair is needed; resending the same request cannot help.
 
     def test_codex_without_answer_file_is_an_unusable_answer(self):
         runs = []

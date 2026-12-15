@@ -603,15 +603,9 @@ def test_providers_are_listed_for_the_settings_dialog(test_env):
 
 
 @pytest.mark.parametrize("provider", ["antigravity", "gemini"])
-def test_retired_connection_public_actions_never_construct_a_transport(test_env, monkeypatch, provider):
-    from papeer.providers.antigravity import AntigravityProvider
-
+def test_retired_connection_public_actions_are_refused(test_env, provider):
     client, _ = test_env
 
-    def never_construct(*args, **kwargs):
-        pytest.fail("A retired transport must not be constructed by the public API")
-
-    monkeypatch.setattr(AntigravityProvider, "__init__", never_construct)
     before = {job.job_id for job in job_manager.get_jobs()}
     for action in ("models", "efforts"):
         response = client.get(f"/api/providers/{provider}/{action}")

@@ -29,7 +29,7 @@ OCR fixture は合成文章の画像で、Windows フォントのファイルを
 
 ## AI 接続と利用者データ
 
-Antigravity は接続一覧から除外し、以前の antigravity / gemini 設定からの起動も拒否する。[個人向け追加規約 §6](https://antigravity.google/terms) が第三者ソフトからのアクセスを禁止しているため。企業向けの例外を一律に適用可能とは扱わない。残存する旧 transport はアプリの登録・起動経路には含めない。
+Antigravity は接続一覧から除外し、以前の antigravity / gemini 設定からの起動も拒否する。[個人向け追加規約 §6](https://antigravity.google/terms) が第三者ソフトからのアクセスを禁止しているため。企業向けの例外を一律に適用可能とは扱わない。旧 transport のコードは削除し、接続を拒否する設定値の扱いだけを残す。
 
 Claude Code は未改変の公式 CLI を利用者本人が公式フローで認証し、Papeer が認証情報を代理取得・保管してサービスを再販する構成にはしない。[Anthropic の条件](https://code.claude.com/docs/en/legal-and-compliance)。Codex・API も本人の契約とプランに従う。
 

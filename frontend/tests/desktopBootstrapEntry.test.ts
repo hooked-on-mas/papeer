@@ -11,7 +11,7 @@ const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const peer = { version: 1 as const, accountId: 'fixture-namespace', peerId: '00000000-0000-4000-8000-000000000001' };
 
 /** Test double for the loopback sidecar: records every request, enforces the bearer, and answers like the D2 routes. */
-function sidecar(options: { grant?: 'absent' | 'ready'; hold?: unknown; presence?: unknown; maintenance?: unknown } = {}) {
+function sidecar(options: { grant?: 'absent' | 'ready' } = {}) {
   const seen: { path: string; lease: string | null; admission: string | null; body: unknown }[] = [];
   let provisioned = options.grant === 'ready', request: CanonicalInitializeRequest | null = null, executed = false;
   const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -24,9 +24,6 @@ function sidecar(options: { grant?: 'absent' | 'ready'; hold?: unknown; presence
     const receipt = () => request && ({ requestId: request.control.id, identity: request.profile.identity,
       initialScope: request.control.transition.publication.manifest.scope, manifestId: request.control.transition.publication.manifest.id, peerId: peer.peerId });
     switch (url.pathname) {
-      case '/api/edits/legacy-maintenance/status': return json(options.maintenance ?? { state: 'idle', scope: 'native-preparation-only' });
-      case bootstrapRoutes.hold: return json(options.hold ?? null);
-      case bootstrapRoutes.legacyPresence: return json(options.presence ?? 'clear');
       case bootstrapRoutes.readContext: return json(provisioned ? { status: 'ready', leaseId: 'lease-read' } : { status: 'setup-required', reason: 'absent' });
       case bootstrapRoutes.provisionContext: provisioned = true; return json({ status: 'ready', leaseId: 'lease-provision' });
       case bootstrapRoutes.discover: return json({ libraries: [], creations: [], canCreateLibrary: true });

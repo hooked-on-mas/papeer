@@ -7,8 +7,6 @@ import type { paths } from '../../api/schema.d.ts';
  * responses are unknown in that schema, so the driver validates them before use.
  */
 export const bootstrapRoutes = {
-  hold: '/api/edits/legacy-startup/read',
-  legacyPresence: '/api/edits/legacy-startup/presence',
   readContext: '/api/edits/bootstrap/local-context/read',
   provisionContext: '/api/edits/bootstrap/local-context/provision',
   discover: '/api/edits/bootstrap/discover',

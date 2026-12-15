@@ -1,7 +1,6 @@
 /** The static website talks only to Google, never to a desktop sidecar. */
 import type { DriveEditStorage } from '../adapters/drive/editTransfer.ts';
 import type { ResourceMetadata } from '../runtime/edits/contracts.ts';
-import { createBrowserLegacyDriveRead } from '../adapters/browser/legacyDrive.ts';
 export const CLIENT_ID = import.meta.env?.VITE_GOOGLE_CLIENT_ID
   || "208743866503-mtrhc6kjigbp8kc6kqo6fllg23gc70sj.apps.googleusercontent.com";
 const API = "https://www.googleapis.com/drive/v3/files";
@@ -16,14 +15,6 @@ declare global {
     } } };
   }
 }
-
-export type Item = { id: string; title?: string; original_name?: string; kind?: string; parent_id?: string | null;
-  collection_name?: string; [key: string]: unknown };
-export type DriveFile = { id: string; sha256: string; size: number; mime: string };
-export type Manifest = { version: 1; updated_at: string; revision: string; items: Item[]; folder_id?: string;
-  attachments: { id: string; owner_id: string; format: string; title: string }[]; files: Record<string, DriveFile> };
-export type LibraryChoice = { id: string; name: string; modifiedTime: string };
-export type Database = Record<string, Record<string, unknown>[]>;
 
 export class DriveHttpError extends Error {
   readonly status: number;
@@ -291,44 +282,6 @@ export class DriveSession {
     if (this.providerScopeSignal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   }
 
-  async libraries(): Promise<LibraryChoice[]> {
-    const items: LibraryChoice[] = [];
-    let pageToken = "";
-    do {
-      const params = new URLSearchParams({ q: "trashed = false and properties has { key='papeer' and value='library-v1' }",
-        fields: "nextPageToken,files(id,name,modifiedTime)", orderBy: "modifiedTime desc", pageSize: "100" });
-      if (pageToken) params.set("pageToken", pageToken);
-      const page = await this.request("?" + params, response => response.json());
-      items.push(...page.files);
-      pageToken = page.nextPageToken ?? "";
-    } while (pageToken);
-    return items;
-  }
-
-  legacyDriveRead() {
-    return createBrowserLegacyDriveRead((resource, path, format) => this.request<unknown>(path,
-      response => format === 'json' ? response.json() : response.arrayBuffer().then(value => new Uint8Array(value)), undefined, {}, false, resource));
-  }
-
-  async manifest(id: string): Promise<Manifest> {
-    return parseManifest(await this.request(`/${encodeURIComponent(id)}?alt=media`, response => response.json()));
-  }
-
-  async annotationFiles(libraryId: string, signal?: AbortSignal): Promise<{ id: string; name: string; size: string }[]> {
-    if (!/^[\w-]+$/.test(libraryId)) throw new Error("ライブラリIDが不正です。");
-    const files: { id: string; name: string; size: string }[] = [];
-    let pageToken = "";
-    do {
-      const params = new URLSearchParams({ q: "trashed = false and properties has { key='papeer' and value='ink-v1' }"
-        + ` and properties has { key='library' and value='${libraryId}' }`,
-        fields: "nextPageToken,files(id,name,size)", pageSize: "1000" });
-      if (pageToken) params.set("pageToken", pageToken);
-      const page = await this.request("?" + params, response => response.json(), signal);
-      files.push(...page.files); pageToken = page.nextPageToken ?? "";
-    } while (pageToken);
-    return files;
-  }
-
   async annotation(id: string, signal?: AbortSignal): Promise<unknown> {
     return this.request(`/${encodeURIComponent(id)}?alt=media`, response => response.json(), signal);
   }
@@ -362,8 +315,11 @@ export class DriveSession {
     const file = await this.request(`/${encodeURIComponent(blobId)}?fields=size,properties`, response => response.json());
     if (file.properties?.papeer !== 'edits-resource-v1' || file.properties?.scope !== namespace
       || file.properties?.sha256 !== metadata.sha256 || Number(file.size) !== metadata.byteLength) throw new Error('resource-scope-or-version');
-    const blob = await this.file({ id: blobId, sha256: metadata.sha256, size: metadata.byteLength, mime: metadata.mediaType });
-    return new Uint8Array(await blob.arrayBuffer());
+    const buffer = await this.request(`/${encodeURIComponent(blobId)}?alt=media`, response => response.arrayBuffer());
+    if (buffer.byteLength !== metadata.byteLength) throw new Error("ファイルが完全に届きませんでした。再読み込みしてください。");
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)), b => b.toString(16).padStart(2, "0")).join("");
+    if (digest !== metadata.sha256) throw new Error("ファイルの内容が保存時と一致しません。Windows版から再アップロードしてください。");
+    return new Uint8Array(buffer);
   }
 
   async saveSharedResource(namespace: string, folderId: string, resource: { metadata: ResourceMetadata; bytes: Uint8Array }): Promise<void> {
@@ -412,99 +368,4 @@ export class DriveSession {
     }
     await this.saveSharedEdit(namespace, folderId, metadata.id, { kind: 'resource', metadata, blobId });
   }
-
-  async saveAnnotation(libraryId: string, folderId: string | undefined, id: string, operation: unknown): Promise<void> {
-    // Small immutable JSON files: neither the snapshot nor another device's edits are overwritten.
-    const folder = folderId || (await this.request(`/${encodeURIComponent(libraryId)}?fields=parents`, response => response.json())).parents?.[0];
-    if (!folder || !/^[\w-]+$/.test(folder)) throw new Error("保存フォルダーが見つかりません。PCから再アップロードしてください。");
-    const boundary = "papeer_" + crypto.randomUUID();
-    const metadata = { name: `ink-${id}.json`, parents: [folder], mimeType: "application/json",
-      properties: { papeer: "ink-v1", library: libraryId } };
-    const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`
-      + `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(operation)}\r\n--${boundary}--`;
-    await this.request("?uploadType=multipart&fields=id", async () => undefined, undefined,
-      { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body }, true);
-  }
-
-  async noteFiles(libraryId: string): Promise<{ id: string }[]> {
-    if (!/^[\w-]{1,100}$/.test(libraryId)) throw new Error("ライブラリIDが不正です。");
-    const files: { id: string }[] = [];
-    let pageToken = '';
-    do {
-      const params = new URLSearchParams({ q: "trashed = false and properties has { key='papeer' and value='notes-v1' } and properties has { key='library' and value='" + libraryId + "' }", fields: 'nextPageToken,files(id)', pageSize: '1000' });
-      if (pageToken) params.set('pageToken', pageToken);
-      const page = await this.request('?' + params, response => response.json());
-      files.push(...page.files); pageToken = page.nextPageToken ?? '';
-    } while (pageToken);
-    return files;
-  }
-
-  async saveNote(libraryId: string, folderId: string | undefined, operation: import('../runtime/noteDocuments').NoteOperation) {
-    const folder = folderId || (await this.request('/' + encodeURIComponent(libraryId) + '?fields=parents', response => response.json())).parents?.[0];
-    if (!folder) throw new Error('保存先が見つかりません。');
-    const upload = async (name: string, text: string, kind: string) => {
-      const boundary = 'papeer_' + crypto.randomUUID();
-      const metadata = { name, parents: [folder], mimeType: 'application/json', properties: { papeer: kind, library: libraryId } };
-      const body = ['--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata), '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', text, '--' + boundary + '--'].join('\r\n');
-      return this.request('?uploadType=multipart&fields=id', response => response.json(), undefined, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body }, true);
-    };
-    const { note, ...op } = operation;
-    let blob: { id: string; sha256: string; size: number } | undefined;
-    if (note) {
-      const content = JSON.stringify(note), bytes = new TextEncoder().encode(content);
-      if (bytes.length > 20 * 1024 * 1024) throw new Error('ノートが大きすぎます。ページを分けて保存してください。');
-      const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(n => n.toString(16).padStart(2, '0')).join('');
-      const result = await upload('note-blob-' + sha256 + '.json', content, 'note-blob-v1');
-      blob = { id: result.id, sha256, size: bytes.length };
-    }
-    await upload('note-' + op.id + '.json', JSON.stringify({ ...op, ...(blob ? { blob } : {}) }), 'notes-v1');
-  }
-
-  async file(file: DriveFile, signal?: AbortSignal): Promise<Blob> {
-    const buffer = await this.request(`/${encodeURIComponent(file.id)}?alt=media`, response => response.arrayBuffer(), signal);
-    if (buffer.byteLength !== file.size) throw new Error("ファイルが完全に届きませんでした。再読み込みしてください。");
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)), b => b.toString(16).padStart(2, "0")).join("");
-    if (digest !== file.sha256) throw new Error("ファイルの内容が保存時と一致しません。Windows版から再アップロードしてください。");
-    return new Blob([buffer], { type: file.mime });
-  }
-}
-
-export function parseManifest(value: unknown): Manifest {
-  const m = value as Manifest | null;
-  if (!m || m.version !== 1 || !Array.isArray(m.items) || !Array.isArray(m.attachments)
-    || !m.files || typeof m.files !== "object" || Array.isArray(m.files) || typeof m.updated_at !== "string" || typeof m.revision !== "string"
-    || (m.folder_id !== undefined && (typeof m.folder_id !== "string" || !/^[\w-]+$/.test(m.folder_id)))
-    || m.items.some(item => !item || typeof item.id !== "string" || !/^[a-f0-9]{32}$/.test(item.id))
-    || new Set(m.items.map(item => item.id)).size !== m.items.length
-    || m.attachments.some(a => !a || typeof a.id !== "string" || typeof a.owner_id !== "string" || typeof a.title !== "string")
-    || Object.entries(m.files).some(([name, file]) => !name || name.startsWith("/") || name.includes("\\")
-      || name.split("/").includes("..") || !file || typeof file.id !== "string" || !/^[\w-]+$/.test(file.id)
-      || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.size) || file.size < 0 || typeof file.mime !== "string")) {
-    throw new Error("対応していない、または壊れたライブラリです。Windows版から再アップロードしてください。");
-  }
-  return m;
-}
-
-export function itemFiles(manifest: Manifest, itemId: string): string[] {
-  const paths = Object.keys(manifest.files).filter(p => p.startsWith(`papers/${itemId}/`) || p.startsWith(`web/${itemId}/`))
-    // Review rollback copies are retained in the snapshot, but are not current reading materials.
-    .filter(p => !p.startsWith(`papers/${itemId}/review-backups/`))
-    .filter(p => !p.endsWith("-annotated.pdf") || !manifest.files["web-annotations.json"]
-      || !manifest.files[p.replace(/^web\//, "papers/").replace("-annotated.pdf", ".pdf")]);
-  const rank = (p: string) => p === `web/${itemId}/original-annotated.pdf` ? 0 : p === `papers/${itemId}/original.pdf` ? 1
-    : p === `web/${itemId}/translated-annotated.pdf` ? 2 : p === `papers/${itemId}/translated.pdf` ? 3
-    : p.endsWith(".md") ? 4 : p.endsWith(".html") ? 5 : 6;
-  return paths.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-}
-
-export function fileLabel(path: string, manifest: Manifest): string {
-  const name = path.split("/").pop() ?? path;
-  const relative = path.replace(/^(?:papers|web)\/[a-f0-9]{32}\//, "");
-  const attachment = manifest.attachments.find(a => path === `papers/${a.owner_id}/attachments/${a.id}.${a.format}`);
-  // Only current, top-level outputs get the friendly document names. Keep history distinguishable
-  // in the explicit all-files view, even when it has the same basename as a current PDF.
-  if (relative.includes("/")) return attachment?.title || relative;
-  return attachment?.title || ({ "original.pdf": "原文・ノート", "translated.pdf": "日本語訳",
-    "original-annotated.pdf": "原文・ノート（手書き入り）", "translated-annotated.pdf": "日本語訳（手書き入り）",
-    "article.md": "サマリー", "translation.md": "翻訳テキスト" } as Record<string, string>)[name] || name;
 }

@@ -6,7 +6,6 @@ import pytest
 
 from papeer.core.config import DEFAULT_BASE_URL, Settings, device_settings_path
 from papeer.providers import BACKENDS, ProviderBackend, backend_class, create_provider, spec_for, specs
-from papeer.providers.antigravity import AntigravityProvider
 
 
 def test_every_connection_has_a_unique_spec():
@@ -39,11 +38,7 @@ def test_unknown_connection_is_rejected():
 
 
 @pytest.mark.parametrize("provider", ["antigravity", "gemini"])
-def test_retired_connection_cannot_be_started_or_listed(provider, monkeypatch):
-    def never_construct(*args, **kwargs):
-        pytest.fail("A retired transport must not be constructed by a public entry point")
-
-    monkeypatch.setattr(AntigravityProvider, "__init__", never_construct)
+def test_retired_connection_cannot_be_started_or_listed(provider):
     assert provider not in BACKENDS
     with pytest.raises(ValueError, match="Antigravity連携は提供を終了"):
         backend_class(provider)

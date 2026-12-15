@@ -28,8 +28,6 @@ Other JSON fixtures contain test cases maintained in the repository.
 
 `shared-migration-ids.json`は一回変換の安定IDの固定golden値です。Pythonのversion付きcontent codecで計算したhashを、TypeScriptのconverterでも照合します。IDはlibrary・種類・source key配列から作る独自UUIDv8で、UUIDv5として扱いません。原文/訳文、Unicode、区切り文字の曖昧性を含み、run ID・epoch・列挙順に依存しません。通常のfixture再生成では書き換えず、ID規則の変更が必要な場合に意図的に更新します。
 
-全7種の旧筆跡は`frontend/tests/support/legacyInkFixture.ts`で旧生成/handle実装から作ります。portrait/landscape、回転・拡縮、横幅が変更された複数行の文字、短軸/ページ端の矢頭を含み、TS単体とPC実HTTP/SQLite・Chromium/WebKitの実IndexedDB試験で共通converterへ渡します。ユーザーの元データや実Driveへは書き込みません。
-
 `shared-edits.json`の`annotations`は、付箋・本文highlightの共通契約です。文字offsetが既知/未索引の場合、分類/コメント/引用、未知の日時/色、UTC日付境界と最大6桁の秒小数、壊れたrange/quad/metadata/ID/色を含みます。TypeScriptとPythonで同じvalid/invalid値を検証します。
 
 `frontend/e2e/fixtures/legacyAnnotations.py`は専用の一時libraryだけへ旧APIで2pageと全注釈を作り、read-only SQLで元記録を読み出します。SQLiteのrects JSON文字列・UTC日時・64bit IDとNotebook安定page IDを実際の形式で共通変換へ渡します。新保存/再起動/Undo/Redo後も旧table行・fileが変化しないことを検証します。これは本番の全領域backup/停止gateの代用ではありません。

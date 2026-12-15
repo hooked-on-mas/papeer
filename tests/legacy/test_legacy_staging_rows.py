@@ -11,11 +11,8 @@ from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import sqlite3
-import subprocess
 import threading
-import uuid
 
 import pytest
 
@@ -26,8 +23,6 @@ from papeer.core.migrations import legacy_inventory, legacy_staging_rows as rows
 from papeer.core.migrations.legacy_inventory import inventory_source, notebook_row_table
 from papeer.core.migrations.legacy_staging_rows import RowBudget, extract_staging_rows, normalize_notebook_table, row_reasons
 
-FRONTEND = Path(__file__).resolve().parents[2] / 'frontend'
-BRIDGE = FRONTEND / 'tests' / 'migrations' / 'conversionInputBridge.ts'
 COLLECTION_CASES = json.loads((Path(__file__).resolve().parents[1] / 'fixtures' / 'collection_paths.json').read_text('utf-8'))['normalize']
 MARK = ("INSERT INTO bookmarks(paper_id,page,side,quote,label,note,anchor_y,anchor_x,kind,color,rects)"
         " VALUES(?,?,?,?,?,?,.2,.3,?,?,?)")
@@ -234,35 +229,6 @@ def poisoned(tmp_path):
     return synthetic, source, tables
 
 
-def sealed_manifest(tables):
-    """A manifest in the form conversion_input builds, with every Notebook blocked (nothing is extracted), sealed like the product."""
-    def blocked(table):
-        return {'sourceDocumentId': table['sourceDocumentId'], 'notebookEntry': table['notebookEntry'], 'pageIds': table['pageIds'],
-                'rows': {key: table[key] for key in ('pages', 'ink', 'bookmarks')}, 'status': 'blocked',
-                'reason': table['problem'] or 'notebook-annotation-unmapped', 'coverage': None, 'incomplete': []}
-    body = {'version': 1, 'scope': 'native-legacy-conversion-input-v1', 'runId': str(uuid.uuid4()), 'peerId': str(uuid.uuid4()),
-            'libraryId': str(uuid.uuid4()), 'journalRecordSha256': '1' * 64, 'selectionSha256': '2' * 64, 'inputSetSha256': '3' * 64,
-            'sources': [{'kind': kind, 'sourceId': '4' * 64, 'backupId': str(uuid.uuid4()), 'planSha256': '5' * 64, 'observationSha256': '6' * 64,
-                         'inventorySha256': '7' * 64, 'entryCount': 1, 'totalBytes': 1} for kind in ('desktop-library', 'canonical', 'device')],
-            'inventory': {'reportSha256': '8' * 64, 'summary': {'supported': 0, 'retainedBlocking': 0, 'unknown': 0, 'blockingReasons': []}},
-            'sqlite': {'journalMode': 'rollback', 'walEntries': [], 'walComplete': True, 'userVersion': 9, 'quickCheck': 'ok', 'notebooksListable': True},
-            'notebooks': [blocked(table) for table in tables],
-            'wholeLibrary': {'status': 'refused', 'reasons': ['notebook-extraction-blocked', 'uncollected-source']}}
-    return {**body, 'manifestSha256': edit_content_hash(body)}
-
-
-def run_bridge(manifest):
-    node = shutil.which('node')
-    assert node, 'node is required for the TypeScript half of this test'
-    process = subprocess.Popen([node, '--experimental-transform-types', '--disable-warning=ExperimentalWarning', str(BRIDGE)], cwd=FRONTEND,
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
-    try:
-        stdout, stderr = process.communicate(json.dumps({'manifest': manifest, 'extractions': []}), timeout=60)
-    except subprocess.TimeoutExpired:
-        pytest.fail(f'node bridge did not finish within 60s; left running as PID {process.pid}')     # never killed (the established policy)
-    return process.returncode, stdout, stderr
-
-
 def test_a_notebook_row_table_with_rows_the_manifest_cannot_hold_is_normalized_and_blocked(tmp_path):
     synthetic, _source, tables = poisoned(tmp_path)
     a, b = synthetic.ids['A'], synthetic.ids['B']
@@ -287,19 +253,6 @@ def test_a_notebook_row_table_with_rows_the_manifest_cannot_hold_is_normalized_a
     clean.update(pages=[{'number': n, 'pageId': i} for n, i in enumerate(clean['pageIds'], 1)], ink=[], bookmarks=[], problem=None, unmapped=0)
     assert normalize_notebook_table(clean) == clean
     assert normalize_notebook_table({**clean, 'problem': 'notebook-json-invalid', 'unmapped': 1})['problem'] == 'notebook-json-invalid'
-
-
-def test_typescript_refuses_the_raw_manifest_and_reads_the_normalized_one(tmp_path):
-    synthetic, _source, tables = poisoned(tmp_path)
-    a, b = synthetic.ids['A'], synthetic.ids['B']
-    code, stdout, stderr = run_bridge(sealed_manifest(tables))
-    assert code == 1 and stdout == '' and stderr == '{"error":"conversion-input-manifest-invalid"}', (stdout, stderr)       # the problem is real
-    cleaned = [normalize_notebook_table(table) for table in tables]
-    code, stdout, stderr = run_bridge(sealed_manifest(cleaned))
-    assert code == 0, stderr[-2000:]
-    result = {item['sourceDocumentId']: item for item in json.loads(stdout)['notebooks']}
-    assert result[a] == {'sourceDocumentId': a, 'status': 'blocked', 'reason': 'notebook-rows-unreadable'}
-    assert result[b] == {'sourceDocumentId': b, 'status': 'blocked', 'reason': 'notebook-annotation-unmapped'}      # the untouched Notebook is read as it was
 
 
 # RX-4 ------------------------------------------------------------------------------------------------------------------

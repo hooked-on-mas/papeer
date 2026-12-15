@@ -43,7 +43,6 @@ RENDER_EXCLUDED = {
     "translation/translation_context.py": "依頼の形（送る項目・前後の文脈・辞書）",
     "translation/translation_preview.py": "翻訳中のページ表示の置き場所",
     "providers/__init__.py": "AI 接続（翻訳キャッシュは接続先・モデルで区別）",
-    "providers/antigravity.py": "AI 接続（翻訳キャッシュは接続先・モデルで区別）",
     "providers/base.py": "AI 接続（翻訳キャッシュは接続先・モデルで区別）",
     "providers/claude_code.py": "AI 接続（翻訳キャッシュは接続先・モデルで区別）",
     "providers/codex.py": "AI 接続（翻訳キャッシュは接続先・モデルで区別）",

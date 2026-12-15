@@ -144,7 +144,6 @@ export class BootstrapSession {
  }
  cancelPendingView() { if (this.closing || this.state.phase === 'closed') return; this.invalidate(); this.offlineConnection?.hostLost(); if (this.runtime) { this.runtime.navigation.setAvailable(false); this.runtime.binding.sessions.deactivateForHostLoss(); this.runtime.binding.replication.suspend(); }
   this.update({ phase: this.runtime ? 'recovery-required' : 'idle', locked: !!this.runtime, error: 'cancelled' }); }
- getNativePreparation() { return this.driver.getNativePreparation?.() ?? null; }
  getActiveRuntime(): LibraryRuntime | null { return this.state.phase === 'ready' && !this.state.locked ? this.runtime : null; }
  /** Host connection must retain the previous subtree while locked; this is not authority to edit it. */
  getRetainedRuntime(): LibraryRuntime | null { return this.runtime; }

@@ -15,7 +15,7 @@ import { validateCanonicalDevicePeer, validateCanonicalInitializeRequest, editSc
 import { validateStructure } from '../../runtime/edits/schemaValidator.ts';
 import type { EditScope } from '../../runtime/edits/ports.ts';
 import type { InitializationOutcome } from '../../runtime/edits/canonicalInitializationStorage.ts';
-import type { ActiveLibraryProof, BootstrapDiscovery, BootstrapHostDriver, HostLease, LibraryHandle, NativePreparationStatus, NativePreviewBlocked, NativePreviewBlockedReason, OwnerInitializationFacade, ScopeResources } from '../../features/bootstrap/bootstrapPorts.ts';
+import type { ActiveLibraryProof, BootstrapDiscovery, BootstrapHostDriver, HostLease, LibraryHandle, OwnerInitializationFacade, ScopeResources } from '../../features/bootstrap/bootstrapPorts.ts';
 import { RuntimeIoGate, type RuntimeIoGateHooks } from '../../runtime/lifecycle/RuntimeIoGate.ts';
 import { admissionHeader, authorizationHeader, bootstrapRoutes as routes, hostLeaseHeader, type BootstrapBody, type BootstrapPath, type ContextWire, type DiscoveryWire, type InspectWire, type RevalidateWire } from './canonicalBootstrapWire.ts';
 
@@ -98,7 +98,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
   function knownProof(value: ActiveLibraryProof): Proof {
     const proof = proofs.get(value); if (!proof || !sameScope(value.scope, proof.scope)) throw new Error('invalid-admission'); return proof;
   }
-  async function wire<T>(path: string, body: unknown, signal: AbortSignal, lease?: Lease, admission?: string, providerOperation?: string, acceptStatuses?: readonly number[]): Promise<T> {
+  async function wire<T>(path: string, body: unknown, signal: AbortSignal, lease?: Lease, admission?: string, providerOperation?: string): Promise<T> {
     const offlineRequest = path.startsWith('/api/edits/provider-owner/offline/');
     if (offlineRequest && (signal.aborted || closed || (lease && !lease.active))) throw new NativeOfflineRejected('offline-request-rejected');
     check(signal); if (closed || (lease && !lease.active)) throw new Error('host-unavailable');
@@ -114,8 +114,6 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       catch (parseError) { if (response.ok) throw parseError; bodyValue = undefined; }
       check(signal);
       if (closed || (lease && !lease.active)) throw new Error('host-unavailable'); check(controller.signal);
-      // A status the caller named is a value (a refusal), not a failure: no invalidation, 401 is never accepted.
-      if (!response.ok && response.status !== 401 && acceptStatuses?.includes(response.status)) return bodyValue as T;
       if (!response.ok) {
         const detail = bodyValue && typeof bodyValue === 'object' ? (bodyValue as { detail?: unknown }).detail : undefined;
         if (offlineRequest) {
@@ -263,51 +261,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
     },
   });
   function textProviderId(value: unknown): string { if (typeof value !== 'string' || !value) throw new Error('invalid-provider-response'); return value; }
-  const preparationCall = async (action: 'status' | 'start' | 'resume' | 'abandon', signal: AbortSignal, runId?: string): Promise<NativePreparationStatus> => {
-    if (runId !== undefined && !validId(runId)) throw new Error('maintenance-invalid-request');
-    const value = object(await wire('/api/edits/legacy-maintenance/' + action, runId === undefined ? {} : { runId }, signal), 'maintenance-invalid-response');
-    if (!['idle', 'running', 'captured', 'failed', 'recovery-required', 'cancelled', 'blocked'].includes(String(value.state)) || value.scope !== 'native-preparation-only'
-        || (value.runId !== undefined && !validId(value.runId)) || (value.phase !== undefined && typeof value.phase !== 'string')
-        || (value.failure !== undefined && value.failure !== null && typeof value.failure !== 'string')) throw new Error('maintenance-invalid-response');
-    return value as unknown as NativePreparationStatus;
-  };
-  const previewReasons: readonly string[] = ['preview-busy', 'preview-shutdown-pending', 'preview-cancelled', 'preview-capacity-exceeded', 'preview-unavailable'];
-  const isSelector = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
-  /** Refusals (409) and results (200) share one envelope check: anything else is an invalid response. */
-  const previewCall = async (runId: string, selector: string | undefined, signal: AbortSignal): Promise<Record<string, unknown>> => {
-    if (!validId(runId) || selector !== undefined && !isSelector(selector)) throw new Error('preview-invalid-request');
-    const value = object(await wire('/api/edits/legacy-maintenance/' + (selector === undefined ? 'notebooks' : 'notebook-preview'),
-      selector === undefined ? { runId } : { runId, selector }, signal, undefined, undefined, undefined, [409]), 'preview-invalid-response');
-    if (value.scope !== 'native-notebook-preview-only') throw new Error('preview-invalid-response');
-    return value;
-  };
-  const previewBlocked = (value: Record<string, unknown>): NativePreviewBlocked | null => {
-    if (!('state' in value)) return null;
-    if (value.state !== 'blocked' || typeof value.reason !== 'string' || !previewReasons.includes(value.reason) || Object.keys(value).length !== 3) throw new Error('preview-invalid-response');
-    return { status: 'blocked', reason: value.reason as NativePreviewBlockedReason };
-  };
-  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
   return {
-    getNativePreparation() {
-      return { status: signal => preparationCall('status', signal), start: signal => preparationCall('start', signal),
-        resume: (runId, signal) => preparationCall('resume', signal, runId), abandon: (runId, signal) => preparationCall('abandon', signal, runId),
-        async notebookSelectors(runId, signal) {
-          const value = await previewCall(runId, undefined, signal), blocked = previewBlocked(value); if (blocked) return blocked;
-          if (!Array.isArray(value.selectors) || value.selectors.length > 256 || !value.selectors.every(isSelector) || new Set(value.selectors).size !== value.selectors.length) throw new Error('preview-invalid-response');
-          return { status: 'ok', selectors: value.selectors as string[] };
-        },
-        async notebookPreview(runId, selector, signal) {
-          const value = await previewCall(runId, selector, signal), blocked = previewBlocked(value); if (blocked) return blocked;
-          const entry = object(value.entry, 'preview-invalid-response'), coverage = object(value.coverage, 'preview-invalid-response');
-          if (value.sourceDocumentId !== selector || typeof value.libraryId !== 'string' || !value.libraryId || typeof value.bytesBase64 !== 'string' || value.bytesBase64.length > 8 * 1024 * 1024
-              || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256) || !count(entry.byteLength)
-              || !Array.isArray(value.annotations) || !Array.isArray(value.incomplete) || value.incomplete.some(item => typeof item !== 'string')
-              || !count(coverage.pageRows) || !count(coverage.inkRows) || !count(coverage.bookmarkRows)) throw new Error('preview-invalid-response');
-          return { status: 'ok', value: { libraryId: value.libraryId, sourceDocumentId: selector, entry: { sha256: entry.sha256, byteLength: entry.byteLength as number },
-            bytesBase64: value.bytesBase64, annotations: value.annotations as never, incomplete: value.incomplete as string[],
-            coverage: { pageRows: coverage.pageRows as number, inkRows: coverage.inkRows as number, bookmarkRows: coverage.bookmarkRows as number } } };
-        } };
-    },
     getProvider() { return provider; },
     getOffline() { return offline; },
     providerOffline(value) { return !!knownProof(value).offline; },

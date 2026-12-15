@@ -79,12 +79,6 @@ test('tree windowing approval is view-only and does not grant host storage or pa
   }
 });
 
-test('one-time converters depend on the common model and never on legacy editors or host storage', () => {
-  const roots = readdirSync(path.join(src, 'migrations')).filter(file => /\.ts$/.test(file)).map(file => path.join(src, 'migrations', file));
-  for (const root of roots) assert.deepEqual(graphBoundaryViolations(root, src, { forbiddenPaths: /^(api|store|web|adapters|features)\// }), []);
-});
-
-
 test('portable PDF writer is domain-only and its worker envelope is restricted', () => {
   const base = 'features/reader/pdf/export/';
   const allowedPackagesByModule = { [base+'vectorWriter.ts']: ['pdf-lib','@pdf-lib/fontkit'], [base+'paper.ts']: ['pdf-lib'] };

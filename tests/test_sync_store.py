@@ -12,9 +12,8 @@ import zlib
 
 import pytest
 
-from papeer.core import drive_sync_v2 as v2, local_history, sync_store
+from papeer.core import local_history, sync_store
 from papeer.core.local_history import SourceUnreadable
-from papeer.core.sync_client import SYNC_CLIENT
 from papeer.core.sync_store import GenerationStore, NewerFormatError, View
 
 NOW = datetime(2026, 9, 29, tzinfo=timezone.utc)
@@ -240,22 +239,6 @@ def test_a_generation_is_recorded_in_the_history_from_the_blobs_it_lacks(store, 
         local_history.record_manifest(root, other["files"], other["db"], store.blob_path, kind="set_aside",
                                       library_hash=other["hash"], counts=None, schema_version=1)
     assert len(local_history.entries(root)) == 1
-
-
-# --- What the user is told while waiting ---
-
-def test_a_wait_is_told_more_firmly_after_a_day(monkeypatch):
-    monkeypatch.setattr(sync_store, "_now", lambda: NOW)
-    state = {"waiting": {"reason": "arrival", "device": "PC-A", "missing": 12, "heads": ["1" * 32],
-                         "since": (NOW - timedelta(hours=1)).isoformat()}}
-    told = v2.waiting_status(state)
-    assert told["message"] == "PC-A のデータが届くのを待っています（残り 12 ファイル）。" and not told["overdue"]
-    state["waiting"]["since"] = (NOW - timedelta(hours=25)).isoformat()
-    told = v2.waiting_status(state)
-    assert told["overdue"] and f"PC-A の{SYNC_CLIENT}の同期が止まっていないか" in told["message"]
-    assert v2.waiting_status({"waiting": {"reason": "base", "since": NOW.isoformat()}})["message"] \
-        == "前回の同期データが届くのを待っています。"
-    assert v2.waiting_status({}) is None
 
 
 def test_a_view_of_nothing_has_no_heads():
