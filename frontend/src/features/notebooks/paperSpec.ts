@@ -3,9 +3,12 @@
  * what is remembered of the last notebook made. Pure, so that the store's saved data and the tests can use
  * it without the notebook screens.
  */
-import type { components } from "../../api/schema";
-
-export type NotebookPaper = components["schemas"]["NotebookPaper"];
+export type NotebookPaper = {
+  size?: "A4" | "B5" | "A5" | "Letter" | "16:9";
+  orientation?: "portrait" | "landscape";
+  template?: "blank" | "ruled7" | "ruled6" | "ruled5" | "grid5" | "grid10" | "dot5" | "cornell";
+  color?: "white" | "cream" | "dark";
+};
 
 export const DEFAULT_PAPER = { size: "A4", orientation: "portrait", template: "ruled7", color: "white" } satisfies NotebookPaper;
 export const PAPER_SIZES = ["A4", "B5", "A5", "Letter", "16:9"] as const;
