@@ -34,17 +34,34 @@ _LOGIN_FAILURES = ("drive-provider-not-connected", "drive-provider-auth-changed"
 RECEIVE_TIMEOUT = 300.0
 
 
+def _migration_required() -> CommandError:
+    return CommandError(
+        "internal",
+        "旧形式のデータベースです。移行ツール（tools/migrate_storage_2026.py）を実行してください。",
+        hint="移行手順に従ってデータを変換してから、もう一度実行してください。",
+        details={"reason": "migration-required"},
+    )
+
+
 @contextmanager
 def _lease(authorization: str | None) -> Iterator[str | None]:
     """A lease of this PC's library database, released at the end; None when there is no library yet."""
-    status = discover_local_grant(deps.get_canonical_storage_path())["status"]
+    state = discover_local_grant(deps.get_canonical_storage_path())
+    status = state["status"]
     if status == "setup-required":
         yield None
         return
+    if status == "recovery-required" and state.get("reason") == "migration-required":
+        raise _migration_required()
     if status != "ready":
         raise CommandError("internal", "ライブラリのデータを確認できません。", hint="アプリを開いて確認してください。",
                            details={"status": status})
-    lease = authority.issue(authorization)
+    try:
+        lease = authority.issue(authorization)
+    except AuthorityError as error:
+        if str(error) == "migration-required":
+            raise _migration_required() from None
+        raise
     try:
         yield lease
     finally:
@@ -73,8 +90,26 @@ def list_libraries(authorization: str | None) -> list[dict[str, Any]]:
 
 
 def _unavailable(error: AuthorityError) -> CommandError:
+    if str(error) == "migration-required":
+        return _migration_required()
     return CommandError("internal", "このライブラリは今は読み書きできません。", hint="アプリで開いて確認してください。",
                         details={"reason": str(error)})
+
+
+@contextmanager
+def maintenance_db(authorization: str | None, *, write: bool = False) -> Iterator[Any]:
+    """Library-wide database connection for `maint verify` / `maint gc` (None if no DB is provisioned yet)."""
+    with _lease(authorization) as lease:
+        if lease is None:
+            yield None
+            return
+        try:
+            with authority.maintenance_transaction(authorization, lease, write=write) as db:
+                yield db
+        except AuthorityError as error:
+            if str(error) == "unauthorized":
+                raise
+            raise _unavailable(error) from None
 
 
 @contextmanager

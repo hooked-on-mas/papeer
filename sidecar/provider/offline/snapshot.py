@@ -1,7 +1,7 @@
 """Strict local revalidation of the exact provider activation enrolled while live."""
-import hashlib
 import json
 from copy import deepcopy
+from papeer.store import resource_files
 from papeer.store.model import canonical_json
 from papeer.store.repository import SqliteEditRepository
 from papeer.store.provider.activation import assert_provider_schema, _check_plan
@@ -66,12 +66,17 @@ def read(db, context, value):
     namespace = canonical_json([scope['accountId'], scope['libraryId'], scope['epoch']])
     checkpoint = checked['publication']['manifest']['checkpointSha256']
     if not db.execute('SELECT 1 FROM edit_checkpoints WHERE scope=? AND sha256=?', (namespace, checkpoint)).fetchone(): fail()
+    files = resource_files.for_connection(db)
     resources = []
     for resource in checked['resources']:
         metadata = resource['metadata']
-        row = db.execute('SELECT payload FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner, request, metadata['id'])).fetchone()
-        if not row or type(row[0]) is not bytes or len(row[0]) != metadata['byteLength'] or hashlib.sha256(row[0]).hexdigest() != metadata['sha256']: fail()
-        resources.append({'id': metadata['id'], 'bytes': row[0]})
+        row = db.execute('SELECT sha256 FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner, request, metadata['id'])).fetchone()
+        if not row or row[0] != metadata['sha256']: fail()
+        try:
+            data = files.read(metadata['sha256'], metadata['byteLength'])
+        except resource_files.ResourceFileError:
+            fail()
+        resources.append({'id': metadata['id'], 'bytes': data})
     repository = SqliteEditRepository.__new__(SqliteEditRepository)
     repository.scope, repository.namespace, repository.identity = scope, namespace, canonical_json([scope['accountId'], scope['libraryId']])
     repository._verify_dataset_resources(db, checked['publication']['manifest'])

@@ -12,6 +12,7 @@ import sqlite3
 import hashlib
 import pymupdf
 
+from papeer.store import resource_files
 from papeer.store.model import EditGraph, assert_snapshot, canonical_json, reject
 from papeer.store.contracts import validate_resourcemetadata, validate_repositorycheckpoint, validate_page
 from papeer.store.edits.resources import assert_resource_bindings, assert_resource_metadata, inspected_resource, publication_item
@@ -20,6 +21,8 @@ from papeer.store.edits.records import assert_edit_record, merge_edit_record, hi
 from papeer.store.edits.datasets import assert_dataset_checkpoint, assert_dataset_manifest, checkpoint_hash as dataset_checkpoint_hash
 from papeer.store.edits.dataset_control import (dataset_identity, dataset_access, assert_dataset_access, assert_dataset_control,
     assert_dataset_control_plan, assert_dataset_control_transition, assert_dataset_contained, copied_dataset_receipts)
+
+STORAGE_SCHEMA_VERSION = 2
 
 class StorageIntegrityError(Exception):
     """Stored bytes/keys disagree; not a definitive rejected user operation."""
@@ -45,11 +48,11 @@ def initialize_edit_schema(db):
     db.execute("CREATE INDEX IF NOT EXISTS edit_batch_target ON edit_batches(scope,target)")
     db.execute("CREATE TABLE IF NOT EXISTS edit_publications (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_resources (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
-    db.execute("CREATE TABLE IF NOT EXISTS edit_resource_bytes (scope TEXT NOT NULL,sha256 TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,sha256))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_checkpoints (scope TEXT NOT NULL,sha256 TEXT NOT NULL,PRIMARY KEY(scope,sha256))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_intents (scope TEXT NOT NULL,target TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,target))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_datasets (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_dataset_controls (identity TEXT PRIMARY KEY,payload TEXT NOT NULL,active_epoch TEXT,staging_epoch TEXT,frozen INTEGER NOT NULL,epochs TEXT NOT NULL)")
+    db.execute(f"PRAGMA user_version = {STORAGE_SCHEMA_VERSION}")
 
 
 class SqliteEditRepository:
@@ -219,13 +222,17 @@ class SqliteEditRepository:
         if dataset_identity(scope) != dataset_identity(self.scope):
             reject("dataset-scope")
         namespace = json.dumps([scope["accountId"], scope["libraryId"], scope["epoch"]], ensure_ascii=False, separators=(",", ":"))
+        files = resource_files.for_connection(db)
         for expected in manifest["resources"]:
             row = db.execute("SELECT payload FROM edit_resources WHERE scope=? AND id=?", (namespace, expected["id"])).fetchone()
-            body = db.execute("SELECT payload FROM edit_resource_bytes WHERE scope=? AND sha256=?", (namespace, expected["sha256"])).fetchone()
-            if not row or self._stored_resource(expected['id'],row[0]) != expected or body is None:
+            if not row or self._stored_resource(expected['id'], row[0]) != expected:
                 reject("dataset-resource-missing")
-            if not isinstance(body[0],bytes) or len(body[0]) != expected["byteLength"] or hashlib.sha256(body[0]).hexdigest() != expected["sha256"]:
-                raise StorageIntegrityError('stored-data-invalid')
+            try:
+                files.verify(expected["sha256"], expected["byteLength"])
+            except resource_files.ResourceFileMissing:
+                reject("dataset-resource-missing")
+            except resource_files.ResourceFileCorrupt as error:
+                raise StorageIntegrityError('stored-data-invalid') from error
 
     def read_intent(self, target_id):
         with self._transaction('intent') as db:
@@ -452,12 +459,17 @@ class SqliteEditRepository:
             existing = self._resource(db, resource_id)
             if existing is not None and existing != metadata:
                 reject("resource-id-reused")
-            saved = db.execute("SELECT payload FROM edit_resource_bytes WHERE scope=? AND sha256=?", (self.namespace,sha256)).fetchone()
-            if existing is not None and saved is None:
-                raise StorageIntegrityError('stored-data-invalid')
-            if saved is not None and (not isinstance(saved[0],bytes) or saved[0] != data):
-                raise StorageIntegrityError('stored-data-invalid')
-            db.execute("INSERT OR IGNORE INTO edit_resource_bytes VALUES(?,?,?)", (self.namespace, sha256, data))
+            files = resource_files.for_connection(db)
+            if existing is not None:
+                try:
+                    files.verify(sha256, len(data))
+                except resource_files.ResourceFileError as error:
+                    raise StorageIntegrityError('stored-data-invalid') from error
+            else:
+                try:
+                    files.write(sha256, data)
+                except resource_files.ResourceFileError as error:
+                    raise StorageIntegrityError('stored-data-invalid') from error
             db.execute("INSERT OR IGNORE INTO edit_resources VALUES(?,?,?)", (self.namespace, resource_id, canonical_json(metadata)))
         return metadata
 
@@ -466,16 +478,31 @@ class SqliteEditRepository:
             metadata = self._resource(db, resource_id)
             if metadata is None:
                 return None
-            row = db.execute("SELECT payload FROM edit_resource_bytes WHERE scope=? AND sha256=?", (self.namespace, metadata["sha256"])).fetchone()
-            if row is None:
-                raise StorageIntegrityError('stored-data-invalid')
-            if not isinstance(row[0],bytes): raise StorageIntegrityError('stored-data-invalid')
-            data = row[0]
+            files = resource_files.for_connection(db)
+            try:
+                data = files.read(metadata["sha256"], metadata["byteLength"])
+            except resource_files.ResourceFileError as error:
+                raise StorageIntegrityError('stored-data-invalid') from error
         assert_resource_metadata(metadata)
         if len(data) != metadata["byteLength"] or hashlib.sha256(data).hexdigest() != metadata["sha256"]:
             raise StorageIntegrityError('stored-data-invalid')
         self.authority.assert_current()
         return {"metadata": metadata, "bytes": data}
+
+    def resource_path(self, resource_id):
+        """Verify the resource exists and matches its SHA-256 without loading bytes; return (metadata, ResourceFiles)."""
+        with self._transaction('read-resource') as db:
+            metadata = self._resource(db, resource_id)
+            if metadata is None:
+                return None
+            files = resource_files.for_connection(db)
+            try:
+                files.verify(metadata["sha256"], metadata["byteLength"])
+            except resource_files.ResourceFileError as error:
+                raise StorageIntegrityError('stored-data-invalid') from error
+        assert_resource_metadata(metadata)
+        self.authority.assert_current()
+        return metadata, files
 
     def resource_hashes(self, resource_ids):
         """{resource id: sha256} of the stored ones, in one read."""

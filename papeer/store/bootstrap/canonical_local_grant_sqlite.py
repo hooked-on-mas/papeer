@@ -11,6 +11,7 @@ from papeer.store.bootstrap.canonical_local_grant import assert_local_owner_gran
 
 _KEY = 'primary-local-context'
 _GRANT = 'canonical_local_owner_grants'
+STORAGE_SCHEMA_VERSION = 2
 
 def _tables(db):
     return {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -22,6 +23,9 @@ def _occupied(db, tables):
         if name != _GRANT and (name.startswith('edit_') or name.startswith('canonical_')):
             if db.execute('SELECT 1 FROM "' + name.replace('"','""') + '" LIMIT 1').fetchone(): return True
     return False
+
+def _needs_migration(db, tables):
+    return 'edit_resource_bytes' in tables or _occupied(db, tables)
 
 def _grant(db):
     columns = db.execute('PRAGMA table_info(canonical_local_owner_grants)').fetchall()
@@ -46,7 +50,10 @@ def discover_local_grant(path):
         if not path.exists(): return {'status':'setup-required','reason':'absent'}
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
             db.execute('BEGIN'); tables = _tables(db)
+            version = db.execute('PRAGMA user_version').fetchone()[0]
             grant = _grant(db) if _GRANT in tables else None
+            if grant and _needs_migration(db, tables) and version != STORAGE_SCHEMA_VERSION:
+                return {'status':'recovery-required','reason':'migration-required'}
             if grant: return {'status':'ready','grant':grant}
             if _occupied(db,tables): return {'status':'recovery-required','reason':'ungranted-canonical-state'}
             return {'status':'setup-required','reason':'schema-upgrade' if _GRANT not in tables else 'absent'}

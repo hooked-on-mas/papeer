@@ -665,6 +665,26 @@ def test_sync_flag_waits_for_the_library_a_write_went_to_and_a_failure_to_send_i
         assert run([*argv, "--sync"], FakeTransport({}), stdin="x")[0] != 2, argv
 
 
+def test_maint_verify_and_gc_cli_commands():
+    ok_report = {"ok": True, "empty": False, "integrity": "ok", "userVersion": 2, "resourcesChecked": 3,
+                 "stagedChecked": 0, "filesTotal": 3, "filesBytes": 1200, "missing": [], "corrupt": [],
+                 "unreferencedCount": 0, "unreferencedBytes": 0, "stray": [], "scratchCount": 0}
+    code, stdout, _ = run(["--json", "maint", "verify"], FakeTransport({("POST", "/api/commands/maint/verify"): answer(ok_report)}))
+    assert code == 0 and envelope(stdout)["data"] == ok_report
+
+    bad_report = {**ok_report, "ok": False, "missing": [{"id": "r1", "sha256": "a" * 64}]}
+    code, stdout, _ = run(["--json", "maint", "verify"], FakeTransport({("POST", "/api/commands/maint/verify"): answer(bad_report)}))
+    assert code == 1 and envelope(stdout)["ok"] is False and envelope(stdout)["error"]["details"] == bad_report
+
+    gc_report = {"dryRun": True, "minAgeSeconds": 0.0, "deletedFiles": 2, "freedBytes": 500,
+                 "deletedScratch": 1, "keptUnreferenced": 0, "strayCount": 0}
+    transport = FakeTransport({("POST", "/api/commands/maint/gc"): answer(gc_report)})
+    code, stdout, _ = run(["--json", "maint", "gc", "--dry-run", "--min-age-seconds", "0"], transport)
+    assert code == 0 and envelope(stdout)["data"] == gc_report
+    assert transport.bodies("POST", "/api/commands/maint/gc") == [{"dryRun": True, "minAgeSeconds": 0.0}]
+    assert run(["maint", "gc", "--min-age-seconds", "-1"], transport)[0] == 2
+
+
 def test_the_sidecars_errors_become_the_codes_and_exit_codes_of_the_contract():
     cases = [
         (fail(409, "x", "translation-would-lose", hint="--replace を付けてください", details={"lostPages": 1}), 5, "translation-would-lose"),

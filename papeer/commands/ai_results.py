@@ -147,11 +147,11 @@ def prepare_source(repository, data_dir: Path, document_id: str, *, kind: str, p
     document = _document(repository, item)  # A result cannot be saved over several versions.
     paper = CachedPaper(data_dir, sha256)
     if not paper.cached:
-        resource = repository.read_resource(resource_id)
-        if resource is None:
+        located = repository.resource_path(resource_id)
+        if located is None:
             raise CommandError("not-found", f"「{item['title']}」の PDF がこのPCにありません。",
                                hint="アプリでそのライブラリを開いて同期してください。")
-        paper.store(resource["bytes"])
+        paper.link_source(located[1])
     status = paper.status()
     numbers = {page["background"]["pdfPage"] for page in originals}
     if pages is not None or (kind == "translate" and len(numbers) < paper.page_count()):

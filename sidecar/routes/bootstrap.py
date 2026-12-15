@@ -36,6 +36,7 @@ def read_context(body: Empty, authorization: str | None = Header(None)):
     try: return {'status':'ready','leaseId':authority.issue(authorization)}
     except AuthorityError as error:
         if str(error) == 'setup-required': return {'status':'setup-required','reason':'schema-upgrade'}
+        if str(error) == 'migration-required': return {'status':'recovery-required','reason':'migration-required'}
         raise
 
 @router.post('/local-context/provision')

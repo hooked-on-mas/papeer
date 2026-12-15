@@ -4,6 +4,7 @@
 
 ## 未解決
 
+- Desktop E2E の `canonicalClose` / `canonicalCreation` で `app.requestWindowClose()`（`PostMessage` での `WM_CLOSE`）後に終了拒否アラートが出ずタイムアウトする（既存の閉じる要求まわりの症状と同様で原因未調査）。
 - Stage 3c の実 Google での確認（ヘッドレスのつなぎ・書き込み・`sync`）は、利用者のログインが要るので未実施。テストは代役の Google だけ。
 - 構成の整理で残した使われないコード（`paths.py` の旧同期・検索・保存先の関数、`startup.ts` の移行保留の分岐、AI キャッシュでは働かない用語辞書など）は Stage 2（移動と改名だけ）では消していない。4b 以降で整理する。
 - Stage 0 の残り：AGENTS.md へ「開発版（Web の開発版を含む）で作る・参加する Drive ライブラリは名前を「開発」で始める」の1行を足す（作業指示ファイルなので利用者の了承後）。
@@ -20,6 +21,7 @@
 ## 記録
 
 ### 2026-12-15
+- 構成の整理 Stage 4a（保存形式。起動の案内文のみ微修正）：PDF・画像・添付の中身を DB から外し、`resources/<先頭2文字>/<sha256>` のファイルに保存する形へ移行（`papeer/store/resource_files.py`）。`edit_resource_bytes` を廃止、`canonical_provider_resource_bytes` は `sha256` のみに、DB は `PRAGMA user_version = 2` を必須にして旧形式を拒否。CLI の AI 作業用原文は `ai-cache` へハードリンク。保守用の `maint verify`・`maint gc` を追加。Stage 3c 後半のレビュー指摘（複数 Drive ライブラリでの接続維持、同期ジョブのモード別管理と完了間際競合、失敗時の同期状態表示）も修正。
 - 構成の整理 Stage 3c 後半（画面は変更なし）：CLI が起動したウィンドウなしの sidecar が、保存済みの Google ログインで Drive につなぐ（`provider/headless.py`。接続は1つで、ウィンドウが開いているときはその接続を借りるだけ）。Drive への書き込みは必ず先に受信だけを1回行い、失敗・未完了なら何も書かず終了コード 8。送信は同期ジョブ（`JobKind.SYNC`、ライブラリごとに1つ、最長10分）で、書き込み後に自動で始まり、`sync`・`--sync`・`--pull-only` はそれを待つ（終わらなければ終了コード 6、結果は ok）。ウィンドウの `/replication/flush` は、受信が続く間は最長60秒まで繰り返す。
 - 構成の整理 Stage 3c 前半（大きな Drive ライブラリの同期、§4.10。画面は変更なし）：受信済みの状態を `library.sqlite3` の新しい表 `canonical_provider_received` に保存（ライブラリ・フォルダーごとの版・SHA-256・受け入れ済みか。表が無い古いライブラリもオフラインで開け、接続時と最初の受信で作る）。一覧は1回取り、版が変わったファイルだけ読んで1件ごとに保存するので、途中で切れても続きから（1回に新しく読むのは 500 ファイル／128 MiB まで、資料を先に）。時間上限は「全体」でなく「最後に進んでから」。`sync_once`・`flush` に受信だけのモード（`send=False`：送信も取り込み済みの記録もしない）と `sync()`（進む限り繰り返す）を追加。偽の Drive で 1500 ファイルを新しい処理から時間上限に掛からず受信、途中で切って続行、変更された不変ファイルのエラー、他のフォルダーの古い状態の破棄を確認（1500 件を実際のリポジトリに取り込む1本は `-m slow`、約 65 秒）。残り：ヘッドレスの接続・`sync` コマンド（3c 後半）。
 - 構成の整理 Stage 3b（画面は変更なし）：CLI を作り直し、設計 §4.3 の表のうち Drive へ送るもの（`sync`・`--sync`・`--pull-only`）と `maint` を除く全コマンドを追加。`--json` は `{ok,data,sync,warnings}`（失敗は `{ok:false,error}`）、終了コードは §4.4、`guide` と docs/cli.md を新規。翻訳・要約の前に AI の設定を確かめるため provider に `configuration_problem()`、要約に `--model/--effort`（OpenAPI 再生成）を足した。ヘッドレスの sidecar を実際に起動する結合テスト（一時の `PAPEER_HOME`・代役の AI）で add→ls→text→翻訳→要約→ノート→改名→移動→削除→復元を確認。Drive ライブラリへの書き込みはウィンドウがないと終了コード 8（ヘッドレスの Drive は 3c）。

@@ -245,7 +245,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
           <p className="text-sm text-muted-foreground">Google Drive との接続が切れたため、開いていたライブラリを止めています。編集中の内容と未送信の変更はこの端末に残っています。前と同じ Google アカウントで再接続すると、続きから使えます。</p>
           {(!offlineRuntime || reconnectRequested) && <ProviderConnectionPanel controller={provider} state={providerState} bare reconnect />}
         </div> : state.phase === 'recovery-required' && <div className="space-y-3">
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">保存先を確認できません。接続と保存データを確認してください。{state.error && <span data-recovery-detail className="mt-1 block break-all text-xs opacity-80">（詳細: {state.error.slice(0, 160)}）</span>}</p>
+          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{state.error === 'migration-required' ? '旧形式のデータが残っているため開けません。移行ツール（tools/migrate_storage_2026.py）を実行してから開き直してください。' : '保存先を確認できません。接続と保存データを確認してください。'}{state.error && <span data-recovery-detail className="mt-1 block break-all text-xs opacity-80">（詳細: {state.error.slice(0, 160)}）</span>}</p>
           <Button type="button" variant="outline" className="w-full" onClick={retry}>再確認</Button>
           {provider && providerState && storageKind === 'google-drive' && (!offlineRuntime || reconnectRequested) &&
             <ProviderConnectionPanel controller={provider} state={providerState} />}

@@ -103,7 +103,6 @@ def test_repository_write_rolls_back_when_grant_changes_before_commit(owner,monk
     with pytest.raises(AuthorityError): repo.store_resource('00000000-0000-0000-0000-000000000097',digest,'application/octet-stream',body)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT count(*) FROM edit_resources').fetchone()[0] == 0
-        assert db.execute('SELECT count(*) FROM edit_resource_bytes').fetchone()[0] == 0
 
 @pytest.mark.parametrize('damage', ['invalid-json','invalid-shape','wrong-key'])
 def test_malformed_grant_is_authority_failure_not_aborted_receipt(owner,damage):

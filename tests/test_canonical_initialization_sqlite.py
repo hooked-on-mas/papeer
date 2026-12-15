@@ -70,10 +70,10 @@ def test_snapshot_reads_only_target_library_resource_bytes_across_epochs(setup, 
     other_account=json.dumps(['another-account',library,'epoch'])
     private=b'unrelated resource bytes must not be fetched'
     with write() as db:
-        db.executemany('INSERT INTO edit_resource_bytes VALUES(?,?,?)',[
-            (target_scope,'target',b'target partial state'),
-            (other_library,'other-library',private),
-            (other_account,'other-account',private),
+        db.executemany('INSERT INTO edit_resources VALUES(?,?,?)',[
+            (target_scope,'target','{"id":"target"}'),
+            (other_library,'other-library',private.decode()),
+            (other_account,'other-account',private.decode()),
         ])
 
     # A row factory observes values crossing SQLite's query boundary, before
@@ -92,10 +92,10 @@ def test_snapshot_reads_only_target_library_resource_bytes_across_epochs(setup, 
     with checked(read_connection) as db:
         snapshot=store._snapshot(db,lease.account_id,req['control']['id'],req)
     assert len(snapshot['footprint']) == 1
-    assert snapshot['footprint'][0][0] == 'edit_resource_bytes'
+    assert snapshot['footprint'][0][0] == 'edit_resources'
     with pytest.raises(ValueError): store.execute(checked_lease,req['control']['id'])
     assert store.query(checked_lease,req['control']['id'])=={'status':'pending'}
-    with write() as db: db.execute('DELETE FROM edit_resource_bytes WHERE scope=?',(target_scope,))
+    with write() as db: db.execute('DELETE FROM edit_resources WHERE scope=?',(target_scope,))
     assert store.execute(checked_lease,req['control']['id'])['status']=='accepted'
 
 def test_lost_prepare_and_commit_reply_are_recoverable(setup):

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict
 
 from papeer import __version__
-from papeer.commands import ai_results, library_ops, markdown, publications, reading, search
+from papeer.commands import ai_results, library_ops, maintenance, markdown, publications, reading, search
 from papeer.commands.catalog import Catalog
 from papeer.commands.errors import CommandError
 from papeer.infra import paths
@@ -142,6 +142,11 @@ class RegisterTranslationRequest(ItemRequest):
 class SyncRequest(InLibrary):
     timeout: float = 600.0
     pullOnly: bool = False
+
+
+class MaintGcRequest(Request):
+    dryRun: bool = False
+    minAgeSeconds: float = maintenance.DEFAULT_GC_MIN_AGE
 
 
 def answer(data: Any, warnings: Iterable[str] = (), sync: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -374,3 +379,23 @@ def sync(body: SyncRequest, authorization: str | None = Header(default=None)) ->
     job_id, joined = sync_jobs.start(replication, library["id"], send=not body.pullOnly,
                                      timeout=min(max(body.timeout, 1.0), 86400.0))
     return answer({"id": library["id"], "title": library["title"], "jobId": job_id, "joined": joined})
+
+
+# --- maint ---
+
+@router.post("/maint/verify")
+def maint_verify(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    with commands_host.maintenance_db(authorization, write=False) as db:
+        data = maintenance.empty_verify_report() if db is None else maintenance.verify(db)
+    return answer(data)
+
+
+@router.post("/maint/gc")
+def maint_gc(body: MaintGcRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    with commands_host.maintenance_db(authorization, write=True) as db:
+        if db is None:
+            data = {"dryRun": body.dryRun, "minAgeSeconds": body.minAgeSeconds, "deletedFiles": 0,
+                    "freedBytes": 0, "deletedScratch": 0, "keptUnreferenced": 0, "strayCount": 0}
+        else:
+            data = maintenance.gc(db, dry_run=body.dryRun, min_age_seconds=body.minAgeSeconds)
+    return answer(data)

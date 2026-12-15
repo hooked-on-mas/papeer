@@ -113,8 +113,9 @@ def test_corrupt_same_length_resource_cannot_pass_completion_or_pointer_boundary
     if boundary == "activate":
         repository.replace_dataset_control(initial[1], initial[0]["id"])
     before = repository.dataset_control()
+    from papeer.store import resource_files
     with connection() as db:
-        db.execute("UPDATE edit_resource_bytes SET payload=?", (b"x" * metadata["byteLength"],))
+        resource_files.for_connection(db).path(metadata["sha256"]).write_bytes(b"x" * metadata["byteLength"])
     # Corrupted saved bytes are a storage-integrity failure, deliberately outside ValueError (physical identity).
     with pytest.raises(StorageIntegrityError, match="stored-data-invalid"):
         if boundary in {"install", "repeat-install"}:

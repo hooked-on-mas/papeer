@@ -35,11 +35,12 @@ def receipt(edit_id,target):
     return {'id':edit_id,'targetId':target,'durable':True,'upload':'pending','importedBy':[]}
 
 def test_resource_payload_id_and_bytes_cannot_be_read_under_another_key(initialized):
+    from papeer.store import resource_files
     repo,path,scope,_ = initialized; namespace = canonical_json([scope['accountId'],scope['libraryId'],scope['epoch']]); body = b'private-other-resource'
     digest = hashlib.sha256(body).hexdigest(); metadata = {'id':ID_B,'sha256':digest,'mediaType':'application/octet-stream','byteLength':len(body)}
     with sqlite3.connect(path) as db:
         db.execute('INSERT INTO edit_resources VALUES (?,?,?)',(namespace,ID_A,canonical_json(metadata)))
-        db.execute('INSERT INTO edit_resource_bytes VALUES (?,?,?)',(namespace,digest,body))
+        resource_files.for_connection(db).write(digest, body)
     before = rows(path)
     for read in (lambda:repo.read_resource(ID_A),lambda:repo.resource_metadata(ID_A)):
         with pytest.raises(StorageIntegrityError): read()
@@ -110,10 +111,10 @@ def test_projection_key_mismatch_fails_before_graph_write(initialized):
     assert rows(path) == before
 
 def test_metadata_only_resource_is_not_automatically_repaired(initialized):
+    from papeer.store import resource_files
     repo,path,scope,_ = initialized; body = b'resource-body'; digest = hashlib.sha256(body).hexdigest()
     repo.store_resource(ID_A,digest,'application/octet-stream',body)
-    namespace = canonical_json([scope['accountId'],scope['libraryId'],scope['epoch']])
-    with sqlite3.connect(path) as db: db.execute('DELETE FROM edit_resource_bytes WHERE scope=? AND sha256=?',(namespace,digest))
+    with sqlite3.connect(path) as db: resource_files.for_connection(db).delete(digest)
     before = rows(path)
     for action in (lambda:repo.store_resource(ID_A,digest,'application/octet-stream',body),lambda:repo.read_resource(ID_A)):
         with pytest.raises(StorageIntegrityError): action()

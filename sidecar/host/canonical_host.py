@@ -15,7 +15,7 @@ import weakref
 from typing import cast
 
 from papeer.store.bootstrap.canonical_bootstrap import assert_canonical_profile
-from papeer.store.bootstrap.canonical_local_grant_sqlite import _grant, _refuse_link, _tables, _occupied, provision_local_grant
+from papeer.store.bootstrap.canonical_local_grant_sqlite import _grant, _refuse_link, _tables, _occupied, provision_local_grant, STORAGE_SCHEMA_VERSION
 from papeer.store.contracts import validate_canonicaldevicepeer
 from papeer.store.edits.dataset_control import assert_dataset_control, dataset_access
 from papeer.store.edits.datasets import assert_dataset_manifest
@@ -111,7 +111,7 @@ _COLUMNS = {
     'edit_roots':('scope','target','payload'), 'edit_batches':('scope','id','target','payload','receipt','history'),
     'edit_projections':('scope','target','version','payload'), 'edit_projection_pages':('scope','id','payload'),
     'edit_publications':('scope','id','payload'), 'edit_resources':('scope','id','payload'),
-    'edit_resource_bytes':('scope','sha256','payload'), 'edit_checkpoints':('scope','sha256'),
+    'edit_checkpoints':('scope','sha256'),
     'edit_intents':('scope','target','payload'), 'edit_datasets':('scope','id','payload'),
     'edit_dataset_controls':('identity','payload','active_epoch','staging_epoch','frozen','epochs'),
     'canonical_peers':('account','payload'), 'canonical_profiles':('identity','account','library','request_id','payload'),
@@ -120,7 +120,7 @@ _COLUMNS = {
 _PRIMARY = {
     'edit_roots':('scope','target'), 'edit_batches':('scope','id'), 'edit_projections':('scope','target','version'),
     'edit_projection_pages':('scope','id'), 'edit_publications':('scope','id'), 'edit_resources':('scope','id'),
-    'edit_resource_bytes':('scope','sha256'), 'edit_checkpoints':('scope','sha256'), 'edit_intents':('scope','target'),
+    'edit_checkpoints':('scope','sha256'), 'edit_intents':('scope','target'),
     'edit_datasets':('scope','id'), 'edit_dataset_controls':('identity',), 'canonical_peers':('account',),
     'canonical_profiles':('identity',), 'canonical_initial_intents':('account','request_id'), 'canonical_initial_artifacts':('identity',),
 }
@@ -133,8 +133,13 @@ def _schema_state(db):
             primary = tuple(row[1] for row in sorted((row for row in info if row[5]), key=lambda row: row[5]))
             if tuple(row[1] for row in info) != columns or primary != _PRIMARY[name]: raise AuthorityError('recovery-required')
     if set(_COLUMNS) - tables:
-        if _occupied(db,tables): raise AuthorityError('recovery-required')
+        if _occupied(db,tables):
+            if db.execute('PRAGMA user_version').fetchone()[0] != STORAGE_SCHEMA_VERSION:
+                raise AuthorityError('migration-required')
+            raise AuthorityError('recovery-required')
         return 'setup-required'
+    if db.execute('PRAGMA user_version').fetchone()[0] != STORAGE_SCHEMA_VERSION:
+        raise AuthorityError('migration-required')
     def indexes(table):
         result = []
         for row in db.execute('PRAGMA index_list("' + table + '")').fetchall():
@@ -548,6 +553,21 @@ class NativeAuthority:
                 yield db
                 check(db)
             self._lease(authorization,lease_id)
+
+    @contextmanager
+    def maintenance_transaction(self, authorization, lease_id, *, write=False):
+        """Server-only library-wide SQLite access for `maint verify` / `maint gc`."""
+        with self._lock:
+            lease = self._lease(authorization, lease_id)
+            def check(db):
+                self._lease(authorization, lease_id)
+                if _current_grant(db) != lease['grant']: raise AuthorityError('lease-expired')
+                if _schema_state(db) != 'ready': raise AuthorityError('recovery-required')
+            with _existing(lease['path'], write) as db:
+                check(db)
+                yield db
+                check(db)
+            self._lease(authorization, lease_id)
 
 # One authority per sidecar process. Restart discards all lease/admission IDs.
 authority = NativeAuthority()

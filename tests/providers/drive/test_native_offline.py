@@ -414,8 +414,11 @@ def test_large_resource_full_validation_once_then_no_historical_hashing_per_edit
     ctx=registry._leases[lease]['grant']['contextId']
     with _existing(registry._leases[lease]['path'],False) as db:rows=storage.read(db,ctx)
     assert len(rows['grants'][rid])<20000  # Grant is selector+digest, not the multi-MB snapshot/body.
+    import hashlib
+    from papeer.store import resource_files
     with _existing(registry._leases[lease]['path'],True) as db:
-        db.execute("UPDATE edit_resource_bytes SET payload=X'00'")
+        digest = hashlib.sha256(body).hexdigest()
+        resource_files.for_connection(db).path(digest).write_bytes(b'\x00')
     with pytest.raises(StorageIntegrityError,match='stored-data-invalid'):repo.read_resource(resource_id)
     assert repo.commit(folder_batch(repo,'Current authority remains exact'))['status']=='durable'
     with pytest.raises((AuthorityError,crypto.VaultInvalid,StorageIntegrityError,ValueError,KeyError,TypeError)):service.unlock(auth,lease,SECRET)
@@ -426,7 +429,7 @@ def test_staged_historical_resource_corrupt_after_unlock_only_blocks_next_cold_u
     registry,service,auth,lease,scope,rid,resource_id,body=large_resource_enrolled(context)
     repo,proof=offline_repository(registry,service,auth,lease)
     with _existing(registry._leases[lease]['path'],True) as db:
-        db.execute("UPDATE canonical_provider_resource_bytes SET payload=X'00'")
+        db.execute("UPDATE canonical_provider_resource_bytes SET sha256='00'")
     assert repo.read_resource(resource_id)['bytes']==body
     assert repo.commit(folder_batch(repo,'Unchanged current proof'))['status']=='durable'
     with pytest.raises((AuthorityError,crypto.VaultInvalid,StorageIntegrityError,ValueError,KeyError,TypeError)):service.unlock(auth,lease,SECRET)

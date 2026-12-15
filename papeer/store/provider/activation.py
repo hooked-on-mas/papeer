@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 
+from papeer.store import resource_files
 from papeer.store.bootstrap.canonical_bootstrap import assert_canonical_profile
 from papeer.store.contracts import validate_canonicaldevicepeer, validate_canonicalproviderbinding, validate_canonicalproviderintent
 from papeer.store.model import canonical_json, reject
@@ -24,7 +25,7 @@ def upgrade_provider_metadata(db):
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_bindings (owner TEXT NOT NULL, identity TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,identity))')
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_intents (owner TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_artifacts (owner TEXT NOT NULL, request_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,request_id))')
-    db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_resource_bytes (owner TEXT NOT NULL, request_id TEXT NOT NULL, resource_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(owner,request_id,resource_id))')
+    db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_resource_bytes (owner TEXT NOT NULL, request_id TEXT NOT NULL, resource_id TEXT NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(owner,request_id,resource_id))')
     db.execute('CREATE TABLE IF NOT EXISTS canonical_provider_acknowledgements (owner TEXT NOT NULL, request_id TEXT NOT NULL, PRIMARY KEY(owner,request_id))')
     db.execute(received.CREATE)
     assert_provider_schema(db)
@@ -35,7 +36,7 @@ def assert_provider_schema(db):
         'canonical_provider_bindings': (('owner', 'identity', 'payload'), ('owner', 'identity')),
         'canonical_provider_intents': (('owner', 'request_id', 'payload'), ('owner', 'request_id')),
         'canonical_provider_artifacts': (('owner', 'request_id', 'payload'), ('owner', 'request_id')),
-        'canonical_provider_resource_bytes': (('owner', 'request_id', 'resource_id', 'payload'), ('owner', 'request_id', 'resource_id')),
+        'canonical_provider_resource_bytes': (('owner', 'request_id', 'resource_id', 'sha256'), ('owner', 'request_id', 'resource_id')),
         'canonical_provider_acknowledgements': (('owner', 'request_id'), ('owner', 'request_id')),
     }
     for table, (columns, key) in expected.items():
@@ -250,10 +251,15 @@ def query_prepared(owner, request_id):
             binding = db.execute('SELECT payload FROM canonical_provider_bindings WHERE owner=? AND identity=?', (owner.namespace, _identity(plan['binding']['scope']))).fetchone()
             current = db.execute('SELECT payload FROM canonical_provider_artifacts WHERE owner=? AND request_id=?', (owner.namespace, request_id)).fetchone()
             if not current or current[0] != raw or not binding or json.loads(binding[0]) != plan['binding']: reject('provider-plan-changed')
+            files = resource_files.for_connection(db)
             for ref in plan['resources']:
                 metadata = ref['metadata']
-                row = db.execute('SELECT payload FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, metadata['id'])).fetchone()
-                if not row or not isinstance(row[0], bytes) or len(row[0]) != metadata['byteLength'] or hashlib.sha256(row[0]).hexdigest() != metadata['sha256']:
+                row = db.execute('SELECT sha256 FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, metadata['id'])).fetchone()
+                if not row or row[0] != metadata['sha256']:
+                    reject('provider-staged-resource-invalid')
+                try:
+                    files.verify(metadata['sha256'], metadata['byteLength'])
+                except resource_files.ResourceFileError:
                     reject('provider-staged-resource-invalid')
         return {'status': 'pending', 'requestId': request_id}
     if saved_intent != {**expected, 'phase': 'activated'}: reject('provider-intent-invalid')
@@ -338,17 +344,22 @@ def _reserve_selected(owner, captured_plan, resource_bytes):
         metadata = ref['metadata']; data = bytes(resource_bytes[metadata['id']]); total += len(data)
         if total > 128 * 1024 * 1024 or len(data) != metadata['byteLength'] or hashlib.sha256(data).hexdigest() != metadata['sha256']:
             reject('provider-staged-resource-invalid')
-        staged[metadata['id']] = data
+        staged[metadata['id']] = (metadata, data)
     raw = canonical_json(plan)
     owner.assert_current()
     with owner.transaction('provider-prepare') as db:
         assert_provider_schema(db)
+        files = resource_files.for_connection(db)
         existing = db.execute('SELECT payload FROM canonical_provider_artifacts WHERE owner=? AND request_id=?', (owner.namespace, request_id)).fetchone()
         if existing:
             if existing[0] != raw: reject('provider-request-reused')
-            for key, data in staged.items():
-                prior = db.execute('SELECT payload FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, key)).fetchone()
-                if not prior or prior[0] != data: reject('provider-request-reused')
+            for key, (metadata, _data) in staged.items():
+                prior = db.execute('SELECT sha256 FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, key)).fetchone()
+                if not prior or prior[0] != metadata['sha256']: reject('provider-request-reused')
+                try:
+                    files.verify(metadata['sha256'], metadata['byteLength'])
+                except resource_files.ResourceFileError:
+                    reject('provider-request-reused')
         else:
             if (db.execute('SELECT 1 FROM canonical_provider_intents WHERE owner=? AND request_id=?', (owner.namespace, request_id)).fetchone()
                     or db.execute('SELECT 1 FROM canonical_provider_bindings WHERE owner=? AND identity=?', (owner.namespace, identity)).fetchone()
@@ -356,11 +367,13 @@ def _reserve_selected(owner, captured_plan, resource_bytes):
                     or db.execute('SELECT 1 FROM edit_dataset_controls WHERE identity=?', (identity,)).fetchone()): reject('provider-scope-already-present')
             for (payload,) in db.execute("SELECT payload FROM canonical_provider_artifacts WHERE owner=? AND request_id NOT LIKE 'transfer:%'", (owner.namespace,)):
                 if _identity(json.loads(payload)['intent']['scope']) == identity: reject('provider-scope-already-present')
+            for key, (metadata, data) in staged.items():
+                files.write(metadata['sha256'], data)
             db.execute('INSERT INTO canonical_provider_bindings VALUES(?,?,?)', (owner.namespace, identity, canonical_json(plan['binding'])))
             db.execute('INSERT INTO canonical_provider_intents VALUES(?,?,?)', (owner.namespace, request_id, canonical_json(plan['intent'])))
             db.execute('INSERT INTO canonical_provider_artifacts VALUES(?,?,?)', (owner.namespace, request_id, raw))
-            for key, data in staged.items():
-                db.execute('INSERT INTO canonical_provider_resource_bytes VALUES(?,?,?,?)', (owner.namespace, request_id, key, data))
+            for key, (metadata, _data) in staged.items():
+                db.execute('INSERT INTO canonical_provider_resource_bytes VALUES(?,?,?,?)', (owner.namespace, request_id, key, metadata['sha256']))
         owner.assert_current()
     return owner.confirm_committed(lambda: query_prepared(owner, request_id))
 
@@ -428,18 +441,20 @@ def activate_prepared(owner, request_id):
         if db.execute('SELECT 1 FROM canonical_profiles WHERE identity=?', (identity,)).fetchone() or db.execute('SELECT 1 FROM edit_dataset_controls WHERE identity=?', (identity,)).fetchone():
             reject('provider-scope-already-present')
         for table in ('edit_roots', 'edit_batches', 'edit_projections', 'edit_projection_pages', 'edit_publications',
-                      'edit_resources', 'edit_resource_bytes', 'edit_checkpoints', 'edit_intents', 'edit_datasets'):
+                      'edit_resources', 'edit_checkpoints', 'edit_intents', 'edit_datasets'):
             if db.execute("SELECT 1 FROM " + table + " WHERE json_extract(scope,'$[0]')=? AND json_extract(scope,'$[1]')=? LIMIT 1",
                           (scope['accountId'], scope['libraryId'])).fetchone(): reject('provider-scope-already-present')
         repo = SqliteEditRepository.__new__(SqliteEditRepository)
         repo.scope, repo.namespace, repo.identity = scope, namespace, identity
+        files = resource_files.for_connection(db)
         for metadata in publication['manifest']['resources']:
-            data = db.execute('SELECT payload FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, metadata['id'])).fetchone()
-            if not data or not isinstance(data[0], bytes) or len(data[0]) != metadata['byteLength'] or hashlib.sha256(data[0]).hexdigest() != metadata['sha256']:
+            row = db.execute('SELECT sha256 FROM canonical_provider_resource_bytes WHERE owner=? AND request_id=? AND resource_id=?', (owner.namespace, request_id, metadata['id'])).fetchone()
+            if not row or row[0] != metadata['sha256']:
                 reject('provider-staged-resource-invalid')
-            previous = db.execute('SELECT payload FROM edit_resource_bytes WHERE scope=? AND sha256=?', (namespace, metadata['sha256'])).fetchone()
-            if previous is not None and previous[0] != data[0]: reject('provider-resource-collision')
-            db.execute('INSERT OR IGNORE INTO edit_resource_bytes VALUES(?,?,?)', (namespace, metadata['sha256'], data[0]))
+            try:
+                files.verify(metadata['sha256'], metadata['byteLength'])
+            except resource_files.ResourceFileError:
+                reject('provider-staged-resource-invalid')
             db.execute('INSERT INTO edit_resources VALUES(?,?,?)', (namespace, metadata['id'], canonical_json(metadata)))
         repo._verify_dataset_resources(db, publication['manifest'])
         repo._install_checkpoint_in(db, publication['checkpoint'], publication['manifest']['checkpointSha256'])

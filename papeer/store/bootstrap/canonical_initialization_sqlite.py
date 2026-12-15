@@ -197,7 +197,7 @@ class SqliteCanonicalInitialization:
         profile = get('SELECT payload FROM canonical_profiles WHERE identity=?',(key,))
         control = get('SELECT payload FROM edit_dataset_controls WHERE identity=?',(key,))
         artifacts = get('SELECT payload FROM canonical_initial_artifacts WHERE identity=?',(key,))
-        tables = ('edit_roots','edit_batches','edit_projections','edit_projection_pages','edit_publications','edit_resources','edit_resource_bytes','edit_checkpoints','edit_intents','edit_datasets')
+        tables = ('edit_roots','edit_batches','edit_projections','edit_projection_pages','edit_publications','edit_resources','edit_checkpoints','edit_intents','edit_datasets')
         footprint = []
         for table in tables:
             for row in db.execute("SELECT * FROM " + table + " WHERE json_extract(scope,'$[0]')=? AND json_extract(scope,'$[1]')=?", (account,library)):

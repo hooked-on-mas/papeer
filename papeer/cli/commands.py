@@ -718,3 +718,47 @@ def cmd_setup_path(ctx: Context) -> int:
 def cmd_guide(ctx: Context) -> int:
     ctx.out.emit({"guide": GUIDE}, GUIDE.rstrip("\n"))
     return 0
+
+
+# --- maint ---
+
+def cmd_maint_verify(ctx: Context) -> int:
+    answer = ctx.call("maint/verify", library=False)
+    data = answer["data"]
+    if not data["ok"]:
+        raise CliError("ライブラリのファイル検証で問題が見つかりました。", exit_code=1, code="internal", details=data)
+
+    def text() -> str:
+        if data.get("empty"):
+            return "ライブラリはまだ作られていません（確認対象なし）。"
+        lines = [
+            f"検証: 正常（schema v{data['userVersion']}, DB {data['integrity']}）",
+            f"資料: {data['resourcesChecked']} 件 / 準備中: {data['stagedChecked']} 件",
+            f"ファイル: {data['filesTotal']} 件（{data['filesBytes']} バイト）",
+        ]
+        if data["unreferencedCount"]:
+            lines.append(f"未参照ファイル: {data['unreferencedCount']} 件（{data['unreferencedBytes']} バイト）")
+        if data["stray"] or data["scratchCount"]:
+            lines.append(f"その他: 配置外 {len(data['stray'])} 件 / 一時ファイル {data['scratchCount']} 件")
+        return "\n".join(lines)
+
+    return ctx.done(answer, text)
+
+
+def cmd_maint_gc(ctx: Context) -> int:
+    args = ctx.args
+    if not math.isfinite(args.min_age_seconds) or args.min_age_seconds < 0:
+        raise CliError("--min-age-seconds には 0 以上の有限の秒数を指定してください。", code="usage")
+    answer = ctx.call("maint/gc", {"dryRun": args.dry_run, "minAgeSeconds": args.min_age_seconds}, library=False)
+    data = answer["data"]
+
+    def text() -> str:
+        head = "削除対象（確認のみ）" if data["dryRun"] else "不要ファイルを削除しました"
+        lines = [
+            f"{head}: {data['deletedFiles']} 件（{data['freedBytes']} バイト）・一時ファイル {data['deletedScratch']} 件"
+        ]
+        if data["keptUnreferenced"]:
+            lines.append(f"保留（猶予期間内）: {data['keptUnreferenced']} 件")
+        return "\n".join(lines)
+
+    return ctx.done(answer, text)

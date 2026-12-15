@@ -13,6 +13,7 @@ import re
 import pymupdf as fitz
 
 from papeer.store.db import edit_storage_root
+from papeer.store.resource_files import ResourceFiles
 from papeer.infra.errors import Invalid, NotFound
 from papeer.infra.fileio import atomic_write_bytes, atomic_write_json
 from papeer.infra.paths import PaperFiles
@@ -61,6 +62,13 @@ class CachedPaper:
         if not self.cached:
             self.dir.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(self.files.original_pdf, data)
+        return self.page_count()
+
+    def link_source(self, files: ResourceFiles) -> int:
+        """Place original.pdf as a hard link to the resource file (or copy when links are unavailable)."""
+        if not self.cached:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            files.link_or_copy(self.sha256, self.files.original_pdf)
         return self.page_count()
 
     def page_count(self) -> int:

@@ -250,6 +250,13 @@ def build_parser() -> argparse.ArgumentParser:
                     "インストールした papeer-cli をターミナルから呼べるようにします（Windows: ユーザーの PATH に追加）")
     setup.add_argument("--remove", action="store_true", help="追加した PATH を削除します（macOS・Linux では削除用のコマンドを表示）")
     command(sub, "guide", commands.cmd_guide, "AI エージェント向けの使い方を表示します")
+
+    maint = group("maint", "ライブラリの保守を行います")
+    command(maint, "verify", commands.cmd_maint_verify, "DB と資料ファイルの整合性を確かめます")
+    child = command(maint, "gc", commands.cmd_maint_gc, "どの行からも参照されない古い資料ファイルを消します")
+    dry_run(child)
+    child.add_argument("--min-age-seconds", type=float, metavar="SEC", default=86400.0,
+                       help="この秒数より古いファイルだけを消します（既定 86400 = 1日）")
     return parser
 
 
