@@ -1,4 +1,4 @@
-"""Cross-process file locks (papeer.core.file_lock): exclusive between handles, processes and killed holders."""
+"""Cross-process file locks (papeer.infra.file_lock): exclusive between handles, processes and killed holders."""
 from __future__ import annotations
 
 import errno
@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from papeer.core import file_lock
+from papeer.infra import file_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOLDER = """
 import sys
 sys.path.insert(0, sys.argv[1])
-from papeer.core import file_lock
+from papeer.infra import file_lock
 handle = file_lock.open_lock_file(__import__("pathlib").Path(sys.argv[2]))
 print("held" if file_lock.try_lock(handle) else "busy", flush=True)
 sys.stdin.read()

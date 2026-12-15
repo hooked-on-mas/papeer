@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     # `python tools/bump_version.py` puts only tools/ on the path.
     sys.path.append(str(ROOT))
 
-from papeer.core.fileio import atomic_write_bytes  # noqa: E402
+from papeer.infra.fileio import atomic_write_bytes  # noqa: E402
 from tools.license_inventory import inventory_files, refresh_source_hashes, stale_sources  # noqa: E402
 
 CHANGELOG = "CHANGELOG.md"

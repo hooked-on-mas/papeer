@@ -14,14 +14,14 @@ import pymupdf as fitz
 from PIL import Image
 import pytest
 
-from papeer.core.config import Settings
+from papeer.ai.settings import Settings
 from papeer.layout import ocr_engines
 from papeer.layout.ocr_engines import (OcrError, OcrLine, OcrOptions, OcrWord, VisionEngine, WindowsOcrEngine,
                                        download_tessdata)
 from papeer.pdf import pdf_ocr
 from papeer.pdf.pdf_engine import PDF_LOCK, OcrRun, extract_pdf
 from papeer.pdf.pdf_ocr import OcrPage
-from papeer.providers import Cancelled, create_provider
+from papeer.ai.backends import Cancelled, create_provider
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ocr"
 

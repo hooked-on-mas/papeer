@@ -1,6 +1,6 @@
 import sys
 
-from papeer.core.paths import app_env, data_directory
+from papeer.infra.paths import app_env, data_directory
 
 
 def test_data_directory_no_longer_reads_the_paperdesk_folder(tmp_path, monkeypatch):

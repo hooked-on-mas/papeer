@@ -12,18 +12,18 @@ import time
 import pymupdf as fitz
 import pytest
 
-from papeer.core import shared_json
-from papeer.core.config import Settings
-from papeer.core.fileio import atomic_write_json
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService, stored_translations
-import papeer.core.translation_run as run_module
-from papeer.core.terminology import apply_glossary, effective_glossary
-from papeer.core import prompts
+from papeer.infra import shared_json
+from papeer.ai.settings import Settings
+from papeer.infra.fileio import atomic_write_json
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService, stored_translations
+import papeer.ai.translation_run as run_module
+from papeer.ai.terminology import apply_glossary, effective_glossary
+from papeer.ai import prompts
 from papeer.layout.math_layout import LAYOUT_VERSION
 from papeer.layout.reading_flow import unit_pages
 from papeer.pdf.pdf_engine import translation_units
-from papeer.providers import Cancelled
+from papeer.ai.backends import Cancelled
 import papeer.translation.translation as translation_module
 from papeer.translation.translation import RetryState, TranslationKey, page_fingerprint
 from _frozen_documents import SharedDocumentModified

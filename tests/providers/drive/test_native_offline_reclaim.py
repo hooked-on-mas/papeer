@@ -15,8 +15,8 @@ import pytest
 from test_provider_verifier import http as google_http, connected  # noqa: F401
 from test_provider_data_plane import context as drive_context  # noqa: F401
 from test_native_offline import enrolled, offline_repository, folder_batch, SECRET
-from papeer.core.edit_model import canonical_json
-from sidecar.canonical_host import AuthorityError, _existing
+from papeer.store.model import canonical_json
+from sidecar.host.canonical_host import AuthorityError, _existing
 from sidecar.provider.offline import crypto, snapshot, storage
 from sidecar.provider.offline.service import NativeOfflineService
 from sidecar.provider.owner import ProviderCommitUnknown
@@ -222,8 +222,8 @@ def test_timeout_keeps_barrier_until_authorized_retry_after_drain(context, monke
 
 def second_library(context):
     """A second actual activated dataset through production prepare/activate APIs."""
-    from papeer.core.edits.datasets import checkpoint_hash
-    from papeer.core.edits.provider.activation import _commitment, _digest, prepare_join, mark_join_published, activate_prepared
+    from papeer.store.edits.datasets import checkpoint_hash
+    from papeer.store.provider.activation import _commitment, _digest, prepare_join, mark_join_published, activate_prepared
     from sidecar.provider.owner import ProviderOperationOwner
     host, first, original, activate, put, http = context
     replacements = {}
@@ -257,7 +257,7 @@ def second_library(context):
 
 
 def test_real_other_library_enrollment_and_online_editor_survive_target_retirement(context, monkeypatch):
-    from papeer.core.edit_repository import SqliteEditRepository
+    from papeer.store.repository import SqliteEditRepository
     registry, service, auth, lease, admission_a, scope_a, record_id, http = enrolled(context)
     store_sealed(registry, lease, stale_payload(registry, lease, record_id), record_id, replace=True)
     owner_b, admission_b, scope_b = second_library(context)
@@ -303,7 +303,7 @@ def test_real_route_pre_effect_secret_failure_vs_unknown_retirement(context, mon
     from fastapi import FastAPI
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
-    from sidecar import canonical_host
+    from sidecar.host import canonical_host
     from sidecar.provider.offline import routes
     from sidecar.routes.provider_owner import router
     registry, service, auth, lease, admission, scope, record_id, http = enrolled(context)

@@ -1,8 +1,8 @@
 """Resume the fixed host's retained CREATE; no renderer-supplied plan or bytes."""
 import json
 
-from papeer.core.edits.provider.activation import _check_create_prepared, assert_provider_schema
-from papeer.core.edits.provider.prepare_plan import scope_namespace
+from papeer.store.provider.activation import _check_create_prepared, assert_provider_schema
+from papeer.store.provider.prepare_plan import scope_namespace
 
 
 def publish_retained_create(owner, host, request_id):

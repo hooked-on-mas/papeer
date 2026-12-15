@@ -10,11 +10,11 @@ import uuid
 import pytest
 
 from test_provider_verifier import http as google_http, connected  # noqa: F401 - pytest fixture
-from papeer.core.edit_model import canonical_json
-from papeer.core.edit_drive import scope_namespace
-from papeer.core.edits.provider.activation import _commitment, _digest, prepare_join, mark_join_published, activate_prepared, upgrade_provider_metadata
+from papeer.store.model import canonical_json
+from papeer.drive.edit_drive import scope_namespace
+from papeer.store.provider.activation import _commitment, _digest, prepare_join, mark_join_published, activate_prepared, upgrade_provider_metadata
 from sidecar import deps
-from sidecar.canonical_host import NativeAuthority, AuthorityError
+from sidecar.host.canonical_host import NativeAuthority, AuthorityError
 from sidecar.provider.owner import ProviderOperationOwner
 
 
@@ -137,7 +137,7 @@ def test_active_owner_invalidation_stops_data_plane_without_followup_http(contex
 
 def test_join_descriptor_changed_during_read_is_rejected_without_local_stage(context, monkeypatch):
     from urllib.parse import parse_qs, urlparse
-    from papeer.core.providers.drive import transport
+    from papeer.drive import transport
     host, owner, plan, _admit, put, http = context
     storage = host.dataset_storage(owner)
     put('manifest', {'kind': 'dataset-manifest', 'manifest': plan['publication']['manifest']})
@@ -159,7 +159,7 @@ def test_join_descriptor_changed_during_read_is_rejected_without_local_stage(con
 def test_resumable_session_or_range_cannot_publish_resource_descriptor(context, monkeypatch, failure):
     from urllib.error import HTTPError
     from urllib.parse import parse_qs, urlparse
-    from papeer.core.providers.drive import transport
+    from papeer.drive import transport
     host, owner, _plan, admit, _put, http = context; admit(); storage = host.edit_storage(owner)
     data = b'x' * (9 * 1024 * 1024)
     metadata = {'id': str(uuid.uuid4()), 'mediaType': 'application/octet-stream', 'byteLength': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
@@ -182,7 +182,7 @@ def test_resumable_session_or_range_cannot_publish_resource_descriptor(context, 
 # transport; only the HTTP boundary is synthetic. No Google/OAuth claim.
 def _cache_http(monkeypatch):
     from urllib.parse import parse_qs, urlparse
-    from papeer.core.providers.drive import transport
+    from papeer.drive import transport
     from test_provider_verifier import Response
     original = transport._open
     trace = {'bodies': {}, 'list': None, 'after_body': None, 'after_list': None}
@@ -209,7 +209,7 @@ def _receipt_value():
 
 
 def test_pull_cache_reuses_only_body_and_returns_complete_detached_log(context, monkeypatch):
-    from papeer.core.providers.drive.verifier import FIELDS
+    from papeer.drive.verifier import FIELDS
     host, owner, plan, admit, put, _http = context; admit()
     storage = host.edit_storage(owner); trace = _cache_http(monkeypatch)
     first, second = _receipt_value(), _receipt_value(); put('one', first); put('two', second)
@@ -291,7 +291,7 @@ def test_pull_cache_failed_pull_clears_only_cache_then_retry_reads_all(context, 
 
 
 def test_pull_cache_cancel_clears_and_renew_retries_without_new_credentials(context, monkeypatch):
-    from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+    from papeer.drive.request_group import ProviderRequestCancelled
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); storage.pull(); seen = deepcopy(storage._seen)
     trace['after_list'] = storage.cancel
@@ -312,7 +312,7 @@ def test_pull_cache_cold_and_disappeared_entries_require_body_again(context, mon
 
 @pytest.mark.parametrize('budget', ['bytes', 'entries'])
 def test_pull_cache_memory_budget_falls_back_without_truncating_log(context, monkeypatch, budget):
-    from papeer.core.providers.drive import data_plane
+    from papeer.drive import data_plane
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); put('two', _receipt_value())
     monkeypatch.setattr(data_plane, 'MAX_ENVELOPE_CACHE_BYTES' if budget == 'bytes' else 'MAX_ENVELOPE_CACHE_ENTRIES', 1)
@@ -376,7 +376,7 @@ def test_cold_pull_misses_reject_remote_revocation_before_return(context, monkey
 @pytest.mark.parametrize('loss', ['lease', 'group'])
 def test_cold_pull_misses_reject_local_lease_loss_or_group_cancel(context, monkeypatch, loss):
     import sqlite3
-    from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+    from papeer.drive.request_group import ProviderRequestCancelled
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     trace = _cache_http(monkeypatch); put('one', _receipt_value()); put('two', _receipt_value())
     with sqlite3.connect(owner._path) as db: before = list(db.iterdump())
@@ -422,7 +422,7 @@ def test_incremental_pull_cancel_renew_and_unknown_header_replay(context, monkey
         first = storage.pull(); storage.acknowledge_pull(first, [], [pair], [])
         assert storage.pull()['imports'] == []
         storage.cancel()
-        from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+        from papeer.drive.request_group import ProviderRequestCancelled
         with pytest.raises(ProviderRequestCancelled): storage.acknowledge_pull(first, [], [pair], [])
         storage.renew(); assert storage.pull()['imports'] == [{'batchId': pair[0], 'peerId': pair[1]}]
         # Damage LIST only: GET continues to validate actual full metadata.
@@ -449,7 +449,7 @@ def test_incremental_pull_unhandled_import_and_ack_failure_replay(context):
 
 
 def test_incremental_pull_eviction_replays_and_revocation_still_denies(context, monkeypatch):
-    import papeer.core.providers.drive.data_plane as plane
+    import papeer.drive.data_plane as plane
     host, owner, _plan, admit, put, _http = context; admit(); storage = host.edit_storage(owner)
     one, two = _receipt_value(), _receipt_value(); put('incremental-cap-one', one)
     first = storage.pull(); pair = (one['batchId'], one['peerId']); storage.acknowledge_pull(first, [], [pair], [])
@@ -491,7 +491,7 @@ def test_actual_sync_replays_old_edit_until_durable_then_omits_it(context, monke
     from sidecar.provider.sync_once import sync_once
     from sidecar.provider.sync_authority import SyncAuthority
     from sidecar.provider.transfer_ids import TransferIds
-    from papeer.core.edit_repository import SqliteEditRepository
+    from papeer.store.repository import SqliteEditRepository
     host, owner, plan, admit, put, http = context; admit()
     scope = plan['binding']['scope']; registry = owner._registry; auth = owner._authorization; lease = owner._lease_id
     admission, _ = registry.admit_provider(auth, lease, owner, scope)
@@ -533,7 +533,7 @@ def test_actual_sync_resource_ack_preserves_bytes_and_validates_duplicate_metada
     from sidecar.provider.sync_once import sync_once
     from sidecar.provider.sync_authority import SyncAuthority
     from sidecar.provider.transfer_ids import TransferIds
-    from papeer.core.edit_repository import SqliteEditRepository
+    from papeer.store.repository import SqliteEditRepository
     host, owner, plan, admit, put, http = context; admit()
     scope = plan['binding']['scope']; registry = owner._registry; auth = owner._authorization; lease = owner._lease_id
     admission, _ = registry.admit_provider(auth, lease, owner, scope)

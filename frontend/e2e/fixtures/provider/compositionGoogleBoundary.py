@@ -13,8 +13,8 @@ from urllib.request import ProxyHandler, build_opener
 
 
 def install(bridge_url: str, bridge_token: str):
-    from papeer.core import cloud_drive_auth as auth
-    from papeer.core.providers.drive import transport
+    from papeer.drive import auth
+    from papeer.drive import transport
 
     bridge = urlparse(bridge_url)
     if bridge.scheme != 'http' or bridge.hostname != '127.0.0.1' or not bridge.port or bridge.path != '/drive':
@@ -127,10 +127,10 @@ def install_native_timings():
     import itertools
     import sys
     import time
-    from papeer.core import cloud_drive_auth as auth
-    from papeer.core.edit_repository import SqliteEditRepository
-    from papeer.core.providers.drive import transport
-    from papeer.core.providers.drive.data_plane import _ProviderDriveStorage
+    from papeer.drive import auth
+    from papeer.store.repository import SqliteEditRepository
+    from papeer.drive import transport
+    from papeer.drive.data_plane import _ProviderDriveStorage
     from sidecar.provider import replication
 
     local, sequence = threading.local(), itertools.count(1)

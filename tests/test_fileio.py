@@ -6,8 +6,8 @@ import threading
 
 import pytest
 
-from papeer.core import fileio
-from papeer.core.fileio import atomic_output, atomic_write_bytes, atomic_write_json, atomic_write_text, replace_file
+from papeer.infra import fileio
+from papeer.infra.fileio import atomic_output, atomic_write_bytes, atomic_write_json, atomic_write_text, replace_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -124,9 +124,9 @@ def test_replace_waits_while_windows_briefly_locks_the_target(tmp_path, monkeypa
 def test_library_code_writes_files_only_through_fileio():
     # Direct write_text / fixed ".tmp" names were torn or clashed when two writers raced.
     allowed = {
-        "papeer/core/fileio.py",
-        "papeer/core/code_version.py",  # Build step writing code-version.txt.
-        "papeer/providers/codex.py",  # Schema file inside a private temporary directory.
+        "papeer/infra/fileio.py",
+        "papeer/infra/code_version.py",  # Build step writing code-version.txt.
+        "papeer/ai/backends/codex.py",  # Schema file inside a private temporary directory.
     }
     # PyMuPDF's TextWriter.write_text(page, ...) draws on a PDF page, not into a file; WinRT's
     # DataWriter.write_bytes (papeer.layout.ocr_engines, named buffer_writer) fills a buffer in memory.
@@ -140,7 +140,7 @@ def test_library_code_writes_files_only_through_fileio():
             for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
                 if pattern.search(line):
                     offenders.append(f"{relative}:{number}: {line.strip()}")
-    assert not offenders, "papeer.core.fileio の atomic_write_* を使ってください:\n" + "\n".join(offenders)
+    assert not offenders, "papeer.infra.fileio の atomic_write_* を使ってください:\n" + "\n".join(offenders)
 
 
 def test_leftover_temporary_files_are_recognized(tmp_path):

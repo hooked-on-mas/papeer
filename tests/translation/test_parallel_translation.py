@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
-from papeer.core.config import Settings
-from papeer.providers import AnswerRejected, Cancelled, TransientError, create_provider
-from papeer.providers.openai_compat import API_RETRIES
-from papeer.core.service import PaperService
+from papeer.ai.settings import Settings
+from papeer.ai.backends import AnswerRejected, Cancelled, TransientError, create_provider
+from papeer.ai.backends.openai_compat import API_RETRIES
+from papeer.ai.service import PaperService
 from _papers import Papers
 from papeer.translation.translation import MAX_UNANSWERED_SENDS, RetryState, translate_batches
 from papeer.translation.translation_preview import translated_page_numbers
@@ -572,7 +572,7 @@ class CancelAfterAnswerTests(unittest.TestCase):
                 if len(responses) == 2:
                     cancel.set()
 
-            with patch("papeer.providers.openai_compat.OpenAICompatProvider._remember_limits",
+            with patch("papeer.ai.backends.openai_compat.OpenAICompatProvider._remember_limits",
                        side_effect=response_read):
                 with self.assertRaises(Cancelled):
                     PaperService(library, create_provider(settings, cancel), cancel).translate(identity)
@@ -592,7 +592,7 @@ class CancelAfterAnswerTests(unittest.TestCase):
 class ApiRateLimitTests(unittest.TestCase):
     def setUp(self):
         # The server asks for 0.01 seconds; honour it instead of the usual minimum, to keep the tests fast.
-        minimum = patch("papeer.providers.openai_compat.MIN_RETRY_AFTER", 0.0)
+        minimum = patch("papeer.ai.backends.openai_compat.MIN_RETRY_AFTER", 0.0)
         minimum.start()
         self.addCleanup(minimum.stop)
 

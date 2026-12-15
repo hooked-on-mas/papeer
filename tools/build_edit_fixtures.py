@@ -37,8 +37,8 @@ def coordinate_pdf():
 
 
 def main():
-    from papeer.core.edits.datasets import checkpoint_hash
-    from papeer.core.edit_content_hash import edit_content_hash
+    from papeer.store.edits.datasets import checkpoint_hash
+    from papeer.store.content_hash import edit_content_hash
     library, document, p1, p2, markdown = map(identity, [1, 2, 3, 4, 5])
     def page(value):
         return {"id": identity(value), "backgroundRevision": identity(100), "lifecycleVersion": identity(100), "annotationVersion": identity(100),

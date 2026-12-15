@@ -150,7 +150,7 @@ class OcrPage:
         return {"engine": "+".join(sorted(self.engines_used)) or self.engine, "lang": self.lang, "skew": self.angle}
 
     def to_record(self) -> dict:
-        """The reading as the paper keeps it (ocr-text.json, papeer.core.ocr_readings): the text lines with
+        """The reading as the paper keeps it (ocr-text.json): the text lines with
         their characters' edges, and the formula and figure areas, in page coordinates.
 
         Extracting the paper again (a new LAYOUT_VERSION, on this PC or another) builds the page's blocks

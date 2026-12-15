@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import sqlite3
 import pytest
-from papeer.core.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization, RetrySnapshot
-from papeer.core.edit_repository import SqliteEditRepository
+from papeer.store.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization, RetrySnapshot
+from papeer.store.repository import SqliteEditRepository
 from native_core_test_authority import CoreTestAuthority, provision_for_core_test
-from papeer.core.edits.datasets import checkpoint_hash
+from papeer.store.edits.datasets import checkpoint_hash
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 
@@ -116,7 +116,7 @@ def test_rejected_reservation_never_reexecutes(setup):
     with pytest.raises(ValueError): store.prepare(lease,different)
 
 def test_snapshot_change_requires_retry_without_partial_write(setup, monkeypatch):
-    import papeer.core.bootstrap.canonical_initialization_sqlite as module
+    import papeer.store.bootstrap.canonical_initialization_sqlite as module
     store,lease,req,write=setup; store.get_or_create_peer(lease,req['expectedPeerId']); store.prepare(lease,req)
     original=module.admit_initial_library
     def changed(*args):
@@ -144,7 +144,7 @@ def test_ack_receipt_survives_rename_link_and_active_change(setup):
 
 
 def test_shared_intent_validation():
-    from papeer.core.bootstrap.canonical_initialization_intent import make_initialization_intent, assert_initialization_intent
+    from papeer.store.bootstrap.canonical_initialization_intent import make_initialization_intent, assert_initialization_intent
     req=request(); intent=make_initialization_intent(req,F['peer']['accountId']); assert_initialization_intent(intent)
     retired={'version':1,'accountId':intent['accountId'],'requestId':intent['requestId'],'requestSha256':intent['requestSha256'],'identity':req['profile']['identity'],'result':{'status':'rejected','reason':'collision'},'retired':True}
     assert_initialization_intent(retired)
@@ -176,7 +176,7 @@ def test_accepted_delivery_without_profile_or_artifacts_is_recovery(setup):
 
 
 def test_list_rejects_cross_account_payload_without_disclosure(setup):
-    from papeer.core.bootstrap.canonical_initialization_intent import make_initialization_intent
+    from papeer.store.bootstrap.canonical_initialization_intent import make_initialization_intent
     store,lease,req,write=setup; store.get_or_create_peer(lease,req['expectedPeerId']); store.prepare(lease,req)
     other=deepcopy(req); other['profile']['identity']['accountId']='other'; other['control']['identity']['accountId']='other'
     other['control']['active']['scope']['accountId']='other'; other['control']['transition']['publication']['manifest']['scope']['accountId']='other'

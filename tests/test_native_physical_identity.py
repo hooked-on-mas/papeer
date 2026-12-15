@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 import sqlite3
 import pytest
-from papeer.core.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization
-from papeer.core.edit_model import canonical_json
-from papeer.core.edit_repository import SqliteEditRepository, StorageIntegrityError
+from papeer.store.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization
+from papeer.store.model import canonical_json
+from papeer.store.repository import SqliteEditRepository, StorageIntegrityError
 from test_native_authority_hooks import owner, initial_request  # noqa: F401  (owner is a pytest fixture)
 
 ID_A = '00000000-0000-0000-0000-000000000081'

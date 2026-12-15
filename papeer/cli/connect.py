@@ -3,7 +3,7 @@
 The order (README of the CLI, plan stage 4b):
 
 1. `--url` (and `--token`), or PAPEER_CLI_URL (and PAPEER_TOKEN): taken as given.
-2. The discovery file of the library (papeer.core.instance), checked with the sidecar itself: GET
+2. The discovery file of the library (papeer.infra.instance), checked with the sidecar itself: GET
    /api/instance with the file's token must answer with the file's pid and this library's folder. A file
    that does not check out is a dead sidecar's (a killed one leaves it behind) and is ignored.
 3. Unless --no-spawn: start `python -m sidecar` (the packaged papeer-sidecar next to the CLI) with
@@ -15,7 +15,7 @@ a launcher that runs the interpreter as a child, so the pid of the process that 
 is what tells it is ours. A child that exits with code 4 lost the race for the library to another sidecar
 (a window's, or another CLI's): the CLI goes back to looking for that one.
 
-Standard library, papeer.core.instance and papeer.core.paths only.
+Standard library, papeer.infra.instance and papeer.infra.paths only.
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ import time
 from typing import Any, Callable
 
 from papeer.cli.client import CliError, ConnectionLost, Session, Target, Transport, UrllibTransport
-from papeer.core import instance as discovery
-from papeer.core.paths import app_env, data_directory, home_directory, log_directory
+from papeer.infra import instance as discovery
+from papeer.infra.paths import app_env, data_directory, home_directory, log_directory
 
 EXIT_NO_SIDECAR = 3
 # The exit code of a sidecar that found the library served by another (sidecar/lifecycle/instance.py).
@@ -79,7 +79,7 @@ def detach_options() -> dict[str, Any]:
     """Popen options that cut the child off from this command and its terminal.
 
     Windows: no console window, and a process group of its own (a Ctrl+C in this terminal does not reach
-    it), the options the app's CLI runs use (papeer.providers.common.process_kwargs); the child gets a
+    it), the options the app's CLI runs use (papeer.ai.backends.common.process_kwargs); the child gets a
     hidden console of its own, so closing this terminal does not end it either. Elsewhere: a session of its own.
     """
     if os.name == "nt":

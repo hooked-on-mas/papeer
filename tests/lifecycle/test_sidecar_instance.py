@@ -17,9 +17,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from papeer import __version__
-from papeer.core import instance as discovery
-from papeer.core.instance import InstanceInfo, LibraryLock
-from papeer.core.paths import log_directory
+from papeer.infra import instance as discovery
+from papeer.infra.instance import InstanceInfo, LibraryLock
+from papeer.infra.paths import log_directory
 from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.app import app

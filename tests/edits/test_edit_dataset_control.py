@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from papeer.core.edits.datasets import checkpoint_hash
+from papeer.store.edits.datasets import checkpoint_hash
 from native_core_test_authority import core_repository
 from _native_owner_api import owner_api
 

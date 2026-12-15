@@ -56,7 +56,7 @@ def test_a_result_becomes_its_kinds_model(manager):
 def test_the_reports_a_translation_really_gives_are_translate_results(tmp_path):
     # The report as PaperService.translate writes it now (parallel translation, status codes), not one
     # written by hand: part of the paper first, then the rest with the first page kept.
-    from papeer.core.service import PaperService
+    from papeer.ai.service import PaperService
     from test_large_json import make_paper
     from test_workflow import FakeProvider
 

@@ -7,10 +7,10 @@ from pathlib import Path
 import random
 import threading
 import pymupdf as fitz
-from papeer.core.config import Settings, data_directory
+from papeer.ai.settings import Settings, data_directory
 from papeer.pdf.pdf_engine import extract_pdf, translation_units, batches, build_translated_pdf, bilingual_pdf
-from papeer.core.fileio import atomic_write_json
-from papeer.providers import create_provider
+from papeer.infra.fileio import atomic_write_json
+from papeer.ai.backends import create_provider
 from papeer.translation.translation import translate_batch, RetryState
 from papeer.translation.translation_context import contextual_units, paper_context
 from papeer.layout.reading_flow import unit_pages, expand_pages, join_unit_translations

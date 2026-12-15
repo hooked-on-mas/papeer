@@ -7,9 +7,9 @@ import sqlite3
 
 import pytest
 
-from papeer.core.edit_model import apply_batch, assert_batch, assert_snapshot
-from papeer.core.edits.resources import assert_resource_bindings, is_image_media_type
-from papeer.core.edits.datasets import assert_dataset_checkpoint, checkpoint_hash, checkpoint_resource_ids
+from papeer.store.model import apply_batch, assert_batch, assert_snapshot
+from papeer.store.edits.resources import assert_resource_bindings, is_image_media_type
+from papeer.store.edits.datasets import assert_dataset_checkpoint, checkpoint_hash, checkpoint_resource_ids
 from native_core_test_authority import core_repository
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/shared-edits.json").read_text(encoding="utf-8"))

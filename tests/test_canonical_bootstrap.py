@@ -2,12 +2,12 @@ import json
 from pathlib import Path
 from copy import deepcopy
 import pytest
-from papeer.core.bootstrap.canonical_bootstrap import admit_initial_library, assert_initialization_unchanged, assert_canonical_profile
-from papeer.core.edit_contracts import validate_canonicallibraryprofile, validate_canonicaldevicepeer
-from papeer.core.edits.datasets import checkpoint_hash
-from papeer.core.edit_content_hash import edit_content_hash
-from papeer.core.edit_model import canonical_json
-from papeer.core.edits.dataset_control import assert_dataset_control_transition
+from papeer.store.bootstrap.canonical_bootstrap import admit_initial_library, assert_initialization_unchanged, assert_canonical_profile
+from papeer.store.contracts import validate_canonicallibraryprofile, validate_canonicaldevicepeer
+from papeer.store.edits.datasets import checkpoint_hash
+from papeer.store.content_hash import edit_content_hash
+from papeer.store.model import canonical_json
+from papeer.store.edits.dataset_control import assert_dataset_control_transition
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 OLD = json.loads((Path(__file__).parent / 'fixtures/shared-edits.json').read_text(encoding='utf8'))

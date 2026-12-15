@@ -12,7 +12,7 @@ import pytest
 from test_provider_verifier import http as google_http  # noqa: F401
 from test_provider_data_plane import context as drive_context  # noqa: F401
 from test_native_offline import SECRET, enrolled, folder_batch, offline_repository
-from sidecar.canonical_host import AuthorityError, _existing
+from sidecar.host.canonical_host import AuthorityError, _existing
 from sidecar.provider.offline import crypto
 from sidecar.provider.offline.service import NativeOfflineService
 from sidecar.provider.owner import ProviderOperationOwner

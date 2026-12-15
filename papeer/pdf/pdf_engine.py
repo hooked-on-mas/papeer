@@ -13,14 +13,14 @@ import pymupdf as fitz
 
 from papeer.layout.math_layout import LAYOUT_VERSION, MATH_TOKEN, annotate_math_fonts, formula_only_block, has_prose_letters, layout_blocks, merge_inline_items, merge_overlapping_prose, merge_continued_prose
 from papeer.pdf.bibliography import extract_bibliography
-from papeer.core.fileio import atomic_output
+from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_math_crops import formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.table_layout import separate_tables, table_regions
 from papeer.layout.figure_layout import diagram_regions, figure_regions, restore_plot_labels, raster_crosses_prose
 from papeer.layout.algorithm_layout import separate_algorithms, unruled_algorithm_steps
 from papeer.layout.ocr_engines import EngineSet, OcrError, OcrOptions
-from papeer.providers.common import Cancelled
+from papeer.ai.backends.common import Cancelled
 from papeer.layout.ocr_pages import ocr_check
 from papeer.layout.reading_flow import (order_page, continuation_groups, footnote_ids, translation_blocks, materialize_flows,
                                         resolve_unit_joins, source_body_size)

@@ -12,10 +12,10 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from papeer import __version__
-from papeer.core.code_version import application_version
-from papeer.core.errors import NotFound
-from papeer.core.paths import app_env
-from papeer.providers.common import end_running_clis
+from papeer.infra.code_version import application_version
+from papeer.infra.errors import NotFound
+from papeer.infra.paths import app_env
+from papeer.ai.backends.common import end_running_clis
 from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.lifecycle.job_types import JobInfo
@@ -162,7 +162,7 @@ def shutdown() -> dict[str, Any]:
 
 @router.get("/api/instance", response_model=InstanceResponse)
 def get_instance() -> dict[str, Any]:
-    """Who answers: the CLI and a second window check the discovery file's claim here (papeer.core.instance).
+    """Who answers: the CLI and a second window check the discovery file's claim here (papeer.infra.instance).
 
     Not counted as activity by the idle exit (sidecar/lifecycle/instance.py).
     """

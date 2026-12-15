@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from papeer.core.config import DEFAULT_BASE_URL, Settings, device_settings_path
-from papeer.providers import BACKENDS, ProviderBackend, backend_class, create_provider, spec_for, specs
+from papeer.ai.settings import DEFAULT_BASE_URL, Settings, device_settings_path
+from papeer.ai.backends import BACKENDS, ProviderBackend, backend_class, create_provider, spec_for, specs
 
 
 def test_every_connection_has_a_unique_spec():

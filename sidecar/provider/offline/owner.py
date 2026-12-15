@@ -1,7 +1,7 @@
 """Opaque host-created offline owner; every operation fences the same SQLite transaction."""
 from contextlib import contextmanager
 from copy import deepcopy
-from sidecar.canonical_host import AuthorityError, _READ, _WRITE, _existing, _current_grant, _schema_state
+from sidecar.host.canonical_host import AuthorityError, _READ, _WRITE, _existing, _current_grant, _schema_state
 from sidecar.provider.owner import ProviderCommitUnknown
 from . import snapshot, storage
 

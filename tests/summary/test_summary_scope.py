@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 import pymupdf as fitz
 import pytest
 
-from papeer.core.ai_cache import CachedPaper
-from papeer.core.config import Settings
-from papeer.core.service import PaperService
-from papeer.core.summary.scope import page_ranges, summary_plan, validate_summary_pages
+from papeer.ai.ai_work import CachedPaper
+from papeer.ai.settings import Settings
+from papeer.ai.service import PaperService
+from papeer.ai.summary.scope import page_ranges, summary_plan, validate_summary_pages
 from sidecar import deps
 from sidecar.app import app
 
@@ -77,7 +77,7 @@ def test_plan_reads_chapters_locally_and_respects_nesting(summary_env, monkeypat
     assert [chapter["title"] for chapter in native_plan["chapters"]] == ["Introduction", "Methods", "Experiments", "Results"]
     assert native_plan["chapters"][-1]["end_page"] == 30
     # Use top-of-page bookmarks here so exact intervals are independent of set_toc's default y.
-    monkeypatch.setattr("papeer.core.summary.scope.original_outline", lambda _: [
+    monkeypatch.setattr("papeer.ai.summary.scope.original_outline", lambda _: [
         {"title": "Intro", "depth": 0, "page": 1},
         {"title": "External link", "depth": 0},
         {"title": "Methods", "depth": 0, "page": 3},
@@ -88,13 +88,13 @@ def test_plan_reads_chapters_locally_and_respects_nesting(summary_env, monkeypat
     assert plan["requires_selection"] is True and plan["page_count"] == 30
     assert [(c["start_page"], c["end_page"]) for c in plan["chapters"]] == [(1, 2), (3, 8), (5, 8), (9, 30)]
     assert not provider.calls
-    monkeypatch.setattr("papeer.core.summary.scope.original_outline", lambda _: [
+    monkeypatch.setattr("papeer.ai.summary.scope.original_outline", lambda _: [
         {"title": "A", "depth": 0, "page": 2},
         {"title": "B", "depth": 0, "page": 4, "anchor_y": 0.5},
         {"title": "C", "depth": 0, "page": 4, "anchor_y": 0.8},
     ])
     assert [(c["start_page"], c["end_page"]) for c in summary_plan(paper, paper.paper_id)["chapters"]] == [(2, 4), (4, 4), (4, 30)]
-    monkeypatch.setattr("papeer.core.summary.scope.original_outline", lambda _: None)
+    monkeypatch.setattr("papeer.ai.summary.scope.original_outline", lambda _: None)
     assert summary_plan(paper, paper.paper_id)["chapters"] == []
 
 

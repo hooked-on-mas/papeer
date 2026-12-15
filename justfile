@@ -128,9 +128,9 @@ stop-stale-dev args:
 # macOS では Mach-O ファイルすべてに ad-hoc 署名する（tools/sign_sidecar.py。ほかの OS では何もしない）
 # 配置（tools/place_sidecar.py）は frontend/src-tauri/sidecar.new にコピーしてから名前の変更で入れ替える
 build-sidecar:
-    uv run python -m papeer.core.cloud_drive_config --write-bundle
-    uv run python -m papeer.core.code_version code-version.txt
-    uv run python -m papeer.core.code_version --record-bundle build/sidecar-sources.pending
+    uv run python -m papeer.drive.config --write-bundle
+    uv run python -m papeer.infra.code_version code-version.txt
+    uv run python -m papeer.infra.code_version --record-bundle build/sidecar-sources.pending
     uv run --group build pyinstaller --noconfirm sidecar.spec
     uv run python tools/sign_sidecar.py
     uv run python tools/smoke_sidecar.py
@@ -150,7 +150,7 @@ build: build-sidecar build-app
 # 同梱する sidecar が現在のソースから作られたかを確かめる（code-version.txt と、ビルド時に記録した同梱ソース・依存関係の内容ハッシュの一致、
 # frontend/src-tauri/sidecar の中の起動用 exe があること）
 check-sidecar:
-    uv run python -m papeer.core.code_version --check code-version.txt sidecar-sources.txt
+    uv run python -m papeer.infra.code_version --check code-version.txt sidecar-sources.txt
 
 [working-directory: 'frontend']
 build-app: check-sidecar

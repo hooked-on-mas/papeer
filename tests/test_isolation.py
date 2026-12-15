@@ -9,8 +9,8 @@ import sqlite3
 import pytest
 
 from _isolation import REAL_LIBRARY, RealDataAccessError, is_under, path_forms, take_violations
-from papeer.core.config import device_settings_path
-from papeer.core.paths import data_directory, device_directory
+from papeer.ai.settings import device_settings_path
+from papeer.infra.paths import data_directory, device_directory
 
 # Below the real library but never existing: if the guard ever broke, these calls stop at
 # FileNotFoundError (or sqlite's "unable to open") instead of changing real data.

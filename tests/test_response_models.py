@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.providers import specs
+from papeer.ai.backends import specs
 from sidecar import deps
 from sidecar.app import app
 

@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 
 from sidecar import deps
 from sidecar.app import app
-from papeer.core.edit_model import canonical_json
-from sidecar.canonical_host import authority
+from papeer.store.model import canonical_json
+from sidecar.host.canonical_host import authority
 from test_native_bootstrap_routes import AUTH, ROOT, F, established
 
 TOKEN = AUTH['Authorization'].removeprefix('Bearer ')

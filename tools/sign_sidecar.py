@@ -24,7 +24,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FOLDER = ROOT / "dist" / "sidecar"
-# The programs of the folder (papeer.core.code_version.LAUNCHERS; macOS names carry no suffix).
+# The programs of the folder (papeer.infra.code_version.LAUNCHERS; macOS names carry no suffix).
 LAUNCHERS = ("papeer-sidecar", "papeer-cli")
 
 # The first four bytes of a Mach-O file: 32/64-bit in either byte order, and a universal ("fat") binary

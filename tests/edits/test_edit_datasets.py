@@ -7,8 +7,8 @@ import sqlite3
 
 import pytest
 
-from papeer.core.edit_content_hash import edit_content_hash
-from papeer.core.edits.datasets import assert_dataset_checkpoint, checkpoint_hash
+from papeer.store.content_hash import edit_content_hash
+from papeer.store.edits.datasets import assert_dataset_checkpoint, checkpoint_hash
 from native_core_test_authority import core_repository
 from _native_owner_api import owner_api
 

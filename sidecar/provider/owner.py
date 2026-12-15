@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 import threading
 from typing import cast
-from sidecar.canonical_host import AuthorityError, _current_grant, _existing, _schema_state
+from sidecar.host.canonical_host import AuthorityError, _current_grant, _existing, _schema_state
 
 
 class ProviderCommitUnknown(AuthorityError):
@@ -64,9 +64,9 @@ class ProviderOperationOwner:
                 raise AuthorityError('provider-descriptor-changed')
             return actual
         except Exception as error:
-            from papeer.core.cloud_drive_auth import _OAuthFailure
-            from papeer.core.providers.drive.request_group import ProviderRequestCancelled
-            from papeer.core.providers.drive.transport import DriveProviderHttpError
+            from papeer.drive.auth import _OAuthFailure
+            from papeer.drive.request_group import ProviderRequestCancelled
+            from papeer.drive.transport import DriveProviderHttpError
             transient_http = isinstance(error, DriveProviderHttpError) and (error.status == 429 or 500 <= error.status <= 599)
             transient_network = (
                 (isinstance(error, ValueError) and str(error) == 'drive-provider-network')
@@ -113,7 +113,7 @@ class ProviderOperationOwner:
         return actual
 
     def assert_admitted(self):
-        from sidecar.canonical_host import _provider_proof
+        from sidecar.host.canonical_host import _provider_proof
         self.verify_fresh()
         descriptor = self.descriptor()
         if descriptor is None: raise AuthorityError('provider-admission-required')

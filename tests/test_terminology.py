@@ -7,10 +7,10 @@ import threading
 import pymupdf as fitz
 import pytest
 
-from papeer.core.config import Settings
-from papeer.core.service import PaperService
-from papeer.core.terminology import (apply_glossary, glossary_warnings, kept_glossary_warnings, matching_terms,
-                                     missing_renderings, save_global_glossary)
+from papeer.ai.settings import Settings
+from papeer.ai.service import PaperService
+from papeer.ai.terminology import (apply_glossary, glossary_warnings, kept_glossary_warnings, matching_terms,
+                                   missing_renderings, save_global_glossary)
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.translation.translation import page_fingerprint
 from _papers import Papers
@@ -188,14 +188,14 @@ DOMAIN_TERMS = [
 
 
 def domain_library(tmp_path):
-    from papeer.core.terminology import save_paper_domains
+    from papeer.ai.terminology import save_paper_domains
     lib = Papers(tmp_path / "lib")
     save_global_glossary(lib.root, DOMAIN_TERMS)
     return lib.root, lambda paper, domains, by="user": save_paper_domains(lib.root, paper, domains, None, by, ["電池", "強化学習", "生物"])
 
 
 def test_effective_glossary_keeps_the_order_takes_the_first_source_and_drops_domains(tmp_path):
-    from papeer.core.terminology import glossary_for_folder, domain_names, paper_domains, save_paper_scope, glossary_scope_key
+    from papeer.ai.terminology import glossary_for_folder, domain_names, paper_domains, save_paper_scope, glossary_scope_key
     root, choose = domain_library(tmp_path)
     folder = root / "papers" / "p1"
     assert domain_names(DOMAIN_TERMS) == ["電池", "強化学習", "生物"]
@@ -212,7 +212,7 @@ def test_effective_glossary_keeps_the_order_takes_the_first_source_and_drops_dom
 
 def test_domains_are_recorded_only_when_written_and_the_user_choice_stays(tmp_path):
     import sqlite3
-    from papeer.core.terminology import paper_domains, save_paper_domains
+    from papeer.ai.terminology import paper_domains, save_paper_domains
     root, choose = domain_library(tmp_path)
     assert paper_domains(root, "p1") is None
     with sqlite3.connect(root / "library.sqlite3") as db:
@@ -227,7 +227,7 @@ def test_domains_are_recorded_only_when_written_and_the_user_choice_stays(tmp_pa
 
 
 def test_a_domain_does_not_change_what_a_translation_is_cached_by(tmp_path):
-    from papeer.core.terminology import glossary_for_folder, save_paper_domains, paper_domains, save_paper_scope, glossary_scope_key
+    from papeer.ai.terminology import glossary_for_folder, save_paper_domains, paper_domains, save_paper_scope, glossary_scope_key
     plain = [{"source": t["source"], "target": t["target"]} for t in DOMAIN_TERMS[:3]]
     root = Papers(tmp_path / "lib").root
     units = [{"id": "a", "page": 1, "text": "The cell policy uses control."}]

@@ -14,7 +14,7 @@ from PIL import Image
 import pytest
 
 from _isolation import point_pc_folders
-from papeer.core.paths import device_directory
+from papeer.infra.paths import device_directory
 from papeer.layout import ocr_engines
 from papeer.layout.ocr_engines import (EngineSet, OcrDeclined, OcrError, OcrLine, OcrOptions, OcrWord,
                                        WindowsOcrEngine, download_tessdata, engine_order, recognize,

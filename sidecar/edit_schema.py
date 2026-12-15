@@ -1,5 +1,5 @@
 """Publish the canonical edit wire schema in OpenAPI without coercing/stripping its payloads."""
-from papeer.core.edit_contracts import contract_definitions
+from papeer.store.contracts import contract_definitions
 
 
 def add_edit_schemas(schema):

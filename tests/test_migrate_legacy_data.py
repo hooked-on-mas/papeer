@@ -11,14 +11,14 @@ from uuid import uuid4
 import pymupdf
 import pytest
 
-from papeer.core.edit_model import EditGraph, canonical_json
-from papeer.core.edit_repository import SqliteEditRepository, initialize_edit_schema
-from papeer.core.edit_storage import edit_storage_root
-from papeer.core.edits.datasets import checkpoint_hash
-from papeer.core.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
-from papeer.core.bootstrap.canonical_local_grant_sqlite import provision_local_grant
+from papeer.store.model import EditGraph, canonical_json
+from papeer.store.repository import SqliteEditRepository, initialize_edit_schema
+from papeer.store.db import edit_storage_root
+from papeer.store.edits.datasets import checkpoint_hash
+from papeer.store.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
+from papeer.store.bootstrap.canonical_local_grant_sqlite import provision_local_grant
 from sidecar import deps
-from sidecar.canonical_host import NativeAuthority
+from sidecar.host.canonical_host import NativeAuthority
 from tools.migrate_legacy_data import (
     backup_legacy_folders,
     inspect_legacy_source,

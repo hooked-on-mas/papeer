@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from papeer.core.edit_model import EditGraph
+from papeer.store.model import EditGraph
 from _native_owner_api import owner_api
 from native_core_test_authority import core_repository
 

@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from papeer.core import cloud_drive_config as config
-from papeer.core.code_version import bundle_version
+from papeer.drive import config
+from papeer.infra.code_version import bundle_version
 
 CLIENT = "123-desktop.apps.googleusercontent.com"
 

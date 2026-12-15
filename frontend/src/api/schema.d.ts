@@ -1243,7 +1243,7 @@ export interface paths {
         };
         /**
          * Get Instance
-         * @description Who answers: the CLI and a second window check the discovery file's claim here (papeer.core.instance).
+         * @description Who answers: the CLI and a second window check the discovery file's claim here (papeer.infra.instance).
          *
          *     Not counted as activity by the idle exit (sidecar/lifecycle/instance.py).
          */

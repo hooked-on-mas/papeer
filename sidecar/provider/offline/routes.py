@@ -4,10 +4,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sidecar import canonical_host
+from sidecar.host import canonical_host
 from .service import NativeOfflineService
 from .crypto import VaultInvalid
-from sidecar.canonical_host import AuthorityError
+from sidecar.host.canonical_host import AuthorityError
 
 class SecretSafeRoute(APIRoute):
     def get_route_handler(self):

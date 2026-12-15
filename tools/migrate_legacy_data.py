@@ -34,23 +34,23 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from papeer.core.bootstrap.canonical_bootstrap import assert_canonical_profile
-from papeer.core.bootstrap.canonical_initialization_sqlite import (
+from papeer.store.bootstrap.canonical_bootstrap import assert_canonical_profile
+from papeer.store.bootstrap.canonical_initialization_sqlite import (
     SqliteCanonicalInitialization,
     initialize_canonical_metadata,
 )
-from papeer.core.bootstrap.canonical_local_grant_sqlite import provision_local_grant
-from papeer.core.edit_content_hash import edit_content_hash
-from papeer.core.edit_contracts import (
+from papeer.store.bootstrap.canonical_local_grant_sqlite import provision_local_grant
+from papeer.store.content_hash import edit_content_hash
+from papeer.store.contracts import (
     EDIT_LIMITS,
     validate_canonicaldevicepeer,
 )
-from papeer.core.edit_model import EditGraph, canonical_json
-from papeer.core.edit_repository import SqliteEditRepository, initialize_edit_schema
-from papeer.core.edit_storage import edit_storage_root
-from papeer.core.edits.dataset_control import assert_dataset_control, dataset_access
-from papeer.core.edits.datasets import checkpoint_hash
-from papeer.core.paths import device_directory, selected_data_directory
+from papeer.store.model import EditGraph, canonical_json
+from papeer.store.repository import SqliteEditRepository, initialize_edit_schema
+from papeer.store.db import edit_storage_root
+from papeer.store.edits.dataset_control import assert_dataset_control, dataset_access
+from papeer.store.edits.datasets import checkpoint_hash
+from papeer.infra.paths import device_directory, selected_data_directory
 
 MAX_RESOURCE_BYTES = 128 * 1024 * 1024
 MAX_LABEL_LENGTH = 40

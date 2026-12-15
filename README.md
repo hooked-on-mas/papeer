@@ -28,14 +28,19 @@ PC 版（Windows）と Web 版（iPad などのブラウザー）が、Google Dr
 
 ```text
 papeer/        翻訳・PDF 処理と、保存・同期のコア (Python)
-  core/           設定、翻訳・要約のサービス層、編集の保存と Drive 同期、プロンプト、フォント
-  providers/      AI 接続（Codex / Claude Code / OpenAI 互換 API）。1 接続 1 モジュール
+  infra/          パス、ファイルの読み書きとロック、起動中の sidecar の案内（標準ライブラリだけ）
+  store/          ライブラリの保存（編集の DB、契約、初期化）
+  drive/          Google Drive の認証と同期
+  ai/             翻訳・要約のサービス層、設定、プロンプト、用語
+    backends/     AI 接続（Codex / Claude Code / OpenAI 互換 API）。1 接続 1 モジュール
+  assets/         同梱フォントとライセンス文
   layout/         読み順・数式・表・図・参考文献のレイアウト解析
   pdf/            PDF の抽出と生成 (PyMuPDF)
   translation/    翻訳バッチ処理とプレビュー
   cli/            papeer-cli（コマンドライン）。標準ライブラリだけで sidecar に HTTP で接続する（docs/cli.md）
 sidecar/          papeer を HTTP で公開する FastAPI サーバー
-  routes/         API のルート。入力を解釈して papeer を呼ぶだけにし、処理の中身は papeer/core に置く
+  routes/         API のルート。入力を解釈して papeer を呼ぶだけにし、処理の中身は papeer に置く
+  host/           この PC のライブラリを開く許可（sidecar が持つ）
   schemas/        API のリクエスト・レスポンスのモデル（ルーターごと。ジョブの結果は job_types.py）
 frontend/         PC の画面 (Tauri 2 + React 19 + Tailwind v4) と Web 版
   src/            React アプリ（web/ が Web 版の入口）
@@ -163,15 +168,15 @@ PyInstaller は依存グループ `build` にあり、`just build-sidecar` が `
 
 1. `/health` が応答し、`version` がソースの版（`MAJOR.MINOR.PATCH`）、`code_version` がソースの抽出・PDF 生成コードの識別値（`code-version.txt` と同じ値）と一致する（版か抽出・PDF 生成のコードが変わった後に exe を作り直していなければ失敗する。それ以外のコードの変更はどちらの値にも表れないため、ここでは見つからない。同梱ソース全体の一致は `just check-sidecar` が確かめる）
 2. トークンなし・誤ったトークンは 401、正しいトークン（`Authorization` ヘッダーと `token` クエリ）は 200 になる
-3. 同梱のプロンプトが `papeer/core/prompts` と一致し、設定を保存できる
+3. 同梱のプロンプトが `papeer/ai/prompts` と一致し、設定を保存できる
 4. `tests/fixtures/sample.pdf` を AI の作業キャッシュへ送れる
-5. その PDF を翻訳し、同梱の日本語フォント（源ノ明朝）を埋め込んだ `translated.pdf` ができる。翻訳の依頼先は、スクリプトが `127.0.0.1` で動かす OpenAI 互換の代役サーバーで、実際の AI は呼ばず、PC の外にも通信しない。翻訳の指示に共通部分（`papeer/core/prompts/_*.txt`）が差し込まれていることも確かめる
+5. その PDF を翻訳し、同梱の日本語フォント（源ノ明朝）を埋め込んだ `translated.pdf` ができる。翻訳の依頼先は、スクリプトが `127.0.0.1` で動かす OpenAI 互換の代役サーバーで、実際の AI は呼ばず、PC の外にも通信しない。翻訳の指示に共通部分（`papeer/ai/prompts/_*.txt`）が差し込まれていることも確かめる
 6. 同じフォルダーの `papeer-cli(.exe)` を、`--url` と環境変数 `PAPEER_TOKEN` でこの sidecar に接続して実行し、`--json status` と `job list` がここまでの手順と合った結果を返す（`--source` では `python -m papeer.cli`。ヘッドレスの sidecar は起動しない）
 7. `/shutdown` でプロセスが終了コード 0 で終わる。起動してから終わるまで、一時フォルダーに `_MEI*`（onefile の展開フォルダー）が作られない（作られたら onefile の exe を試している）
 8. アプリと同じように（`PAPEER_WATCH_STDIN=1`、標準入力をパイプにして）起動し直し、パイプを閉じると（アプリが異常終了したときと同じ）終了コード 0 で終わる
 9. macOS・Linux では、もう一度起動し直し、SIGTERM で終了コード 0 で終わる
 
-データフォルダー、この PC のフォルダーの元になる変数（`PAPEER_HOME`、Windows の `LOCALAPPDATA`、macOS・Linux の `HOME` と `XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`・`XDG_CONFIG_HOME`）、一時フォルダー（`TEMP`・`TMP`・`TMPDIR`）は毎回新しい一時フォルダーに向けるため、実際のライブラリや PC ごとの設定には触れません（一時フォルダーに何も展開されないことも、そこで正確に確かめられます）。PC ごとの設定が保存される場所は、`papeer.core.paths.device_directory()` と同じ規則で確かめます。失敗すると、失敗した確認と sidecar のログの末尾を表示して終了コード 1 で終わります。どの場合も sidecar は止め（応答しなければ強制終了）、一時フォルダーは消します。`--keep` で一時フォルダー（データとログ）を残し、`--exe` で別の場所の exe（インストーラーを展開したフォルダーの `sidecar\papeer-sidecar.exe` など）を、`--source` で exe の代わりに `python -m sidecar` を同じ手順で試せます（`tests/test_smoke_sidecar.py` はこちらを使い、exe なしでスクリプト自体を検査します）。`just build-sidecar`（`just build` とリリースのワークフローも使う）は sidecar を作った直後にこのテストを実行し、通ったフォルダーだけを `frontend/src-tauri/sidecar/` に置きます。
+データフォルダー、この PC のフォルダーの元になる変数（`PAPEER_HOME`、Windows の `LOCALAPPDATA`、macOS・Linux の `HOME` と `XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`・`XDG_CONFIG_HOME`）、一時フォルダー（`TEMP`・`TMP`・`TMPDIR`）は毎回新しい一時フォルダーに向けるため、実際のライブラリや PC ごとの設定には触れません（一時フォルダーに何も展開されないことも、そこで正確に確かめられます）。PC ごとの設定が保存される場所は、`papeer.infra.paths.device_directory()` と同じ規則で確かめます。失敗すると、失敗した確認と sidecar のログの末尾を表示して終了コード 1 で終わります。どの場合も sidecar は止め（応答しなければ強制終了）、一時フォルダーは消します。`--keep` で一時フォルダー（データとログ）を残し、`--exe` で別の場所の exe（インストーラーを展開したフォルダーの `sidecar\papeer-sidecar.exe` など）を、`--source` で exe の代わりに `python -m sidecar` を同じ手順で試せます（`tests/test_smoke_sidecar.py` はこちらを使い、exe なしでスクリプト自体を検査します）。`just build-sidecar`（`just build` とリリースのワークフローも使う）は sidecar を作った直後にこのテストを実行し、通ったフォルダーだけを `frontend/src-tauri/sidecar/` に置きます。
 
 `just clean` はリポジトリ直下の `build/`・`dist/`・`tmp/` とその容量を一覧表示するだけで、`just clean yes` で削除します。`output/` と `checkpoints/` を含むそれ以外のフォルダーは消しません。
 
@@ -292,19 +297,19 @@ PDF の本文は信頼できない入力として扱い、翻訳・要約では 
 
 ### 接続先の追加・変更（開発者向け）
 
-接続先ごとの処理は `papeer/providers/` に 1 モジュールずつ置いています。翻訳・要約は共通の `ProviderBackend.generate()` を使い、接続先は同じレジストリから生成します。CLI のフラグや出力形式が変わったときは、その接続のモジュールだけを直します。
+接続先ごとの処理は `papeer/ai/backends/` に 1 モジュールずつ置いています。翻訳・要約は共通の `ProviderBackend.generate()` を使い、接続先は同じレジストリから生成します。CLI のフラグや出力形式が変わったときは、その接続のモジュールだけを直します。
 
-1. `papeer/providers/base.py` の `ProviderBackend` を継承し、`spec`（表示名・説明・設定項目）と `_generate()` を実装する。CLI なら `common.CliBackend` も継承すると、パス検出・ログイン・接続確認が付く。
-2. `papeer/providers/registry.py` の `BACKENDS` に 1 行追加する。
-3. `papeer/core/code_version.py` の `RENDER_EXCLUDED` に新しいファイルを追加する（`tests/test_code_version.py` が未分類のファイルを検出する）。
+1. `papeer/ai/backends/base.py` の `ProviderBackend` を継承し、`spec`（表示名・説明・設定項目）と `_generate()` を実装する。CLI なら `common.CliBackend` も継承すると、パス検出・ログイン・接続確認が付く。
+2. `papeer/ai/backends/registry.py` の `BACKENDS` に 1 行追加する。
+3. `papeer/infra/code_version.py` の `RENDER_EXCLUDED` に新しいファイルを追加する（`tests/test_code_version.py` が未分類のファイルを検出する）。
 
 設定画面の選択肢と入力欄は `GET /api/providers` から作られるため、フロントエンドの変更は不要です。接続先ごとの設定のうち、最後に選んだモデルと effort はライブラリの `settings.json` の `provider_options` に、CLI のパスと API URL（`config.DEVICE_OPTION_KEYS`）は PC ごとの `%LOCALAPPDATA%\PapeerSync\device-settings.json` に保存されます。後者は `settings.json` に書かれていても使いません（以前の版の `settings.json` にあった値は、初回の読み込み時に一度だけ PC ごとの保存先へ移します）。モデル名は半角英数字と `. : / @ [ ] + - _` だけ（先頭の `-` は不可）を受け付けます。保存済みのモデル名が不正な場合は、接続先の既定のモデルを使います。`settings.json` にこの版が知らない項目（新しい版の Papeer が書いたもの）があると、`GET /api/settings` の `unknown_keys` で返します。それらの項目はこの版では使わず、設定を保存すると消えます（sidecar のログに記録します）。
 
-翻訳キャッシュはコードではなく接続先・モデル・プロンプト・原文で区別するため、`papeer/providers/` を編集しても既存の訳文は訳し直しません。依頼の送り方や応答の検証を変えて訳し直すべきときは、`papeer/translation/translation.py` の `TRANSLATION_PROTOCOL` を上げます（[翻訳](docs/translation.md#翻訳キャッシュの識別値)）。
+翻訳キャッシュはコードではなく接続先・モデル・プロンプト・原文で区別するため、`papeer/ai/backends/` を編集しても既存の訳文は訳し直しません。依頼の送り方や応答の検証を変えて訳し直すべきときは、`papeer/translation/translation.py` の `TRANSLATION_PROTOCOL` を上げます（[翻訳](docs/translation.md#翻訳キャッシュの識別値)）。
 
 ## データの保存場所
 
-インストール版（Windows）は次の 3 つのフォルダーを使います（`papeer/core/paths.py`・`papeer/core/edit_storage.py`）。ソースから動かすと、代わりに上の「開発時の起動」の `PapeerDev` の下に同じ構成ができます。
+インストール版（Windows）は次の 3 つのフォルダーを使います（`papeer/infra/paths.py`・`papeer/store/db.py`）。ソースから動かすと、代わりに上の「開発時の起動」の `PapeerDev` の下に同じ構成ができます。
 
 | フォルダー | 中身 |
 | --- | --- |
@@ -365,7 +370,7 @@ macOS では `Ctrl` の代わりに `⌘` を使います（表示も `⌘` に�
 
 Papeer のコードは AGPL-3.0-or-later で提供します。ライセンス本文は [LICENSE](LICENSE) です。
 
-同梱の源ノ明朝・源ノ角ゴシックは SIL Open Font License 1.1 です。出典は [papeer/core/assets/fonts/README.md](papeer/core/assets/fonts/README.md) を参照してください。PyMuPDF は AGPL または商用ライセンスで提供されています。その他の依存ライブラリはそれぞれのライセンスに従います。依存ごとのライセンスは[ライセンス台帳](docs/dependency-license-inventory.json)（「依存ライブラリ」を参照）にまとめています。
+同梱の源ノ明朝・源ノ角ゴシックは SIL Open Font License 1.1 です。出典は [papeer/assets/fonts/README.md](papeer/assets/fonts/README.md) を参照してください。PyMuPDF は AGPL または商用ライセンスで提供されています。その他の依存ライブラリはそれぞれのライセンスに従います。依存ごとのライセンスは[ライセンス台帳](docs/dependency-license-inventory.json)（「依存ライブラリ」を参照）にまとめています。
 
 ### 旧名称との互換性
 

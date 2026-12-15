@@ -2,11 +2,11 @@ from urllib.error import HTTPError
 import pytest
 from test_provider_data_plane import context  # noqa: F401
 from test_provider_verifier import http as google_http  # noqa: F401
-from papeer.core.providers.drive import transport
-from sidecar.canonical_host import AuthorityError
+from papeer.drive import transport
+from sidecar.host.canonical_host import AuthorityError
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.sync_once import sync_once
-from papeer.core.edit_repository import SqliteEditRepository
+from papeer.store.repository import SqliteEditRepository
 
 @pytest.mark.parametrize('failure', ['503', '429'])
 def test_transient_descriptor_outage_preserves_admitted_owner_and_requires_fresh_transfer(context, monkeypatch, failure):  # noqa: F811 - imported pytest fixture

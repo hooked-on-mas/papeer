@@ -9,11 +9,11 @@ from urllib.request import Request
 import uuid
 import pytest
 
-from papeer.core import cloud_drive_auth as auth
-from papeer.core.edit_model import canonical_json
-from papeer.core.providers.drive import transport
-from papeer.core.providers.drive.principal import google_drive_principal_digest
-from papeer.core.providers.drive.verifier import create_google_drive_provider_host
+from papeer.drive import auth
+from papeer.store.model import canonical_json
+from papeer.drive import transport
+from papeer.drive.principal import google_drive_principal_digest
+from papeer.drive.verifier import create_google_drive_provider_host
 
 
 class Response(io.BytesIO):
@@ -247,7 +247,7 @@ def test_real_auth_module_sets_completion_marker_only_after_valid_code_save(monk
     import time
     from urllib.parse import urlencode
     from urllib.request import ProxyHandler, build_opener
-    from papeer.core.cloud_drive_config import DesktopOAuth
+    from papeer.drive.config import DesktopOAuth
     monkeypatch.setattr(auth, 'desktop_oauth', lambda: DesktopOAuth('synthetic.apps.googleusercontent.com'))
     monkeypatch.setattr(auth, '_supported', lambda: True)  # The credential save is faked below; the platform guard is not under test.
     monkeypatch.setattr(auth, 'setup_status', lambda: {'configured': True, 'setup_error': None})

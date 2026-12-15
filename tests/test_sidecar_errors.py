@@ -1,4 +1,4 @@
-"""One rule for how failures reach the frontend (papeer/core/errors.py, sidecar/errors.py)."""
+"""One rule for how failures reach the frontend (papeer/infra/errors.py, sidecar/errors.py)."""
 from __future__ import annotations
 
 import json
@@ -9,10 +9,10 @@ import threading
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core import config
-from papeer.core.config import Settings, device_settings_path
-from papeer.core.errors import Conflict, Invalid, NotFound
-from papeer.providers import Cancelled
+from papeer.ai import settings
+from papeer.ai.settings import Settings, device_settings_path
+from papeer.infra.errors import Conflict, Invalid, NotFound
+from papeer.ai.backends import Cancelled
 from sidecar import app as runtime, deps
 from sidecar.errors import job_error_message
 from sidecar.lifecycle.jobs import ConcurrencyConflict, JobManager
@@ -105,7 +105,7 @@ def test_a_failed_job_reports_the_message_not_the_key(caplog):
 
 
 def test_a_broken_device_file_is_warned_about_once(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(config, "_warned", set())
+    monkeypatch.setattr(settings, "_warned", set())
     path = device_settings_path()
     path.parent.mkdir(parents=True)
     path.write_text("{broken", "utf-8")
@@ -182,7 +182,7 @@ def test_a_broken_settings_file_is_a_logged_500_and_the_token_stays_out(data_env
 
 
 def test_an_answer_that_is_not_json_is_told_in_words():
-    from papeer.providers import parse_json_answer
+    from papeer.ai.backends import parse_json_answer
 
     for text in ("not a json", "Here: {cut off"):
         with pytest.raises(ValueError) as error:
@@ -191,7 +191,7 @@ def test_an_answer_that_is_not_json_is_told_in_words():
 
 
 def test_the_log_is_written_to_this_pcs_folder(isolated_app_data):
-    from papeer.core.paths import log_directory
+    from papeer.infra.paths import log_directory
     from sidecar import errors
 
     handler = errors.log_to_file()

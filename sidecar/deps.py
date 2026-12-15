@@ -17,9 +17,9 @@ from typing import Any, Callable
 
 from fastapi import Header, HTTPException, Query, status
 
-from papeer.core.config import Settings, api_key_from_env
-from papeer.core.paths import app_env, data_directory
-from papeer.providers import ProviderBackend, create_provider
+from papeer.ai.settings import Settings, api_key_from_env
+from papeer.infra.paths import app_env, data_directory
+from papeer.ai.backends import ProviderBackend, create_provider
 from sidecar.lifecycle.job_types import JobKind, JobStarted
 from sidecar.lifecycle.jobs import JobManager
 from sidecar.schemas.settings import ProviderActionRequest
@@ -85,12 +85,12 @@ def get_data_dir() -> Path:
 
 
 def get_canonical_storage_path() -> Path:
-    from papeer.core.edit_storage import edit_storage_root
+    from papeer.store.db import edit_storage_root
     return edit_storage_root(get_data_dir()) / 'content.sqlite3'
 
 
 def get_edit_connection():
-    from papeer.core.edit_storage import canonical_edit_connection
+    from papeer.store.db import canonical_edit_connection
     return canonical_edit_connection(get_data_dir())
 
 

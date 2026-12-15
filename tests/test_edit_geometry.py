@@ -7,9 +7,9 @@ from uuid import UUID
 
 import pytest
 
-from papeer.core.edit_geometry import annotation_points, geometry_points, transform_ink_point
-from papeer.core.edit_content_hash import edit_content_hash
-from papeer.core.edit_model import assert_snapshot
+from papeer.store.geometry import annotation_points, geometry_points, transform_ink_point
+from papeer.store.content_hash import edit_content_hash
+from papeer.store.model import assert_snapshot
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/shared-edits.json").read_text("utf-8"))
 

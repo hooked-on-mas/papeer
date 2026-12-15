@@ -15,11 +15,11 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
-from papeer.core.config import Settings
-from papeer.core.paths import PaperFiles
+from papeer.ai.settings import Settings
+from papeer.infra.paths import PaperFiles
 from papeer.pdf.pdf_engine import batches, bilingual_pdf, interleaved_pdf, build_translated_pdf, page_png, translation_units
-from papeer.providers import Cancelled, create_provider
-from papeer.core.service import PaperService, link_citations, stored_translations
+from papeer.ai.backends import Cancelled, create_provider
+from papeer.ai.service import PaperService, link_citations, stored_translations
 from papeer.translation.translation import validate_translations
 from papeer.layout.math_layout import MATH_TOKEN
 from _papers import Papers
@@ -405,7 +405,7 @@ class WorkflowTests(unittest.TestCase):
                          "pathlib.Path(out).write_text('回答',encoding='utf-8')\n", "utf-8")
         settings = Settings(provider_options={"codex": {"cli_path": str(shim)}}, timeout_seconds=30)
         node = lambda name, *args, **kwargs: sys.executable if name == "node" else None  # noqa: E731
-        with patch("papeer.providers.common._windows", return_value=True), \
+        with patch("papeer.ai.backends.common._windows", return_value=True), \
                 patch("shutil.which", side_effect=node), \
                 patch.dict(os.environ, {"PAPEER_TOKEN": "sidecar-token", "KEEP_THIS": "1"}):
             result = create_provider(settings, self.cancel).generate(

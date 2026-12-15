@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
-from papeer.core.service import PaperService
+from papeer.ai.service import PaperService
 from _papers import Papers
-from papeer.core.summary.source import summary_source_text
+from papeer.ai.summary.source import summary_source_text
 
 
 def test_table_cell_boundaries_reach_both_generation_and_original_source_review(tmp_path):
@@ -35,7 +35,7 @@ def test_table_cell_boundaries_reach_both_generation_and_original_source_review(
             requests.append((data, schema))
             return clean_summary_response(data) if schema else f"Summary [{identity}:p1]"
 
-    with patch.object(library, "document", return_value=document), patch("papeer.core.service.summary_figures", return_value=[]):
+    with patch.object(library, "document", return_value=document), patch("papeer.ai.service.summary_figures", return_value=[]):
         PaperService(library, Provider(), threading.Event()).article(identity)
     note = requests[0][0]
     review = json.loads(next(data for data, schema in requests if schema))["source_pages"][0]["text"]

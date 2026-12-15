@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from papeer.core.edit_model import EditGraph, apply_batch, assert_snapshot, conflict_title
+from papeer.store.model import EditGraph, apply_batch, assert_snapshot, conflict_title
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/shared-edits.json").read_text(encoding="utf-8"))
 

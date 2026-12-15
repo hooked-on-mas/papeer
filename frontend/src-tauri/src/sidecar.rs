@@ -361,7 +361,7 @@ mod platform {
 /// macOS and Linux have no job objects. The sidecar runs in a process group of its own, which is sent
 /// SIGTERM when it has to be ended (it then stops its jobs and the CLIs, sidecar/routes/system.py), and
 /// SIGKILL if it is still there after TERM_GRACE. The CLIs run in sessions of their own (so that the
-/// sidecar can end each with its processes: papeer/providers/common.py kill_tree), out of this group:
+/// sidecar can end each with its processes: papeer/ai/backends/common.py kill_tree), out of this group:
 /// they end with the sidecar's jobs, not with the group.
 #[cfg(unix)]
 mod platform {
@@ -375,7 +375,7 @@ mod platform {
 
     /// How long the sidecar may take to end after SIGTERM before its group is sent SIGKILL. It stops
     /// serving (up to 3 s, SIGTERM_REQUEST_TIMEOUT in sidecar/app.py), ends the running CLIs (up to 2 s,
-    /// CLI_TERM_GRACE in papeer/providers/common.py), then waits for its jobs: the CLIs, each in a session
+    /// CLI_TERM_GRACE in papeer/ai/backends/common.py), then waits for its jobs: the CLIs, each in a session
     /// of its own out of the sidecar's group, are ended well before this runs out.
     const TERM_GRACE: Duration = Duration::from_secs(15);
     /// How long a login shell may take to print its PATH.
@@ -407,7 +407,7 @@ mod platform {
     /// Dock gets launchd's (/usr/bin:/bin:/usr/sbin:/sbin), without Homebrew, ~/.local/bin, nvm..., where
     /// the CLIs and the Node.js they need are; a Linux desktop may leave out what ~/.bashrc adds. None if
     /// the shell does not answer in time (its PATH is then only what the sidecar adds itself:
-    /// papeer/providers/common.py unix_bin_folders).
+    /// papeer/ai/backends/common.py unix_bin_folders).
     pub fn search_path() -> Option<OsString> {
         // SAFETY: isatty only looks at the descriptor. Started from a terminal, the app has its PATH.
         if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {

@@ -4,9 +4,9 @@ import json
 import threading
 import unittest
 
-from papeer.core import prompts
-from papeer.providers import AnswerRejected, Cancelled
-from papeer.providers.common import TransientError
+from papeer.ai import prompts
+from papeer.ai.backends import AnswerRejected, Cancelled
+from papeer.ai.backends.common import TransientError
 from papeer.translation.translation import (MAX_BLOCK_RETRIES, MAX_UNANSWERED_SENDS, RetryState,
                                    _assemble_parts, translate_batch, validate_translations)
 from papeer.translation.translation_context import request_payload

@@ -47,7 +47,7 @@ def test_the_schema_names_the_models_the_frontend_types_come_from():
 
 
 def test_edit_payloads_use_the_generated_canonical_schema_without_pydantic_field_loss():
-    from papeer.core.edit_contracts import contract_definitions
+    from papeer.store.contracts import contract_definitions
     schema = json.loads(export_openapi.openapi_text())
     components = schema["components"]["schemas"]
     definitions = contract_definitions()

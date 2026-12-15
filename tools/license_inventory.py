@@ -104,7 +104,7 @@ SOURCE_FILES = (
 )
 # frontend/public/pdfjs was copied by hand from this pdfjs-dist release; it does not follow the lock file.
 PDFJS_ASSETS_FROM = "6.3.289"
-FONTS = "papeer/core/assets/fonts"
+FONTS = "papeer/assets/fonts"
 
 
 class InventoryError(Exception):
@@ -622,7 +622,7 @@ def build(root: Path = ROOT, today: date | None = None, target: Target | None = 
 
 def write(inventory: dict, root: Path = ROOT, target: Target = WINDOWS) -> bool:
     """Write the inventory of `target`; False (and nothing written) when only auditDate would change."""
-    from papeer.core.fileio import atomic_write_bytes
+    from papeer.infra.fileio import atomic_write_bytes
 
     path = root / target.inventory
     try:

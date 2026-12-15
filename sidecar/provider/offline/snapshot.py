@@ -2,12 +2,12 @@
 import hashlib
 import json
 from copy import deepcopy
-from papeer.core.edit_model import canonical_json
-from papeer.core.edit_repository import SqliteEditRepository
-from papeer.core.edits.provider.activation import assert_provider_schema, _check_plan
-from sidecar.canonical_host import _proof, _current_grant
+from papeer.store.model import canonical_json
+from papeer.store.repository import SqliteEditRepository
+from papeer.store.provider.activation import assert_provider_schema, _check_plan
+from sidecar.host.canonical_host import _proof, _current_grant
 from .crypto import identifier, digest, fail
-from papeer.core.edit_contracts import validate_canonicalproviderbinding
+from papeer.store.contracts import validate_canonicalproviderbinding
 import re
 
 

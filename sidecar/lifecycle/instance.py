@@ -1,6 +1,6 @@
 """One sidecar per library: taking the library, telling where this sidecar is, and leaving when idle.
 
-The pieces (papeer/core/instance.py holds the lock and the discovery file; this module is what the running
+The pieces (papeer/infra/instance.py holds the lock and the discovery file; this module is what the running
 sidecar does with them):
 
 - claim_library: before the sidecar listens, take the library's lock. When another Papeer holds it, a
@@ -37,9 +37,9 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from papeer import __version__
-from papeer.core import instance as discovery
-from papeer.core.instance import InstanceInfo, LibraryLock
-from papeer.core.paths import app_env
+from papeer.infra import instance as discovery
+from papeer.infra.instance import InstanceInfo, LibraryLock
+from papeer.infra.paths import app_env
 from sidecar import deps
 from sidecar.errors import log
 

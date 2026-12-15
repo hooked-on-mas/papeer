@@ -12,10 +12,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from papeer.core import prompts
-from papeer.core.errors import Invalid
-from papeer.providers import ProviderBackend, spec_for, specs
-from papeer.providers.registry import RETIRED_PROVIDER_IDS
+from papeer.ai import prompts
+from papeer.infra.errors import Invalid
+from papeer.ai.backends import ProviderBackend, spec_for, specs
+from papeer.ai.backends.registry import RETIRED_PROVIDER_IDS
 from sidecar import deps
 from sidecar.errors import log
 from sidecar.lifecycle.job_types import JobKind, JobStarted

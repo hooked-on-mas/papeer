@@ -9,7 +9,7 @@ import sqlite3
 import pytest
 
 from native_core_test_authority import core_repository
-from papeer.core.edits.resources import publication_item, assert_resource_bindings, assert_resource_metadata, inspected_resource
+from papeer.store.edits.resources import publication_item, assert_resource_bindings, assert_resource_metadata, inspected_resource
 from _native_owner_api import owner_api
 
 FOLDER = Path(__file__).parent / "fixtures"

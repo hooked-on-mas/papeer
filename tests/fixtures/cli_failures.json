@@ -1,5 +1,5 @@
 {
-  "comment": "What Claude Code 2.1.283 and Codex 0.155.1 print when a run fails, and the cause the user is told (frontend/src/lib/errorReports.ts, errorCause). The sidecar (papeer/providers) must agree: quota, login and settings are not sent again and match the same cause (common.cli_failure_cause); other causes are. cases: the CLI's error text (Claude Code: the result event's text; Codex: its error and turn.failed events), shown after the fixed lead as it is. runs: the whole stdout of a run that exits 1, and the part shown (detail).",
+  "comment": "What Claude Code 2.1.283 and Codex 0.155.1 print when a run fails, and the cause the user is told (frontend/src/lib/errorReports.ts, errorCause). The sidecar (papeer/ai/backends) must agree: quota, login and settings are not sent again and match the same cause (common.cli_failure_cause); other causes are. cases: the CLI's error text (Claude Code: the result event's text; Codex: its error and turn.failed events), shown after the fixed lead as it is. runs: the whole stdout of a run that exits 1, and the part shown (detail).",
   "cases": [
     {"tool": "claude", "output": "You've hit your session limit · resets 5pm (Asia/Tokyo)", "cause": "quota"},
     {"tool": "claude", "output": "You've hit your weekly limit · resets Oct 2, 9am (Asia/Tokyo)", "cause": "quota"},

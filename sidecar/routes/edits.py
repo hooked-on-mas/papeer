@@ -3,9 +3,9 @@ import base64
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from papeer.core.edit_repository import SqliteEditRepository
+from papeer.store.repository import SqliteEditRepository
 from sidecar import deps
-from sidecar.canonical_host import authority
+from sidecar.host.canonical_host import authority
 
 router = APIRouter(prefix="/api/edits", dependencies=[Depends(deps.verify_token)])
 

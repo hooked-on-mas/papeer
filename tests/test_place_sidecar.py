@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from papeer.core.code_version import CLI_EXE, LAUNCHERS, SIDECAR_DIR, SIDECAR_EXE
+from papeer.infra.code_version import CLI_EXE, LAUNCHERS, SIDECAR_DIR, SIDECAR_EXE
 from tools import place_sidecar
 from tools.place_sidecar import ROOT, place
 

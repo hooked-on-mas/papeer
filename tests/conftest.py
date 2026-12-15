@@ -98,7 +98,7 @@ def frozen_shared_documents(monkeypatch):
     """CachedPaper.document gives every caller the same value until document.json changes: changing it
     in place (instead of a copy) raises in tests (tests/_frozen_documents.py)."""
     try:
-        from papeer.core.ai_cache import CachedPaper
+        from papeer.ai.ai_work import CachedPaper
     except ModuleNotFoundError:  # A pytester run of this conftest outside the repository (test_isolation).
         return
     monkeypatch.setattr(CachedPaper, "document", frozen_view(CachedPaper.document))

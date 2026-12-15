@@ -12,8 +12,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core.config import Settings, device_settings_path
-from papeer.core.paths import device_directory
+from papeer.ai.settings import Settings, device_settings_path
+from papeer.infra.paths import device_directory
 
 
 def read(path: Path) -> dict:

@@ -8,9 +8,9 @@ from uuid import uuid4
 
 import pytest
 
-from papeer.core.edit_model import EditGraph
+from papeer.store.model import EditGraph
 from native_core_test_authority import core_repository
-from papeer.core.edit_repository import StorageIntegrityError
+from papeer.store.repository import StorageIntegrityError
 
 FOLDER = Path(__file__).parent / "fixtures"
 FIXTURE = json.loads((FOLDER / "shared-edits.json").read_text("utf-8"))

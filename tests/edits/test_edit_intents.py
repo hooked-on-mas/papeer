@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from native_core_test_authority import core_repository
-from papeer.core.edits.intents import assert_edit_intent
+from papeer.store.edits.intents import assert_edit_intent
 from _native_owner_api import owner_api
 
 FIXTURE = json.loads((Path(__file__).parent.parent / "fixtures/shared-edits.json").read_text("utf-8"))

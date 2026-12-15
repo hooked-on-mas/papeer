@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from papeer.core.edit_model import EditGraph, apply_batch, assert_snapshot
+from papeer.store.model import EditGraph, apply_batch, assert_snapshot
 from native_core_test_authority import core_repository
 
 FOLDER = Path(__file__).parent / "fixtures"

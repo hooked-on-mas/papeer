@@ -16,19 +16,19 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from papeer.core.config import Settings
-from papeer.providers import AnswerRejected, Cancelled, ProviderBackend, ProviderSpec, create_provider, parse_json_answer
-from papeer.providers.base import TRANSPORT_WAIT_LIMIT
-from papeer.providers.claude_code import ClaudeCodeProvider
-from papeer.providers.codex import CodexProvider, codex_limit_windows
-from papeer.providers import common
-from papeer.providers.common import TransientError, cli_failure, matches_schema, run_cli_process
-from papeer.providers.openai_compat import (MIN_RETRY_AFTER, STRUCTURED_TEMPERATURE, OpenAICompatProvider,
-                                            forget_refused_options, retry_after)
+from papeer.ai.settings import Settings
+from papeer.ai.backends import AnswerRejected, Cancelled, ProviderBackend, ProviderSpec, create_provider, parse_json_answer
+from papeer.ai.backends.base import TRANSPORT_WAIT_LIMIT
+from papeer.ai.backends.claude_code import ClaudeCodeProvider
+from papeer.ai.backends.codex import CodexProvider, codex_limit_windows
+from papeer.ai.backends import common
+from papeer.ai.backends.common import TransientError, cli_failure, matches_schema, run_cli_process
+from papeer.ai.backends.openai_compat import (MIN_RETRY_AFTER, STRUCTURED_TEMPERATURE, OpenAICompatProvider,
+                                              forget_refused_options, retry_after)
 from papeer.translation.translation import TRANSLATION_SCHEMA, _parts_schema
 
-POPEN = "papeer.providers.common.subprocess.Popen"
-RUN = "papeer.providers.common.subprocess.run"
+POPEN = "papeer.ai.backends.common.subprocess.Popen"
+RUN = "papeer.ai.backends.common.subprocess.run"
 
 
 def cli(provider_cls):
@@ -45,8 +45,8 @@ def node_on_path(node: str | None):
 def nothing_installed_on_posix():
     """Play macOS or Linux with no CLI in any known install folder."""
     stack = ExitStack()
-    stack.enter_context(patch("papeer.providers.common._windows", return_value=False))
-    stack.enter_context(patch("papeer.providers.common.unix_candidates", return_value=[]))
+    stack.enter_context(patch("papeer.ai.backends.common._windows", return_value=False))
+    stack.enter_context(patch("papeer.ai.backends.common.unix_candidates", return_value=[]))
     return stack
 
 
@@ -195,9 +195,9 @@ class ProvidersTests(unittest.TestCase):
             def found(cls) -> list[str]:
                 # Only the install folders under the home folder: not whatever /usr/local/bin holds here.
                 with patch("shutil.which", return_value=None), \
-                        patch("papeer.providers.common._windows", return_value=False), \
-                        patch("papeer.providers.common.Path.home", return_value=home), \
-                        patch("papeer.providers.common.unix_bin_folders",
+                        patch("papeer.ai.backends.common._windows", return_value=False), \
+                        patch("papeer.ai.backends.common.Path.home", return_value=home), \
+                        patch("papeer.ai.backends.common.unix_bin_folders",
                               side_effect=lambda home: [folder for folder in real_folders(home)
                                                         if folder.is_relative_to(home)]):
                     return cls(Settings(provider=cls.spec.id)).command()
@@ -247,13 +247,13 @@ class ProvidersTests(unittest.TestCase):
             self.assertNotIn("relative/bin", folders)
             self.assertTrue(all(os.path.isabs(folder) for folder in folders))
             self.assertEqual(len(folders), len(set(folders)))
-            with patch("papeer.providers.common._windows", return_value=False), \
-                    patch("papeer.providers.common.Path.home", return_value=home), \
+            with patch("papeer.ai.backends.common._windows", return_value=False), \
+                    patch("papeer.ai.backends.common.Path.home", return_value=home), \
                     patch.dict(os.environ, {"PATH": "/usr/bin", "PAPEER_TOKEN": "secret"}):
                 env = common.child_env([str(cli)])
             self.assertEqual(env["PATH"].split(os.pathsep)[0], str(cli.parent))
             self.assertNotIn("PAPEER_TOKEN", env)
-        with patch("papeer.providers.common._windows", return_value=True), patch.dict(os.environ, {"PATH": "C:\\bin"}):
+        with patch("papeer.ai.backends.common._windows", return_value=True), patch.dict(os.environ, {"PATH": "C:\\bin"}):
             self.assertEqual(common.child_env(["C:\\tools\\claude.exe"])["PATH"], "C:\\bin")  # Windows: as it is.
 
     def test_running_clis_are_known_until_they_end(self):
@@ -266,8 +266,8 @@ class ProvidersTests(unittest.TestCase):
             stdout.flush()
             return process
 
-        with patch(POPEN, side_effect=popen), patch("papeer.providers.common.kill_tree"), \
-                patch("papeer.providers.common.track_cli", side_effect=common.track_cli) as track:
+        with patch(POPEN, side_effect=popen), patch("papeer.ai.backends.common.kill_tree"), \
+                patch("papeer.ai.backends.common.track_cli", side_effect=common.track_cli) as track:
             run_cli_process(["cli"], b"", threading.Event(), 30, "CLI", Path(tempfile.gettempdir()))
         track.assert_called_once_with(seen[0])
         self.assertNotIn(seen[0], common._running_clis)  # Forgotten once it has ended.
@@ -278,11 +278,11 @@ class ProvidersTests(unittest.TestCase):
         signals = []
         # POSIX's signals, on any host.
         posix_signals = Mock(SIGTERM=15, SIGKILL=9)
-        with patch("papeer.providers.common.sys.platform", "linux"), \
-                patch("papeer.providers.common.signal", posix_signals), \
-                patch("papeer.providers.common._signal_group",
+        with patch("papeer.ai.backends.common.sys.platform", "linux"), \
+                patch("papeer.ai.backends.common.signal", posix_signals), \
+                patch("papeer.ai.backends.common._signal_group",
                       side_effect=lambda process, signum: signals.append((process.pid, signum))), \
-                patch("papeer.providers.common._group_alive", return_value=True):
+                patch("papeer.ai.backends.common._group_alive", return_value=True):
             common.track_cli(running)
             common.track_cli(ended)
             try:
@@ -296,8 +296,8 @@ class ProvidersTests(unittest.TestCase):
         running = Mock(poll=Mock(return_value=None), pid=41)
         signals = []
         posix_signals = Mock(SIGTERM=15, SIGKILL=9)
-        with patch("papeer.providers.common.sys.platform", "linux"),                 patch("papeer.providers.common.signal", posix_signals),                 patch("papeer.providers.common._signal_group",
-                      side_effect=lambda process, signum: signals.append((process.pid, signum))),                 patch("papeer.providers.common._group_alive", return_value=False):
+        with patch("papeer.ai.backends.common.sys.platform", "linux"),                 patch("papeer.ai.backends.common.signal", posix_signals),                 patch("papeer.ai.backends.common._signal_group",
+                      side_effect=lambda process, signum: signals.append((process.pid, signum))),                 patch("papeer.ai.backends.common._group_alive", return_value=False):
             common.track_cli(running)
             try:
                 self.assertEqual(common.end_running_clis(grace=0.1), 1)
@@ -313,7 +313,7 @@ class ProvidersTests(unittest.TestCase):
             stdout.flush()
             return process
 
-        with patch(POPEN, side_effect=popen),                 patch("papeer.providers.common.kill_tree", side_effect=RuntimeError("taskkill timed out")):
+        with patch(POPEN, side_effect=popen),                 patch("papeer.ai.backends.common.kill_tree", side_effect=RuntimeError("taskkill timed out")):
             with self.assertRaises(RuntimeError):
                 run_cli_process(["cli"], b"", threading.Event(), 30, "CLI", Path(tempfile.gettempdir()))
         self.assertNotIn(process, common._running_clis)
@@ -349,8 +349,8 @@ class ProvidersTests(unittest.TestCase):
 
     def test_sign_in_on_macos_and_linux_runs_out_of_the_sidecars_process_group(self):
         # Ending the sidecar's group (the app exits) must not end the sign-in, as on Windows.
-        with cli(CodexProvider), patch("papeer.providers.common.sys.platform", "linux"), \
-                patch("papeer.providers.common.terminal_command", side_effect=lambda script: ["term", "sh", script]), \
+        with cli(CodexProvider), patch("papeer.ai.backends.common.sys.platform", "linux"), \
+                patch("papeer.ai.backends.common.terminal_command", side_effect=lambda script: ["term", "sh", script]), \
                 patch(POPEN) as popen:
             message = CodexProvider(Settings()).login()
         command, kwargs = popen.call_args.args[0], popen.call_args.kwargs
@@ -365,8 +365,8 @@ class ProvidersTests(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], __import__("subprocess").DEVNULL)
 
     def test_sign_in_without_a_terminal_shows_the_command_to_run(self):
-        with cli(ClaudeCodeProvider), patch("papeer.providers.common.sys.platform", "linux"), \
-                patch("papeer.providers.common.terminal_command", return_value=None), patch(POPEN) as popen:
+        with cli(ClaudeCodeProvider), patch("papeer.ai.backends.common.sys.platform", "linux"), \
+                patch("papeer.ai.backends.common.terminal_command", return_value=None), patch(POPEN) as popen:
             message = ClaudeCodeProvider(Settings()).login()
         popen.assert_not_called()
         self.assertIn("端末を開けませんでした", message)
@@ -414,7 +414,7 @@ class ProvidersTests(unittest.TestCase):
                 # No node anywhere: said before anything is started.
                 script.write_text("#!/usr/bin/env node\n", "utf-8")
                 node.unlink()
-                with patch("papeer.providers.common.unix_bin_folders", return_value=[]):
+                with patch("papeer.ai.backends.common.unix_bin_folders", return_value=[]):
                     with self.assertRaisesRegex(RuntimeError, "Codex は Node.js で動くため node が必要ですが、見つかりません"):
                         common.node_script_command(script, "Codex", home)
                     # Else the first node on the CLI's PATH.
@@ -435,7 +435,7 @@ class ProvidersTests(unittest.TestCase):
             for path in (script, folder / "node"):
                 path.chmod(0o755)
             provider = ClaudeCodeProvider(Settings(provider="claude", provider_options={"claude": {"cli_path": str(script)}}))
-            with patch("papeer.providers.common._windows", return_value=False):
+            with patch("papeer.ai.backends.common._windows", return_value=False):
                 self.assertEqual(provider.command(), [str(folder / "node"), str(script)])
 
     @unittest.skipIf(os.name == "nt", "process groups: macOS and Linux")
@@ -513,14 +513,14 @@ class ProvidersTests(unittest.TestCase):
 
     def test_models_fall_back_when_the_cli_fails(self):
         with patch(RUN, side_effect=OSError("CLI not found")), \
-             patch("papeer.providers.codex.subprocess.run", side_effect=OSError("CLI not found")):
+             patch("papeer.ai.backends.codex.subprocess.run", side_effect=OSError("CLI not found")):
             codex_models = [model[0] for model in CodexProvider(Settings()).list_models()]
             self.assertEqual(codex_models[:3], ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"])
             self.assertNotIn("o3-mini", codex_models)
 
     def test_efforts(self):
         self.assertIn("xhigh", [e[0] for e in CodexProvider(Settings()).list_efforts()])
-        with patch("papeer.providers.claude_code._catalog_models", return_value=[]):
+        with patch("papeer.ai.backends.claude_code._catalog_models", return_value=[]):
             self.assertIn("max", [e[0] for e in ClaudeCodeProvider(Settings(provider="claude")).list_efforts("opus")])
 
     def run_cli(self, provider_cls, provider_id, stdout_lines):
@@ -654,7 +654,7 @@ class CliSafetyTests(unittest.TestCase):
         launched = []
         # On macOS and Linux the sign-in starts a terminal; the one it would find is played here.
         with patch.dict(os.environ, secrets), cli(ClaudeCodeProvider), \
-                patch("papeer.providers.common.terminal_command", side_effect=lambda script: ["term", script]), \
+                patch("papeer.ai.backends.common.terminal_command", side_effect=lambda script: ["term", script]), \
                 patch(POPEN, side_effect=capture_popen(launched)), \
                 patch(RUN, return_value=Mock(returncode=0, stdout="", stderr="")) as run:
             provider = create_provider(Settings(provider="claude"), threading.Event())
@@ -667,7 +667,7 @@ class CliSafetyTests(unittest.TestCase):
             self.assertEqual(env.get("KEEP_THIS"), "1")
             self.assertFalse([name for name in env if name.upper().startswith(("PAPEER_", "PAPERDESK_"))])
 
-    @patch("papeer.providers.common._windows", new=lambda: True)
+    @patch("papeer.ai.backends.common._windows", new=lambda: True)
     def test_script_shims_run_their_js_entry_with_node_or_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -694,7 +694,7 @@ class CliSafetyTests(unittest.TestCase):
                 shim.write_text('"%dp0%\\node_modules\\other.js" %*\r\n', "utf-8")
                 self.assertEqual(provider.command(), ["/bin/node", str(entry)])
 
-    @patch("papeer.providers.common._windows", new=lambda: True)
+    @patch("papeer.ai.backends.common._windows", new=lambda: True)
     def test_program_named_in_npm_and_pnpm_shims_runs_directly(self):
         """Without the known npm entry, the program on the shim's %* line runs (JS with node, .exe as it is)."""
         with tempfile.TemporaryDirectory() as directory:
@@ -893,7 +893,7 @@ class TransportRetryTests(unittest.TestCase):
 
     def test_cli_timeout_is_temporary(self):
         process = Mock(poll=Mock(return_value=None), returncode=None)
-        with patch(POPEN, return_value=process), patch("papeer.providers.common.kill_tree"), \
+        with patch(POPEN, return_value=process), patch("papeer.ai.backends.common.kill_tree"), \
                 tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(TransientError) as caught:
                 run_cli_process(["cli"], b"", threading.Event(), 0, "CLI", Path(directory))

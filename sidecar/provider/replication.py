@@ -1,12 +1,12 @@
 """One admitted provider scope's private finite sync lifecycle."""
 from copy import deepcopy
 import threading
-from papeer.core.edit_repository import SqliteEditRepository
-from sidecar.canonical_host import AuthorityError
+from papeer.store.repository import SqliteEditRepository
+from sidecar.host.canonical_host import AuthorityError
 from sidecar.provider.sync_authority import SyncAuthority
 from sidecar.provider.sync_once import sync_once
 from sidecar.provider.transfer_ids import TransferIds
-from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+from papeer.drive.request_group import ProviderRequestCancelled
 
 
 class ProviderReplicationOwner:

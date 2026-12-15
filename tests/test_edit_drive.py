@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from papeer.core.edit_drive import DriveEditStorage, scope_namespace
+from papeer.drive.edit_drive import DriveEditStorage, scope_namespace
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE = json.loads((FIXTURES / "shared-edits.json").read_text("utf-8"))

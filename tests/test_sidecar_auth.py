@@ -8,7 +8,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core import instance as instance_module
+from papeer.infra import instance as instance_module
 from sidecar import app as app_module
 from sidecar import deps
 from sidecar.lifecycle import instance as sidecar_instance

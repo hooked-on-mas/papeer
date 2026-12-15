@@ -20,7 +20,7 @@ from papeer.layout.reading_flow import resolve_unit_joins
 from papeer.pdf.pdf_fonts import cache_ready, cached_truetype, subset_truetype
 
 
-FONT_DIRECTORY = Path(__file__).resolve().parent.parent / "core" / "assets" / "fonts"
+FONT_DIRECTORY = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 FONT_CSS = """
 @font-face { font-family: PapeerSerif; src: url(PapeerSerif-Regular.ttf); }
 @font-face { font-family: PapeerHeading; src: url(PapeerHeading-Bold.ttf); font-weight: bold; }

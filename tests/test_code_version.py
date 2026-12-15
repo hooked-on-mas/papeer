@@ -5,8 +5,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from papeer.core.code_version import (CLI_EXE, RENDER_DIRECTORIES, RENDER_EXCLUDED, RENDER_SOURCES, SIDECAR_DIR,
-                                      SIDECAR_EXE, application_version, bundle_version, check_build, source_version)
+from papeer.infra.code_version import (CLI_EXE, RENDER_DIRECTORIES, RENDER_EXCLUDED, RENDER_SOURCES, SIDECAR_DIR,
+                                       SIDECAR_EXE, application_version, bundle_version, check_build, source_version)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -28,7 +28,7 @@ class CodeVersionTests(unittest.TestCase):
             (root / 'papeer' / 'module.pyc').write_bytes(b'bytecode')
             self.assertEqual(source_version(root), original)
             for name in ('pdf_viewer.py', 'code_version.py', 'storage.py', 'config.py', '__init__.py', 'extra_ui.py',
-                         'translation/translation.py', 'providers/codex.py', 'core/terminology.py'):
+                         'translation/translation.py', 'ai/backends/codex.py', 'ai/terminology.py'):
                 excluded = root / 'papeer' / name
                 excluded.parent.mkdir(parents=True, exist_ok=True)
                 excluded.write_bytes(b'first version\n')
@@ -47,7 +47,7 @@ class CodeVersionTests(unittest.TestCase):
                     path.write_bytes(b'x = 1\n')
             extra = root / 'papeer' / 'new_layout.py'
             extra.write_bytes(b'x = 1\n')
-            with patch('papeer.core.code_version.RENDER_SOURCES',
+            with patch('papeer.infra.code_version.RENDER_SOURCES',
                        (*RENDER_SOURCES, extra.name)):
                 self.assertNotEqual(source_version(root), original)
             module.unlink()
@@ -73,8 +73,8 @@ class CodeVersionTests(unittest.TestCase):
                 target = root / 'papeer' / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b'x = 1\n')
-            (root / 'papeer' / 'core' / 'prompts').mkdir()
-            (root / 'papeer' / 'core' / 'prompts' / 'translation.txt').write_bytes(b'prompt\n')
+            (root / 'papeer' / 'ai' / 'prompts').mkdir(parents=True, exist_ok=True)
+            (root / 'papeer' / 'ai' / 'prompts' / 'translation.txt').write_bytes(b'prompt\n')
             (root / 'sidecar').mkdir()
             (root / 'sidecar' / 'app.py').write_bytes(b'app = 1\n')
             for name in ('sidecar.spec', 'pyproject.toml', 'uv.lock'):
@@ -105,7 +105,7 @@ class CodeVersionTests(unittest.TestCase):
             (root / 'papeer' / '__pycache__' / 'x.cpython-312.pyc').write_bytes(b'bytecode')
             self.assertEqual(check_build(root, record, bundle), [])
             # Any bundled file or dependency edited after the build, even outside RENDER_SOURCES.
-            for name in ('sidecar/app.py', 'papeer/core/prompts/translation.txt', 'uv.lock', 'pyproject.toml',
+            for name in ('sidecar/app.py', 'papeer/ai/prompts/translation.txt', 'uv.lock', 'pyproject.toml',
                          'sidecar.spec'):
                 with self.subTest(name=name):
                     original = (root / name).read_bytes()

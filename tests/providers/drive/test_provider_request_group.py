@@ -13,9 +13,9 @@ import time
 from urllib.parse import parse_qs, urlparse
 import pytest
 from test_provider_data_plane import context as provider_context, google_http  # noqa: F401 - pytest fixture
-from papeer.core.edit_drive import scope_namespace
-from papeer.core.providers.drive import transport
-from papeer.core.providers.drive.request_group import ProviderRequestCancelled, ProviderRequestGroup
+from papeer.drive.edit_drive import scope_namespace
+from papeer.drive import transport
+from papeer.drive.request_group import ProviderRequestCancelled, ProviderRequestGroup
 
 
 class HeldServer:
@@ -154,7 +154,7 @@ def test_cancel_between_request_start_and_connection_registration_never_connects
 @pytest.mark.parametrize('change_generation', [False, True])
 def test_provider_refresh_http_does_not_hold_commit_lock_and_old_reply_cannot_save(provider_context, monkeypatch, change_generation):  # noqa: F811 - pytest fixture injection
     from copy import deepcopy
-    from papeer.core import cloud_drive_auth as auth
+    from papeer.drive import auth
     host, owner, _plan, _admit, _put, _http = provider_context
     saved = {'access_token': 'synthetic-not-a-real-token', 'refresh_token': 'synthetic-refresh', 'client_id': 'synthetic.apps.googleusercontent.com', 'expires_at': 0}
     monkeypatch.setattr(auth, '_load', lambda: deepcopy(saved))

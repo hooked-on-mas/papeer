@@ -1,7 +1,7 @@
 import uuid
 import pytest
 
-from papeer.core.edits.provider_binding_decision import (assert_live_provider_binding, assert_provider_intent_retry,
+from papeer.store.edits.provider_binding_decision import (assert_live_provider_binding, assert_provider_intent_retry,
                                                    assert_provider_plan)
 
 

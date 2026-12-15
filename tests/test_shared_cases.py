@@ -6,12 +6,12 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from papeer.core.config import Settings
+from papeer.ai.settings import Settings
 from papeer.layout.page_selection import parse_page_selection
-from papeer.providers import create_provider
-from papeer.providers.claude_code import ClaudeCodeProvider
-from papeer.providers.codex import CodexProvider
-from papeer.providers.common import TransientError, cli_failure_cause
+from papeer.ai.backends import create_provider
+from papeer.ai.backends.claude_code import ClaudeCodeProvider
+from papeer.ai.backends.codex import CodexProvider
+from papeer.ai.backends.common import TransientError, cli_failure_cause
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -80,7 +80,7 @@ def failed_run(cls, printed: str) -> tuple[Exception, int]:
         return Mock(poll=Mock(return_value=1), returncode=1)
 
     with patch.object(cls, "command", return_value=["cli"]), patch.object(cls, "transport_backoff", 0.0), \
-            patch("papeer.providers.common.subprocess.Popen", side_effect=popen):
+            patch("papeer.ai.backends.common.subprocess.Popen", side_effect=popen):
         provider = create_provider(Settings(provider=cls.spec.id, model="m"), threading.Event())
         try:
             provider.generate("Translate", "data")

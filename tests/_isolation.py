@@ -23,7 +23,7 @@ def point_pc_folders(setenv, base: Path) -> None:
     cache_directory, log_directory) a folder under `base`, on any platform. Also how a test plays
     another PC: call it again with another folder.
 
-    papeer.core.paths makes its folders in PAPEER_HOME. The variables the platform's places are made from
+    papeer.infra.paths makes its folders in PAPEER_HOME. The variables the platform's places are made from
     are moved too, for code that runs without it (an earlier Papeer, a test that plays the installed app):
     LOCALAPPDATA on Windows, the home folder on macOS, the XDG base folders on Linux. HOME is left alone on
     Windows, where Python does not read it (Path.home() is USERPROFILE) but git does.

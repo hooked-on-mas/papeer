@@ -1,7 +1,7 @@
 """Texts that name what this OS has: a CLI's path."""
 from __future__ import annotations
 
-from papeer.providers import common
+from papeer.ai.backends import common
 
 
 def test_a_cli_path_hint_names_what_this_os_finds(monkeypatch):

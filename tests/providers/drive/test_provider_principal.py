@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import pytest
-from papeer.core.providers.drive.principal import google_drive_principal_digest
+from papeer.drive.principal import google_drive_principal_digest
 
 
 def test_principal_domain_vectors_are_shared_with_typescript():

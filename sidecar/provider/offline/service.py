@@ -5,8 +5,8 @@ import re
 import secrets
 import time
 
-from papeer.core.edits.provider.activation import query_prepared
-from sidecar.canonical_host import AuthorityError, _existing, _current_grant, _schema_state, _provider_proof
+from papeer.store.provider.activation import query_prepared
+from sidecar.host.canonical_host import AuthorityError, _existing, _current_grant, _schema_state, _provider_proof
 from sidecar.provider.owner import ProviderOperationOwner, ProviderCommitUnknown
 from . import crypto, snapshot, storage
 from .owner import create as create_owner

@@ -1,7 +1,7 @@
 """Private sync-only adapter to the existing canonical SQLite writer."""
 from contextlib import contextmanager
 from copy import deepcopy
-from sidecar.canonical_host import AuthorityError, _provider_proof
+from sidecar.host.canonical_host import AuthorityError, _provider_proof
 
 _READ = frozenset({'receipt', 'pending-records', 'dataset-control', 'read-resource', 'resource-metadata'})
 _WRITE = frozenset({'receive-records', 'acknowledge-upload', 'store-resource'})
@@ -25,7 +25,7 @@ class SyncAuthority:
         # Only the five fixed SqliteEditRepository sync-read bodies use this
         # context. They do not end/change its transaction or write this connection.
         # Persisted rows were fully checked by _check in this same read snapshot.
-        from papeer.core.edits.provider_binding_decision import assert_live_provider_binding
+        from papeer.store.edits.provider_binding_decision import assert_live_provider_binding
         self._registry._lease(self._authorization, self._lease)
         admission = self._registry._admissions.get(self._admission)
         if (not admission or admission['lease_id'] != self._lease or admission.get('provider_owner') is not self._owner

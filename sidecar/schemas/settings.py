@@ -5,7 +5,7 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from papeer.core.config import Settings
+from papeer.ai.settings import Settings
 from sidecar.schemas.common import Stored
 
 _DEFAULTS = Settings()

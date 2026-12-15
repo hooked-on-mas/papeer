@@ -1,7 +1,7 @@
 """AI work on one PDF of the shared-app library: translation and summary, kept in the AI cache.
 
 The PC app sends the original PDF here, runs a job, and registers the result in the library itself
-(papeer.core.ai_cache). Nothing here writes the library.
+(papeer.ai.ai_work). Nothing here writes the library.
 """
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from papeer.core.ai_cache import CachedPaper
-from papeer.core.errors import Invalid, NotFound
-from papeer.core.service import PaperService
-from papeer.core.summary.scope import validate_summary_pages
+from papeer.ai.ai_work import CachedPaper
+from papeer.infra.errors import Invalid, NotFound
+from papeer.ai.service import PaperService
+from papeer.ai.summary.scope import validate_summary_pages
 from papeer.layout.page_selection import parse_page_selection
 from sidecar import deps
 from sidecar.lifecycle.job_types import JobKind, JobStarted

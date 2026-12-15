@@ -7,11 +7,11 @@ import threading
 
 import pytest
 
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService, link_citations
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService, link_citations
 from _papers import Papers
-from papeer.core.summary.review import _apply_edits, _excerpt_span, _grounded_quote, normalize_citation_code, reference_issues, review_article
-from papeer.providers import Cancelled
+from papeer.ai.summary.review import _apply_edits, _excerpt_span, _grounded_quote, normalize_citation_code, reference_issues, review_article
+from papeer.ai.backends import Cancelled
 
 IDENTITY = "a" * 32
 LINK = f"[p.2](papeer://{IDENTITY}/2)"
@@ -250,7 +250,7 @@ def test_successful_review_report_matches_saved_summary_and_cancel_prevents_publ
 
     # This test concerns reviews, independent of the fixture's diagrams.
     from unittest.mock import patch
-    with patch("papeer.core.service.summary_figures", return_value=[]), patch("papeer.core.service.summary_caption_labels", return_value=[]):
+    with patch("papeer.ai.service.summary_figures", return_value=[]), patch("papeer.ai.service.summary_caption_labels", return_value=[]):
         article = PaperService(library, Provider(), cancel).article(identity)
     report = json.loads(files.article_review.read_text("utf-8"))
     assert report["article_sha256"] == hashlib.sha256(article.encode()).hexdigest()

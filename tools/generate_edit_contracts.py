@@ -1,7 +1,7 @@
 """Generate finite edit wire types/structural validators for both runtimes from one schema.
 
 Run `python tools/generate_edit_contracts.py --check` in CI to detect drift.
-Business rules live in edit_model.py / editModel.ts and use the same fixture corpus.
+Business rules live in papeer/store/model.py / editModel.ts and use the same fixture corpus.
 """
 from __future__ import annotations
 
@@ -99,13 +99,13 @@ def outputs() -> dict[Path, str]:
     ts += "export const editSchema = " + json.dumps(schema, ensure_ascii=False, separators=(",", ":")) + ";\n"
     # The generated wrappers select the structural validator; no runtime can choose a different schema.
     ts += "import { validateStructure } from './schemaValidator.ts';\n"
-    py += "from papeer.core.edit_schema_validator import validate_structure\n\n"
+    py += "from papeer.store.schema_validator import validate_structure\n\n"
     py += "import json\n_SCHEMA = json.loads(" + repr(json.dumps(schema, ensure_ascii=False, separators=(",", ":"))) + ")\n\n"
     py += "def contract_definitions() -> dict:\n    return json.loads(json.dumps(_SCHEMA['$defs']))\n\n"
     for name in ("Id", "EditBatch", "Snapshot", "Page", "HistoryRecord", "ResourceMetadata", "ContentPublication", "RepositoryCheckpoint", "EditIntentRecord", "EditRecord", "DatasetManifest", "DatasetPublication", "DatasetControlRecord", "CanonicalLibraryProfile", "CanonicalDevicePeer", "CanonicalLocalOwnerGrant", "CanonicalProviderDescriptor", "CanonicalProviderBinding", "CanonicalProviderIntent", "CanonicalInitializeRequest", "CanonicalLibraryInitializationIntent", "LegacyBackupSource", "LegacyBackupEntry", "LegacyBackupManifest", "LegacyBackupPlan", "LegacyMigrationHold", "LegacyMigrationCatalog", "LegacyMigrationInputSet"):
         ts += f"export function validate{name}(value: unknown): asserts value is {name} {{ validateStructure(editSchema, '{name}', value); }}\n"
         py += f"def validate_{name.lower()}(value: object) -> None:\n    validate_structure(_SCHEMA, {name!r}, value)\n\n"
-    return {ROOT / "frontend/src/runtime/edits/contracts.ts": ts, ROOT / "papeer/core/edit_contracts.py": py}
+    return {ROOT / "frontend/src/runtime/edits/contracts.ts": ts, ROOT / "papeer/store/contracts.py": py}
 
 
 def main() -> None:

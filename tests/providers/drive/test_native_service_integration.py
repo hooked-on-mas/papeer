@@ -5,12 +5,12 @@ from sidecar.provider.create_service import ProviderCreateService
 from sidecar.provider.join_service import ProviderJoinService
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.replication import ProviderReplicationOwner
-from sidecar.canonical_host import NativeAuthority
-from papeer.core.edit_repository import SqliteEditRepository
-from papeer.core.edit_model import EditGraph
-from papeer.core.edits.provider.activation import upgrade_provider_metadata
+from sidecar.host.canonical_host import NativeAuthority
+from papeer.store.repository import SqliteEditRepository
+from papeer.store.model import EditGraph
+from papeer.store.provider.activation import upgrade_provider_metadata
 from uuid import uuid4
-from papeer.core.providers.drive import transport
+from papeer.drive import transport
 
 
 def test_join_fetches_verified_remote_dataset_and_opens_existing_scope(context):  # noqa: F811 - pytest fixture injection

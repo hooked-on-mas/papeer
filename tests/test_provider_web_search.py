@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from papeer.core.config import Settings
-from papeer.providers.codex import CodexProvider
-from papeer.providers.claude_code import ClaudeCodeProvider
-from papeer.providers.openai_compat import OpenAICompatProvider
+from papeer.ai.settings import Settings
+from papeer.ai.backends.codex import CodexProvider
+from papeer.ai.backends.claude_code import ClaudeCodeProvider
+from papeer.ai.backends.openai_compat import OpenAICompatProvider
 
 
 SCHEMA = {"type": "object", "properties": {"doi": {"type": "string"}}, "required": ["doi"]}
@@ -17,14 +17,14 @@ def test_codex_web_is_per_request_and_local_tools_stay_disabled(monkeypatch):
     commands = []
     prompts = []
     monkeypatch.setattr(CodexProvider, "command", lambda self: ["codex"])
-    monkeypatch.setattr("papeer.providers.codex.no_mcp_overrides", lambda: ["-c", "mcp_servers.test.enabled=false"])
+    monkeypatch.setattr("papeer.ai.backends.codex.no_mcp_overrides", lambda: ["-c", "mcp_servers.test.enabled=false"])
 
     def execute(**kwargs):
         commands.append(kwargs["command"])
         prompts.append(kwargs["prompt_bytes"].decode("utf-8"))
         return "answer", b""
 
-    monkeypatch.setattr("papeer.providers.codex.run_cli_process", execute)
+    monkeypatch.setattr("papeer.ai.backends.codex.run_cli_process", execute)
     provider = CodexProvider(Settings(provider="codex"))
     provider.generate("summarize", "document")
     provider.search_web("research", "document")
@@ -50,7 +50,7 @@ def test_claude_search_only_exposes_web_tools_and_reads_structured_result(monkey
             result["structured_output"] = ANSWER
             del result["result"]
         return json.dumps(result), ""
-    monkeypatch.setattr("papeer.providers.claude_code.run_cli_process", execute)
+    monkeypatch.setattr("papeer.ai.backends.claude_code.run_cli_process", execute)
     provider = ClaudeCodeProvider(Settings(provider="claude"))
     provider.generate("summarize", "document")
     assert json.loads(provider.search_web("research", "document", SCHEMA)) == ANSWER

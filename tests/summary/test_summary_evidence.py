@@ -3,9 +3,9 @@ import threading
 
 import pytest
 
-from papeer.core.summary.evidence import indexed_sources, resolve_evidence
-from papeer.core.summary.quality import verify_edits
-from papeer.core.summary.review import _apply_edits
+from papeer.ai.summary.evidence import indexed_sources, resolve_evidence
+from papeer.ai.summary.quality import verify_edits
+from papeer.ai.summary.review import _apply_edits
 
 
 SOURCE = "The source contains x², a PDF ligature ﬁ, and a con-\nstrained model. " * 15

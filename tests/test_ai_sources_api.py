@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.core.edit_storage import edit_storage_root
+from papeer.store.db import edit_storage_root
 from sidecar.app import app
 from test_workflow import FIXTURE, FakeProvider
 

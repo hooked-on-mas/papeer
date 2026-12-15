@@ -12,17 +12,17 @@ from urllib.error import HTTPError
 import pymupdf as fitz
 
 from papeer.layout.page_selection import parse_page_selection
-from papeer.core.service import PaperService, stored_translations
+from papeer.ai.service import PaperService, stored_translations
 from papeer.pdf.pdf_engine import build_translated_pdf, translation_units
 from papeer.translation.translation import (BUILTIN_PROMPT_REVISION, EARLIER_BUILTIN_PROMPTS, TRANSLATION_PROTOCOL,
                                              TranslationKey, legacy_translation_fingerprint, prompt_identity,
                                              translation_identity)
 from papeer.translation.translation_preview import read_preview, translated_page, translated_page_numbers
-from papeer.core import prompts
-from papeer.core.config import Settings
-from papeer.core.terminology import apply_glossary, effective_glossary
-from papeer.providers import create_provider
-from papeer.providers.openai_compat import OpenAICompatProvider, forget_refused_options
+from papeer.ai import prompts
+from papeer.ai.settings import Settings
+from papeer.ai.terminology import apply_glossary, effective_glossary
+from papeer.ai.backends import create_provider
+from papeer.ai.backends.openai_compat import OpenAICompatProvider, forget_refused_options
 from _papers import Papers
 from test_workflow import FakeProvider
 
@@ -85,7 +85,7 @@ class PageSelectionTests(unittest.TestCase):
                 self.assertEqual([p.name for p in run.iterdir()], ['previous-translation-cache.json'])
 
     def test_retained_pages_survive_interruption_and_next_run(self):
-        from papeer.providers import Cancelled
+        from papeer.ai.backends import Cancelled
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source.pdf'
@@ -112,7 +112,7 @@ class PageSelectionTests(unittest.TestCase):
             self.assertEqual(report['translated_pages'], [1, 3])
 
     def test_interrupted_retranslation_keeps_earlier_translations_and_old_runs_are_removed(self):
-        from papeer.providers import Cancelled
+        from papeer.ai.backends import Cancelled
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source.pdf'
@@ -207,8 +207,8 @@ class PageSelectionTests(unittest.TestCase):
 
             changed = 'code-sha256-' + 'b' * 64
             self.assertNotEqual(first['render_version'], changed)
-            with patch('papeer.core.translation_run.loaded_version', return_value=changed), \
-                    patch('papeer.core.translation_run.build_translated_pdf', side_effect=build):
+            with patch('papeer.ai.translation_run.loaded_version', return_value=changed), \
+                    patch('papeer.ai.translation_run.build_translated_pdf', side_effect=build):
                 report = service.translate(identity)
             self.assertEqual(provider.calls, calls)
             self.assertEqual(report['already_translated_pages'], report['selected_pages'])
@@ -380,7 +380,7 @@ class PageSelectionTests(unittest.TestCase):
         self.assertTrue(prompt_identity('独自の翻訳指示です。').startswith('custom-sha256-'))
         # Editing the built-in text without raising the revision keeps saved translations
         # (a documented trade-off); raising it translates again.
-        with patch('papeer.core.prompts.builtin', return_value=builtin + '\n訳語を統一する。'):
+        with patch('papeer.ai.prompts.builtin', return_value=builtin + '\n訳語を統一する。'):
             edited = prompts.builtin('translation')
             self.assertEqual(prompt_identity(edited), f'builtin-{BUILTIN_PROMPT_REVISION}')
             with patch('papeer.translation.translation.BUILTIN_PROMPT_REVISION', BUILTIN_PROMPT_REVISION + 1):
@@ -520,7 +520,7 @@ class PageSelectionTests(unittest.TestCase):
                     raise ValueError('Synthetic destination failure')
                 return build_translated_pdf(*args, **kwargs)
             service = PaperService(library, FakeProvider(), threading.Event())
-            with patch('papeer.core.translation_run.build_translated_pdf', side_effect=build):
+            with patch('papeer.ai.translation_run.build_translated_pdf', side_effect=build):
                 report = service.translate(identity, {1})
             self.assertEqual(report['translated_pages'], [])
             self.assertEqual(report['skipped_pages'], [1, 2])
@@ -533,7 +533,7 @@ class PageSelectionTests(unittest.TestCase):
             library = Papers(Path(temporary))
             identity, _ = library.import_pdf(Path(__file__).parent / 'fixtures/sample.pdf')
             service = PaperService(library, FakeProvider(), threading.Event())
-            with patch('papeer.core.translation_run.build_translated_pdf', side_effect=OSError('disk full')):
+            with patch('papeer.ai.translation_run.build_translated_pdf', side_effect=OSError('disk full')):
                 with self.assertRaisesRegex(OSError, 'disk full'):
                     service.translate(identity)
             self.assertEqual(read_preview(library.folder(identity))['skipped_pages'], [])
@@ -569,7 +569,7 @@ class PageSelectionTests(unittest.TestCase):
                             self.assertEqual(translated_page(folder, number - 1), (folder / 'original.pdf', number - 1))
 
                 service = PaperService(library, provider, threading.Event(), messages.append, ready)
-                with patch('papeer.core.translation_run.build_translated_pdf', side_effect=build):
+                with patch('papeer.ai.translation_run.build_translated_pdf', side_effect=build):
                     report = service.translate(identity)
                 self.assertEqual(attempted, [1, 2, 3])
                 self.assertEqual(report['skipped_pages'], sorted(failed))

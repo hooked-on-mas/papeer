@@ -7,10 +7,10 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService
 from _papers import Papers
-from papeer.core.summary.figures import SUMMARY_CAPTION, render_summary_figure, summary_figures
+from papeer.ai.summary.figures import SUMMARY_CAPTION, render_summary_figure, summary_figures
 
 
 def add_image(page, rect):
@@ -136,7 +136,7 @@ def test_zero_images_with_source_captions_does_not_publish_or_call_model(tmp_pat
     class Provider:
         def generate(self, *_):
             pytest.fail("Extraction must fail before a model request")
-    with patch("papeer.core.service.summary_figures", return_value=[]), pytest.raises(ValueError, match="抽出"):
+    with patch("papeer.ai.service.summary_figures", return_value=[]), pytest.raises(ValueError, match="抽出"):
         PaperService(library, Provider(), threading.Event()).article(identity)
     assert files.article_md.read_text("utf-8") == "Previous summary"
 

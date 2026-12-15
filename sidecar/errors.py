@@ -1,4 +1,4 @@
-"""How a failure reaches the frontend: one rule for every route and job (papeer/core/errors.py).
+"""How a failure reaches the frontend: one rule for every route and job (papeer/infra/errors.py).
 
 - AppError (Invalid 400, NotFound 404, Conflict 409): its status, its message as the detail, and its
   code when it has one ({"detail": ..., "code": "summary_scope_required"}).
@@ -29,9 +29,9 @@ import sys
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from papeer.core.errors import AppError
-from papeer.core.paths import log_directory
-from papeer.providers import Cancelled
+from papeer.infra.errors import AppError
+from papeer.infra.paths import log_directory
+from papeer.ai.backends import Cancelled
 
 log = logging.getLogger("papeer.sidecar")
 

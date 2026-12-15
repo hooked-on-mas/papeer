@@ -1,7 +1,7 @@
 """Existing provider-artifacts table, with a disjoint non-UUID owner domain. No DDL."""
 import json
-from papeer.core.edit_model import canonical_json
-from papeer.core.edits.provider.activation import assert_provider_schema
+from papeer.store.model import canonical_json
+from papeer.store.provider.activation import assert_provider_schema
 from .crypto import identifier, fail
 
 TAG = 'host-offline-v1'

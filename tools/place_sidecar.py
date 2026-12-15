@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
-from papeer.core.code_version import LAUNCHERS, SIDECAR_DIR  # noqa: E402
+from papeer.infra.code_version import LAUNCHERS, SIDECAR_DIR  # noqa: E402
 
 SOURCE = ROOT / "dist" / SIDECAR_DIR.name
 

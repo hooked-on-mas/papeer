@@ -21,8 +21,8 @@ from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
-from papeer.core.fileio import atomic_write_bytes, is_temporary
-from papeer.core.paths import app_env, cache_directory
+from papeer.infra.fileio import atomic_write_bytes, is_temporary
+from papeer.infra.paths import app_env, cache_directory
 
 # Raise when truetype_font changes its output, so that every PC converts the faces again.
 CONVERSION_REVISION = 1

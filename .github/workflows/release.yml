@@ -167,7 +167,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = Windows ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            uv run python -m papeer.core.cloud_drive_config --require-configured
+            uv run python -m papeer.drive.config --require-configured
           fi
           just build
 

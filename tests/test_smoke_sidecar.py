@@ -11,10 +11,10 @@ import sys
 import pymupdf
 import pytest
 
-from papeer.core import prompts
-from papeer.core.config import Settings
+from papeer.ai import prompts
+from papeer.ai.settings import Settings
 from papeer.layout.math_layout import MATH_TOKEN
-from papeer.providers.openai_compat import OpenAICompatProvider
+from papeer.ai.backends.openai_compat import OpenAICompatProvider
 from papeer.translation.translation import TRANSLATION_SCHEMA, _assemble_parts, _source_parts, validate_translations
 from tools import smoke_sidecar
 from tools.smoke_sidecar import (STUB_TEXT, SmokeFailure, StubAI, check_cli_status, check_health,
@@ -58,7 +58,7 @@ def test_environment_isolates_the_sidecar(tmp_path):
 
 @pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
 def test_this_pcs_settings_are_looked_for_where_the_platform_keeps_them(tmp_path, monkeypatch, platform):
-    # Every folder papeer.core.paths makes this PC's folder from is in the smoke folder, on every platform.
+    # Every folder papeer.infra.paths makes this PC's folder from is in the smoke folder, on every platform.
     monkeypatch.setattr(sys, "platform", platform)
     env = sidecar_environment({}, data_dir=tmp_path / "data", pc_dir=tmp_path / "pc", temp_dir=tmp_path / "temp",
                               token="t", port=1)

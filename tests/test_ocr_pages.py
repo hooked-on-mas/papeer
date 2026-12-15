@@ -11,8 +11,8 @@ import time
 import pymupdf as fitz
 import pytest
 
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService
 from papeer.layout.math_layout import annotate_math_fonts
 from papeer.layout.ocr_pages import GARBLED_RATIO, PARTIAL_RATIO, garbled_ratio
 from papeer.pdf.pdf_engine import extract_pdf, translation_units

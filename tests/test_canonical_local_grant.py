@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 import sqlite3
 import pytest
-from papeer.core.bootstrap.canonical_local_grant import assert_local_owner_grant
-from papeer.core.bootstrap.canonical_local_grant_sqlite import discover_local_grant, provision_local_grant
-from papeer.core.edit_contracts import validate_canonicallocalownergrant
+from papeer.store.bootstrap.canonical_local_grant import assert_local_owner_grant
+from papeer.store.bootstrap.canonical_local_grant_sqlite import discover_local_grant, provision_local_grant
+from papeer.store.contracts import validate_canonicallocalownergrant
 
 FIXTURE = json.loads((Path(__file__).parent / 'fixtures/canonical-local-owner-grant.json').read_text(encoding='utf8'))
 

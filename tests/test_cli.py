@@ -21,7 +21,7 @@ from papeer.cli.connect import Connector, Options
 from papeer.cli.jobs import Interrupted, run_job
 from papeer.cli.main import main
 from papeer.cli.output import Output, display_width, page_ranges, table
-from papeer.core import instance as discovery
+from papeer.infra import instance as discovery
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -716,6 +716,6 @@ def test_importing_the_cli_does_not_load_the_apps_heavy_packages():
     assert result.returncode == 0, result.stderr
     heavy, papeer_modules = result.stdout.strip().splitlines()
     assert heavy == "[]"
-    allowed = {"papeer.core", "papeer.core.instance", "papeer.core.paths", "papeer.core.fileio", "papeer.core.file_lock",
-               "papeer.core.device_authority", "papeer.core.errors"}
+    allowed = {"papeer.infra", "papeer.infra.instance", "papeer.infra.paths", "papeer.infra.fileio", "papeer.infra.file_lock",
+               "papeer.infra.device_authority", "papeer.infra.errors"}
     assert set(eval(papeer_modules)) <= allowed, papeer_modules

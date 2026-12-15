@@ -81,7 +81,7 @@ export function shortcutKeys(keys: string[], platform: Platform = PLATFORM): str
 }
 
 /**
- * What carries the sync folder between PCs, as the sync's texts name it (papeer/core/sync_client.py): Google
+ * What carries the sync folder between PCs, as the sync's texts name it: Google
  * Drive for desktop on Windows and macOS; on Linux, which has no official client, the user's own sync software.
  */
 export function syncClientNames(platform: Platform = PLATFORM): {

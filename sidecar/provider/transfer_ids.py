@@ -2,9 +2,9 @@
 import hashlib
 import json
 import re
-from papeer.core.edit_model import canonical_json
-from papeer.core.edits.provider.activation import assert_provider_schema
-from sidecar.canonical_host import _provider_proof
+from papeer.store.model import canonical_json
+from papeer.store.provider.activation import assert_provider_schema
+from sidecar.host.canonical_host import _provider_proof
 
 
 class TransferIds:

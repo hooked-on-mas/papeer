@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict
 from sidecar import deps
 from sidecar.provider.hub import create_native_provider_hub
-from sidecar.canonical_host import AuthorityError
+from sidecar.host.canonical_host import AuthorityError
 
 router = APIRouter(prefix='/api/edits/provider-owner', dependencies=[Depends(deps.verify_token)])
 _lock = threading.RLock()

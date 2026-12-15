@@ -101,7 +101,7 @@ print(json.dumps({'text':text,'warnings':warnings,'samples':len(pix.samples)},en
 });
 
 test('rejects CFF fonts rather than emitting unreadable glyphs', async () => {
- const f=await fixture(); f.fonts.push({family:'cff',bytes:readFileSync(new URL('../../../../../papeer/core/assets/fonts/SourceHanSerifJP-Regular.otf',import.meta.url))});
+ const f=await fixture(); f.fonts.push({family:'cff',bytes:readFileSync(new URL('../../../../../papeer/assets/fonts/SourceHanSerifJP-Regular.otf',import.meta.url))});
  await assert.rejects(exportCanonicalPdf(f),/pdf-export-font-format:cff/);
 });
 

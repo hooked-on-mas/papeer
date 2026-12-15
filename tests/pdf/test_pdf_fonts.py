@@ -15,8 +15,8 @@ import pymupdf as fitz
 import pypdfium2 as pdfium
 import pytest
 
-from papeer.core.fileio import is_temporary
-from papeer.core.paths import cache_directory
+from papeer.infra.fileio import is_temporary
+from papeer.infra.paths import cache_directory
 from papeer.pdf import pdf_engine, pdf_fonts
 from papeer.pdf.pdf_engine import PDF_LOCK, build_translated_pdf, extract_pdf
 from papeer.pdf.pdf_fonts import cached_truetype, font_cache_directory, subset_truetype, truetype_intact

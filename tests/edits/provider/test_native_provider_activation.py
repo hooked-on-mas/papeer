@@ -6,11 +6,11 @@ from pathlib import Path
 import sqlite3
 import pytest
 
-from papeer.core.edits.provider.activation import _check_create_prepared, _commitment, _digest, acknowledge, activate_prepared, mark_create_published, mark_join_published, prepare_create, prepare_join, query_prepared, recoveries, upgrade_provider_metadata
-from papeer.core.edits.provider.prepare_plan import prepare_new_provider_library
-from papeer.core import paths
+from papeer.store.provider.activation import _check_create_prepared, _commitment, _digest, acknowledge, activate_prepared, mark_create_published, mark_join_published, prepare_create, prepare_join, query_prepared, recoveries, upgrade_provider_metadata
+from papeer.store.provider.prepare_plan import prepare_new_provider_library
+from papeer.infra import paths
 from sidecar import deps
-from sidecar.canonical_host import AuthorityError, NativeAuthority
+from sidecar.host.canonical_host import AuthorityError, NativeAuthority
 from sidecar.provider.owner import ProviderCommitUnknown, ProviderOperationOwner
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.publication import publish_retained_create
@@ -20,7 +20,7 @@ from sidecar.provider.sync_authority import SyncAuthority
 from sidecar.provider.sync_once import sync_once
 from sidecar.provider.replication import ProviderReplicationOwner
 from sidecar.provider.transfer_ids import TransferIds
-from papeer.core.edit_repository import SqliteEditRepository
+from papeer.store.repository import SqliteEditRepository
 from sidecar.provider.hub import NativeProviderHub
 from sidecar.routes import provider_owner
 
@@ -55,7 +55,7 @@ class SyntheticVerifier:
         with self.guard(principal): yield
     def _request_group(self): return getattr(self._io, 'group', None)
     def new_request_group(self):
-        from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+        from papeer.drive.request_group import ProviderRequestCancelled
         class Group:
             cancelled = False
             def cancel(self): self.cancelled = True
@@ -849,7 +849,7 @@ def _null_scope():
 def test_replication_suspend_cancels_held_pass_without_sticky_revocation(context):
     import threading
     from types import SimpleNamespace
-    from papeer.core.providers.drive.request_group import ProviderRequestCancelled
+    from papeer.drive.request_group import ProviderRequestCancelled
     registry, auth, lease, owner, verifier, plan = context
     assert stage_join(owner, plan)['status'] == 'pending'; assert activate_prepared(owner, plan['requestId'])['status'] == 'accepted'
     scope = plan['binding']['scope']; admission, _ = registry.admit_provider(auth, lease, owner, scope)
@@ -916,7 +916,7 @@ def test_resource_transfer_ids_survive_new_authority_and_reject_hash_change(cont
 def test_cancel_held_finish_does_not_provision_or_retire_new_attempt(tmp_path, monkeypatch):
     import threading
     from sidecar import deps
-    from sidecar.canonical_host import NativeAuthority, AuthorityError, _bearer
+    from sidecar.host.canonical_host import NativeAuthority, AuthorityError, _bearer
     from sidecar.provider.hub import NativeProviderHub
     monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'held-finish'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
@@ -1057,7 +1057,7 @@ _SYNC_PROTECTED_ROWS = (
 
 
 def _sync_snapshot_row_args(owner, scope, proof):
-    from papeer.core.edit_model import canonical_json
+    from papeer.store.model import canonical_json
     identity = canonical_json([scope['accountId'], scope['libraryId']])
     return ((owner.namespace, identity), (identity,), (scope['accountId'],), (identity,),
             (canonical_json([scope['accountId'], scope['libraryId'], scope['epoch']]), proof['manifest']['id']))
@@ -1111,7 +1111,7 @@ def test_sync_write_keeps_full_postproof_and_rolls_back_every_protected_row(cont
 def test_sync_readonly_snapshot_excludes_concurrent_write_and_next_transaction_rejects(context, journal):
     from threading import Event, Thread
     registry, _auth, _lease, owner, _verifier, scope, admission, authority, batch, *_ = _sync_snapshot_fixture(context)
-    from papeer.core.edit_model import canonical_json
+    from papeer.store.model import canonical_json
     identity = canonical_json([scope['accountId'], scope['libraryId']])
     with sqlite3.connect(owner._path) as db:
         assert db.execute('PRAGMA journal_mode=' + journal).fetchone()[0].upper() == journal

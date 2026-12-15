@@ -21,7 +21,7 @@ from fontTools.ttLib import TTFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 LATIN = ROOT / "frontend/public/pdfjs/standard_fonts/LiberationSans-Regular.ttf"
-JAPANESE = ROOT / "papeer/core/assets/fonts/SourceHanSerifJP-Regular.otf"
+JAPANESE = ROOT / "papeer/assets/fonts/SourceHanSerifJP-Regular.otf"
 RESOURCE_ID = "00000000-0000-4000-8000-000000000110"
 
 

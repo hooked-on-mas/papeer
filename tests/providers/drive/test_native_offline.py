@@ -9,8 +9,8 @@ from test_provider_data_plane import context as drive_context  # noqa: F401
 @pytest.fixture
 def context(request):
     return request.getfixturevalue('drive_context')
-from papeer.core.edit_repository import StorageIntegrityError
-from sidecar.canonical_host import NativeAuthority, AuthorityError, _existing
+from papeer.store.repository import StorageIntegrityError
+from sidecar.host.canonical_host import NativeAuthority, AuthorityError, _existing
 from sidecar.provider.offline import crypto, storage
 from sidecar.provider.offline.service import NativeOfflineService
 from sidecar.provider.replication import ProviderReplicationOwner
@@ -90,7 +90,7 @@ def test_revoke_preserves_header_counter_and_is_idempotent(context):
 
 
 def offline_repository(registry,service,auth,lease):
-    from papeer.core.edit_repository import SqliteEditRepository
+    from papeer.store.repository import SqliteEditRepository
     unlocked=service.unlock(auth,lease,SECRET)
     target=service.open(auth,lease,unlocked['unlockSession'],unlocked['choices'][0]['handle'])
     proof=registry.inspect_handle(auth,lease,target['handleId'])
@@ -102,7 +102,7 @@ def folder_batch(repo,title):
             'parents':[root['heads'][0]],'changes':[{'type':'put-folder','folder':{'id':str(uuid.uuid4()),'title':title,'parentId':None,'position':0}}]}
 
 def test_real_offline_commit_survives_cold_reopen_and_stays_pending(context):
-    from papeer.core.edit_model import EditGraph
+    from papeer.store.model import EditGraph
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     before=deepcopy(http['requests']);repo,proof=offline_repository(registry,service,auth,lease)
     batch=folder_batch(repo,'Offline durable folder')
@@ -181,7 +181,7 @@ def test_route_facade_real_bearer_secret_and_extra_fields(context,monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from fastapi.responses import JSONResponse
-    from sidecar import canonical_host
+    from sidecar.host import canonical_host
     from sidecar.routes.provider_owner import router
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     monkeypatch.setattr(canonical_host,'authority',registry)
@@ -243,7 +243,7 @@ def test_bad_header_rejected_before_kdf(monkeypatch):
     with pytest.raises(crypto.VaultInvalid):crypto.unlock_header(h,h['context'],SECRET)
 
 def test_tagged_vault_rows_cannot_be_returned_as_ordinary_activation(context):
-    from papeer.core.edits.provider.activation import query_prepared,recoveries
+    from papeer.store.provider.activation import query_prepared,recoveries
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     owner=context[1]
     assert query_prepared(owner,rid)['status']=='not-found'
@@ -252,7 +252,7 @@ def test_tagged_vault_rows_cannot_be_returned_as_ordinary_activation(context):
 
 @pytest.mark.parametrize('kind',['header','counter','grant'])
 def test_corrupt_vault_rows_failclosed_without_google(context,kind):
-    from papeer.core.edit_model import canonical_json
+    from papeer.store.model import canonical_json
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     ctx=registry._leases[lease]['grant']['contextId'];path=registry._leases[lease]['path']
     with _existing(path,True) as db:
@@ -305,7 +305,7 @@ def test_route_validation_does_not_echo_submitted_secret(context,monkeypatch,cap
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sidecar.routes.provider_owner import router
-    from sidecar import canonical_host
+    from sidecar.host import canonical_host
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     monkeypatch.setattr(canonical_host,'authority',registry);app=FastAPI();app.include_router(router)
     headers={'Authorization':auth,'X-Papeer-Host-Lease':lease}
@@ -331,7 +331,7 @@ def test_recover_enrollment_without_vault_does_not_create_consent(context):
 
 @pytest.mark.parametrize('row',['profile','peer','control','manifest','binding','header','grant','local-grant'])
 def test_current_authority_rows_revoke_existing_offline_admission(context,row):
-    from papeer.core.edit_model import canonical_json
+    from papeer.store.model import canonical_json
     registry,service,auth,lease,admission,scope,rid,http=enrolled(context)
     repo,proof=offline_repository(registry,service,auth,lease)
     path=registry._leases[lease]['path'];ctx=registry._leases[lease]['grant']['contextId']
@@ -367,9 +367,9 @@ def test_historical_corruption_after_admission_keeps_fixed_current_proof_but_blo
 def large_resource_enrolled(context):
     import hashlib
     from sidecar.provider.owner import ProviderOperationOwner
-    from papeer.core.edits.datasets import checkpoint_hash
-    from papeer.core.edits.provider.activation import _commitment,_digest,prepare_join,mark_join_published,activate_prepared
-    from papeer.core.edit_model import canonical_json
+    from papeer.store.edits.datasets import checkpoint_hash
+    from papeer.store.provider.activation import _commitment,_digest,prepare_join,mark_join_published,activate_prepared
+    from papeer.store.model import canonical_json
     host,old_owner,original,activate,put,http=context;plan=deepcopy(original)
     body=b'bounded-native-offline-resource-'*70000  # 2.17MB, actual SQLite BLOBs in both storage locations.
     resource_id=str(uuid.uuid4());metadata={'id':resource_id,'mediaType':'application/octet-stream','byteLength':len(body),'sha256':hashlib.sha256(body).hexdigest()}

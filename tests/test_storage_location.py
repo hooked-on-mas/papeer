@@ -8,8 +8,8 @@ import time
 
 import pytest
 
-from papeer.core import paths
-from papeer.core.instance import LibraryLock
+from papeer.infra import paths
+from papeer.infra.instance import LibraryLock
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def test_oversized_location_setting_does_not_fall_back_to_empty_library(library)
 @pytest.mark.parametrize("occupied", [False, True])
 def test_real_startup_preserves_pending_location_until_explicit_admission(library, tmp_path, occupied):
     """Canonical startup keeps both old roots/settings unchanged for deliberate P6 admission."""
-    from papeer.core.instance import read_instance
+    from papeer.infra.instance import read_instance
 
     root, target = library, tmp_path / "new-library"
     select({"path": str(root), "pending": {"source": str(root), "destination": str(target)}})

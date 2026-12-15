@@ -25,7 +25,7 @@ Mermaid 経由の EPL-2.0 elkjs は、Vite の解決時にアプリ内の非対�
 
 PyInstaller は tools/distribution_notices.py で Python・Rust 依存、CPython・PyInstaller・PDFium の通知を収集する。PDFium の BUILD_LICENSES 等が欠けたビルドは配布しない。インストーラー作成後も展開された sidecar の通知を検査する。台帳は各 OS で生成し、配布時にはロックとの一致と通知の根拠を検査する。[pypdfium2 の条件](https://github.com/pypdfium2-team/pypdfium2/blob/5.13.0/README.md#licensing)。
 
-OCR fixture は合成文章の画像で、Windows フォントのファイルを配布するものではない。[Microsoft FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)。既存のアプリアイコンと tests/fixtures/sample.pdf は、2026-10-18 に所有者から「両方とも自作で公開可能」と確認した。元の素材を維持し、確認記録は papeer/core/assets/README.md と tests/fixtures/README.md に残す。
+OCR fixture は合成文章の画像で、Windows フォントのファイルを配布するものではない。[Microsoft FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)。既存のアプリアイコンと tests/fixtures/sample.pdf は、2026-10-18 に所有者から「両方とも自作で公開可能」と確認した。元の素材を維持し、確認記録は papeer/assets/README.md と tests/fixtures/README.md に残す。
 
 ## AI 接続と利用者データ
 

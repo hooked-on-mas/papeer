@@ -5,10 +5,10 @@ from pathlib import Path
 import sqlite3
 import pytest
 from fastapi.testclient import TestClient
-from papeer.core.edits.datasets import checkpoint_hash
+from papeer.store.edits.datasets import checkpoint_hash
 from sidecar import deps
 from sidecar.app import app
-from sidecar.canonical_host import authority
+from sidecar.host.canonical_host import authority
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 ROOT = '/api/edits/bootstrap'

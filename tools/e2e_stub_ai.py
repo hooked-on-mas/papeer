@@ -28,14 +28,14 @@ if str(ROOT) not in sys.path:
 
 from tools.smoke_sidecar import stub_answer  # noqa: E402
 
-# papeer.core.reading_tools sends {"source": ..., "existing_terms": [...]} for the glossary draft.
+# papeer.ai.glossary.automatic_terminology sends {"source": ..., "existing_terms": [...]} for the glossary draft.
 GLOSSARY_MARKER = '"existing_terms"'
 GLOSSARY_TERMS = 6
-# papeer.core.glossary.glossary_domains sends {"paper": ..., "available_domains": [...]} to choose a paper's domain
+# A dictionary domain request sends {"paper": ..., "available_domains": [...]} to choose a paper's domain
 # dictionaries and {"domain": ..., "terms": [...], "existing_domains": [...]} to split one.
 SELECT_MARKER = '"available_domains"'
 SPLIT_MARKER = '"existing_domains"'
-# papeer.core.service marks the evidence of a summary [documentid:pN] (the notes and the article requests).
+# papeer.ai.service marks the evidence of a summary [documentid:pN] (the notes and the article requests).
 SUMMARY_MARKER = re.compile(r"\[[0-9a-f]{32}:p\d+\]")
 
 
@@ -60,7 +60,7 @@ def domains_answer(data: str) -> str:
 
 
 def review_answer(data: str) -> str:
-    """A summary review (papeer.core.summary.review) that accepts the article as it is."""
+    """A summary review (papeer.ai.summary.review) that accepts the article as it is."""
     request = json.loads(data)
     if request.get("phase") != "acceptance_audit":
         return '{"edits": []}'

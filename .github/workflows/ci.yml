@@ -123,7 +123,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .pytest_cache/d/papeer-font-cache
-          key: font-cache-${{ runner.os }}-${{ hashFiles('papeer/core/assets/fonts/**', 'papeer/pdf/pdf_fonts.py', 'uv.lock') }}
+          key: font-cache-${{ runner.os }}-${{ hashFiles('papeer/assets/fonts/**', 'papeer/pdf/pdf_fonts.py', 'uv.lock') }}
           restore-keys: font-cache-${{ runner.os }}-
 
       # The Tesseract language data of the OCR tests (tessdata_fast 4.1.0 eng and jpn, some 6.5 MB, not in the

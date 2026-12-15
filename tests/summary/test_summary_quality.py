@@ -7,11 +7,11 @@ from unittest.mock import patch
 import pytest
 
 from _summary_responses import clean_summary_response
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService
 from _papers import Papers
-from papeer.core.summary.quality import AUDIT_SCHEMA, finalize_article, verify_edits
-from papeer.providers import Cancelled
+from papeer.ai.summary.quality import AUDIT_SCHEMA, finalize_article, verify_edits
+from papeer.ai.backends import Cancelled
 
 
 IDENTITY = "a" * 32
@@ -336,7 +336,7 @@ def test_no_convergence_is_bounded_and_does_not_replace_existing_article(tmp_pat
                 return json.dumps(dict(edits=[change], checked_pages=request["review_pages"], coverage=[]))
             return '{"edits": []}'
 
-    with patch("papeer.core.service.summary_figures", return_value=[]), patch("papeer.core.service.summary_caption_labels", return_value=[]), pytest.raises(ValueError, match="収束"):
+    with patch("papeer.ai.service.summary_figures", return_value=[]), patch("papeer.ai.service.summary_caption_labels", return_value=[]), pytest.raises(ValueError, match="収束"):
         PaperService(library, Provider(), threading.Event()).article(identity)
     assert audit_calls == 4
     assert files.article_md.read_text("utf-8") == "Previously accepted article"

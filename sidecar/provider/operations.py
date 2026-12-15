@@ -4,8 +4,8 @@ from contextlib import contextmanager
 import secrets
 import threading
 
-from papeer.core.edits.provider_descriptor_bytes import read_provider_descriptor_bytes
-from sidecar.canonical_host import AuthorityError
+from papeer.store.edits.provider_descriptor_bytes import read_provider_descriptor_bytes
+from sidecar.host.canonical_host import AuthorityError
 from sidecar.provider.owner import ProviderOperationOwner
 
 
@@ -86,8 +86,8 @@ class ProviderOperations:
                     raise AuthorityError('provider-descriptor-changed')
             row[0].assert_current()
         except Exception as error:
-            from papeer.core.providers.drive.request_group import ProviderRequestCancelled
-            from papeer.core.providers.drive.transport import DriveProviderHttpError
+            from papeer.drive.request_group import ProviderRequestCancelled
+            from papeer.drive.transport import DriveProviderHttpError
             if not isinstance(error, ProviderRequestCancelled) and not (isinstance(error, DriveProviderHttpError) and (error.status == 429 or 500 <= error.status <= 599)): self.revoke(token)
             raise
         return row[0]
@@ -133,5 +133,5 @@ class ProviderOperations:
 
 
 def create_provider_operations(registry):
-    from papeer.core.providers.drive.verifier import create_google_drive_provider_host
+    from papeer.drive.verifier import create_google_drive_provider_host
     return ProviderOperations(registry, create_google_drive_provider_host())

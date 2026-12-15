@@ -12,7 +12,7 @@ import threading
 import unicodedata
 
 from papeer.layout.math_layout import MATH_TOKEN, has_prose_letters
-from papeer.providers import AnswerRejected, TransientError, check_cancel, parse_json_answer
+from papeer.ai.backends import AnswerRejected, TransientError, check_cancel, parse_json_answer
 from papeer.translation.translation_context import recovery_context, request_text
 
 
@@ -23,7 +23,7 @@ TRANSLATION_SCHEMA = {
             "required": ["id", "text"], "additionalProperties": False}}},
     "required": ["translations"], "additionalProperties": False,
 }
-from papeer.core import prompts
+from papeer.ai import prompts
 
 _RESERVED = re.compile(r"PD[\s_]*MATH", re.I)
 _LOOSE_TOKEN = re.compile(r"[\[［]\s*[\[［]([^\[\]［］]+)[\]］]\s*[\]］]")

@@ -1,4 +1,4 @@
-"""The library's single sidecar and its discovery file (papeer.core.instance)."""
+"""The library's single sidecar and its discovery file (papeer.infra.instance)."""
 from __future__ import annotations
 
 import json
@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from papeer.core import fileio, instance
-from papeer.core.instance import InstanceInfo, LibraryLock
-from papeer.core.paths import device_directory, library_key
+from papeer.infra import fileio, instance
+from papeer.infra.instance import InstanceInfo, LibraryLock
+from papeer.infra.paths import device_directory, library_key
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +21,7 @@ SERVER = """
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from papeer.core.instance import LibraryLock
+from papeer.infra.instance import LibraryLock
 lock = LibraryLock()
 print("held" if lock.try_acquire(Path(sys.argv[2])) else "busy", flush=True)
 sys.stdin.read()

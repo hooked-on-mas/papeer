@@ -9,10 +9,10 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
-from papeer.core.fileio import atomic_write_json
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService
-from papeer.providers import Cancelled
+from papeer.infra.fileio import atomic_write_json
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService
+from papeer.ai.backends import Cancelled
 from papeer.translation.translation_preview import (
     PREVIOUS_CACHE, read_preview, remove_unused_runs, translated_page, translated_page_numbers)
 from _papers import Papers
@@ -112,7 +112,7 @@ def test_failure_before_the_new_preview_is_saved_keeps_the_pages_the_reader_show
             raise OSError("disk full")
         failing(path, value, **options)
 
-    with patch("papeer.core.translation_run.atomic_write_json", side_effect=write), pytest.raises(OSError):
+    with patch("papeer.ai.translation_run.atomic_write_json", side_effect=write), pytest.raises(OSError):
         service.translate(identity, {3})
     # The new run never became the preview, so its copies go and the stopped run stays.
     assert read_preview(folder)["run_id"] == stopped["run_id"]

@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import pytest
 
-from papeer.core import prompts
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService
+from papeer.ai import prompts
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService
 from _papers import Papers
 
 
@@ -35,7 +35,7 @@ def test_summary_sends_expanded_guidance_to_every_stage(tmp_path, custom):
             return f"確認した結果。 [{paper_id}:p1]"
 
     provider = Provider()
-    with patch.object(library, "document", return_value=document), patch("papeer.core.service.summary_figures", return_value=[]), patch("papeer.core.service.summary_caption_labels", return_value=[]):
+    with patch.object(library, "document", return_value=document), patch("papeer.ai.service.summary_figures", return_value=[]), patch("papeer.ai.service.summary_caption_labels", return_value=[]):
         article = PaperService(library, provider, threading.Event()).article(paper_id)
 
     assert len(provider.calls) >= 3

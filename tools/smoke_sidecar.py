@@ -3,23 +3,23 @@
 Starts dist/sidecar/papeer-sidecar(.exe) (the onedir bundle `just build-sidecar` makes from sidecar.spec)
 the way Tauri does, with a random token and a free port, but in a throwaway environment: the data folder,
 every folder this PC's files are kept in (LOCALAPPDATA on Windows; the home folder and the XDG folders on
-macOS and Linux: papeer.core.paths) and the temporary folder (TEMP, TMP, TMPDIR) all point into a new
+macOS and Linux: papeer.infra.paths) and the temporary folder (TEMP, TMP, TMPDIR) all point into a new
 temporary folder, so the user's library and device settings are never read or written, and it shows
 exactly that nothing is unpacked into the temporary folder (a PyInstaller onefile exe would make a _MEI*
 folder there, and leave it behind when killed). Then:
 
 1. /health answers; `version` is this checkout's MAJOR.MINOR.PATCH and `code_version` matches its
-   extraction, layout and PDF drawing code (papeer.core.code_version.RENDER_SOURCES). An exe built
+   extraction, layout and PDF drawing code (papeer.infra.code_version.RENDER_SOURCES). An exe built
    before the version or that code changed fails here (rebuild it); a change to any other code does
    not show in either value and is not noticed here (`just check-sidecar` compares the whole bundle).
 2. Authentication: routes refuse a missing or wrong token (401) and accept the right one, in the
    Authorization header and in the `token` query parameter.
-3. The bundled prompts are the ones in papeer/core/prompts, and settings can be saved.
+3. The bundled prompts are the ones in papeer/ai/prompts, and settings can be saved.
 4. The sample PDF (tests/fixtures/sample.pdf) is sent to the AI cache (/api/ai/sources).
 5. It is translated through a stand-in OpenAI-compatible server that this script runs on 127.0.0.1
    (never a real AI, nothing leaves the PC), so translated.pdf is typeset with the bundled Japanese
    fonts: the check reads the fonts and text of that PDF. The instructions it receives must have
-   the shared prompt sections (papeer/core/prompts/_*.txt) in place of their markers.
+   the shared prompt sections (papeer/ai/prompts/_*.txt) in place of their markers.
 6. papeer-cli (the second launcher of the folder, next to the sidecar's) connects to this sidecar with
    --url and the token in PAPEER_TOKEN, and `--json status` and `job list` answer for what the
    steps above left (`python -m papeer.cli` with --source). It never starts a sidecar of its own here.
@@ -67,14 +67,14 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 from papeer import __version__  # noqa: E402
-from papeer.core import paths  # noqa: E402
-from papeer.core.code_version import CLI_EXE, SIDECAR_DIR, SIDECAR_EXE, source_version  # noqa: E402
+from papeer.infra import paths  # noqa: E402
+from papeer.infra.code_version import CLI_EXE, SIDECAR_DIR, SIDECAR_EXE, source_version  # noqa: E402
 from tools.bump_version import SEMVER  # noqa: E402 (the release version rule: MAJOR.MINOR.PATCH)
 
 # PyInstaller's output (sidecar.spec COLLECT); tools/place_sidecar.py copies the folder to SIDECAR_DIR once this passes.
 DEFAULT_EXE = ROOT / "dist" / SIDECAR_DIR.name / SIDECAR_EXE.name
 SAMPLE_PDF = ROOT / "tests" / "fixtures" / "sample.pdf"
-PROMPT_DIR = ROOT / "papeer" / "core" / "prompts"
+PROMPT_DIR = ROOT / "papeer" / "ai" / "prompts"
 
 # Antivirus scanning can make the first launch of a new build slow. /shutdown itself waits up to 25 s
 # for jobs and requests (routes/system.py).
@@ -88,7 +88,7 @@ CLI_TIMEOUT = 90.0
 MATH_TOKEN = re.compile(r"\[\[PD_MATH_[A-Za-z0-9_]+\]\]")
 # What OpenAICompatProvider appends to the instruction of a structured (JSON) request.
 SCHEMA_MARKER = "Return JSON only, matching this schema"
-# A shared prompt section left unreplaced (papeer.core.prompts._SHARED).
+# A shared prompt section left unreplaced (papeer.ai.prompts._SHARED).
 SHARED_MARKER = re.compile(r"\{\{[a-z_]+\}\}")
 STUB_TEXT = "スモークテストの訳文です。適応制御の追従誤差を検証した。"
 STUB_MODEL = "papeer-smoke-stub"
@@ -116,7 +116,7 @@ def free_port() -> int:
 
 
 def pc_folders(pc_dir: Path) -> dict[str, str]:
-    """The variables every folder of this PC that papeer uses is made from (papeer.core.paths), under `pc_dir`.
+    """The variables every folder of this PC that papeer uses is made from (papeer.infra.paths), under `pc_dir`.
 
     PAPEER_HOME (the same for the built exe and for --source); LOCALAPPDATA on Windows; the home folder
     (~/Library/... on macOS) and the XDG base folders on Linux. HOME is left alone on Windows, where Python
@@ -159,7 +159,7 @@ def sidecar_environment(base: dict[str, str], *, data_dir: Path, pc_dir: Path, t
 
 
 def device_directory_in(env: dict[str, str]) -> Path:
-    """Where a sidecar with environment `env` keeps this PC's files (papeer.core.paths.device_directory)."""
+    """Where a sidecar with environment `env` keeps this PC's files (papeer.infra.paths.device_directory)."""
     with mock.patch.dict(os.environ, env, clear=True):
         return paths.device_directory()
 
@@ -238,7 +238,7 @@ def stub_answer(instruction: str, data: str) -> str:
 
 
 def expected_prompts(folder: Path = PROMPT_DIR) -> dict[str, str]:
-    """The built-in prompts as papeer.core.prompts.defaults() returns them.
+    """The built-in prompts as papeer.ai.prompts.defaults() returns them.
 
     Files starting with "_" are sections shared by several prompts, not prompts; that they are
     bundled shows in the translation requests (StubAI.unexpanded).
@@ -283,7 +283,7 @@ class StubAI:
     """/v1/chat/completions on 127.0.0.1 that answers every request with stub_answer.
 
     `unexpanded` counts instructions still holding a {{name}} marker of a shared prompt section
-    (papeer.core.prompts.expand), which happens when the section's file is not bundled.
+    (papeer.ai.prompts.expand), which happens when the section's file is not bundled.
     """
 
     def __init__(self) -> None:
@@ -396,7 +396,7 @@ class Smoke:
                                        temp_dir=self.temp_dir, token=self.token, port=self.port)
         if os.name != "nt":
             Path(self.env["HOME"]).mkdir()
-        # Where it must keep this PC's settings, by the rules of papeer.core.paths on this platform.
+        # Where it must keep this PC's settings, by the rules of papeer.infra.paths on this platform.
         self.device_dir = device_directory_in(self.env)
         self.process: subprocess.Popen | None = None
         self._log_file: Any = None
@@ -500,7 +500,7 @@ class Smoke:
         expected = expected_prompts()
         for path in ("/api/prompts/defaults", "/api/prompts"):
             if self.client.call("GET", path) != expected:
-                raise SmokeFailure(f"{path} が papeer/core/prompts の内容と一致しません。")
+                raise SmokeFailure(f"{path} が papeer/ai/prompts の内容と一致しません。")
         self.client.call("PUT", "/api/settings", body={
             "provider": "api", "model": STUB_MODEL, "translation_concurrency": 1,
             "provider_options": {"api": {"base_url": stub.base_url, "model": STUB_MODEL}}})
@@ -530,7 +530,7 @@ class Smoke:
             raise SmokeFailure("代役 API に翻訳のリクエストが届いていません。")
         if stub.unexpanded:
             raise SmokeFailure("翻訳の指示に共通部分の目印（{{...}}）が残っています。"
-                               "papeer/core/prompts/_*.txt が同梱されていない可能性があります。")
+                               "papeer/ai/prompts/_*.txt が同梱されていない可能性があります。")
         reply = self.client.request("GET", f"{source}/translated.pdf", token=self.token)
         if reply.status != 200:
             raise SmokeFailure(f"translated.pdf を取得できません（HTTP {reply.status}）。")

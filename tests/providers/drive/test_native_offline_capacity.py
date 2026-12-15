@@ -10,8 +10,8 @@ from test_provider_verifier import http as google_http  # noqa: F401
 from test_provider_data_plane import context as drive_context  # noqa: F401
 from test_native_offline import enrolled, offline_repository, folder_batch, SECRET
 from test_native_offline_reclaim import second_library, rows, contents
-from papeer.core.edit_model import canonical_json
-from sidecar.canonical_host import NativeAuthority, _existing
+from papeer.store.model import canonical_json
+from sidecar.host.canonical_host import NativeAuthority, _existing
 from sidecar.provider.offline import crypto, storage
 from sidecar.provider.offline.service import NativeOfflineService
 

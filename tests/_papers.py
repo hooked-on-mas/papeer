@@ -1,4 +1,4 @@
-"""Tests only: several PDFs in one folder, each a papeer.core.ai_cache.CachedPaper the engine works on.
+"""Tests only: several PDFs in one folder, each a papeer.ai.ai_work.CachedPaper the engine works on.
 
 The app gives the engine one CachedPaper: no status, no dictionary. Engine tests also need several
 papers, the status a run reports and the database the dictionary reads, which this adds.
@@ -10,9 +10,9 @@ import hashlib
 from pathlib import Path
 import sqlite3
 
-from papeer.core.ai_cache import CachedPaper, write_document
-from papeer.core.fileio import atomic_write_bytes
-from papeer.core.paths import PaperFiles
+from papeer.ai.ai_work import CachedPaper, write_document
+from papeer.infra.fileio import atomic_write_bytes
+from papeer.infra.paths import PaperFiles
 from papeer.pdf.pdf_engine import extract_pdf
 
 

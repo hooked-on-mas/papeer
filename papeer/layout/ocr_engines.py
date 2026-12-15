@@ -14,7 +14,7 @@ words and none next to a Japanese character.
 - "vision": macOS Vision (VNRecognizeTextRequest) through pyobjc, macOS only. Not tried on a real Mac
   yet: when pyobjc or the framework is missing or fails, the engine reads nothing and the next engine
   (Tesseract) is used.
-- "ai": re-reading a page with the AI connection (papeer.core.ai_ocr.AiOcrEngine), only when the user
+- "ai": re-reading a page with the AI connection, only when the user
   asks for it on one page; EngineSet takes it ready-made.
 
 engine_order() picks the engines for a language in the order they are tried; recognize() falls back
@@ -22,7 +22,7 @@ to the next one when an engine fails.
 
 Failures are caught broadly (`except Exception`) here, in _fetch and _as_ocr_error, and in
 pdf_engine._read_by_ocr, so that no fault of OCR stops a paper from being added. A cancelled job
-(papeer.providers.Cancelled) passes through each of them: `except Cancelled: raise` comes first, or it
+(papeer.ai.backends.Cancelled) passes through each of them: `except Cancelled: raise` comes first, or it
 would be taken for a failed engine and the next one tried.
 """
 from __future__ import annotations
@@ -41,9 +41,9 @@ import urllib.request
 
 from PIL import Image
 
-from papeer.core.fileio import replace_file
-from papeer.core.paths import app_env, device_directory
-from papeer.providers.common import Cancelled
+from papeer.infra.fileio import replace_file
+from papeer.infra.paths import app_env, device_directory
+from papeer.ai.backends.common import Cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ ENGINE_CHOICES = ("auto", "tesseract", "windows", "vision")
 class OcrOptions:
     """Whether and how extraction reads pages that need OCR (scans, garbled text layers).
 
-    Off by default. The app takes them from this PC's settings (papeer.core.ocr_settings); the
+    Off by default. The app takes them from this PC's settings; the
     environment still turns OCR on for development (PAPEER_OCR=1, from_env). PAPEER_OCR_ENGINE is
     auto, tesseract, windows or vision; PAPEER_OCR_LANG auto, en or ja (auto: the language of the
     document's text, else a first look at the page); PAPEER_TESSDATA_DIR puts the language data

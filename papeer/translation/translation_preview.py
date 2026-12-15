@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import shutil
 from typing import cast
-from papeer.core.paths import PaperFiles
+from papeer.infra.paths import PaperFiles
 
 RUN_NAME = re.compile(r"[0-9a-f]{32}")
 # The translation cache a run replaced, kept in its folder until the next run as a way back.

@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any, Callable
 
-from papeer.core.errors import Conflict
+from papeer.infra.errors import Conflict
 from sidecar.errors import job_error_message
 from sidecar.lifecycle.job_types import JobInfo, JobKind, job_result
 

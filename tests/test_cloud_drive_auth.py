@@ -15,8 +15,8 @@ from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
-from papeer.core import cloud_drive_auth as auth
-from papeer.core.cloud_drive_config import DesktopOAuth
+from papeer.drive import auth
+from papeer.drive.config import DesktopOAuth
 
 CLIENT = "123-desktop.apps.googleusercontent.com"
 

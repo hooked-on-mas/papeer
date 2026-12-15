@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pymupdf
 import pytest
 
-from papeer.core.pdf_outline import OUTLINE_LIMIT, original_outline
+from papeer.pdf.pdf_outline import OUTLINE_LIMIT, original_outline
 
 
 def make_pdf(path: Path, toc: list) -> None:
@@ -26,7 +26,7 @@ def test_outline_is_available_without_rendering_and_keeps_depth_and_destination(
     assert all(0 <= item["anchor_y"] <= 1 for item in entries)
     # A caller changing its list does not change the cache; repeated progress requests do not reopen.
     entries.clear()
-    with patch("papeer.core.pdf_outline.pymupdf.open", side_effect=AssertionError("opened again")):
+    with patch("papeer.pdf.pdf_outline.pymupdf.open", side_effect=AssertionError("opened again")):
         assert len(original_outline(path)) == 3
 
 

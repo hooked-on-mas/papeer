@@ -47,8 +47,8 @@ export function distributionLicenses(): Plugin {
         ["third-party/pako-LICENSE.txt", "distribution-licenses/pako-LICENSE.txt"],
         ["third-party/tslib-1-LICENSE.txt", "distribution-licenses/tslib-1-LICENSE.txt"],
         ["third-party/tslib-1-CopyrightNotice.txt", "distribution-licenses/tslib-1-CopyrightNotice.txt"],
-        ["source-han-sans-OFL.txt", "../papeer/core/assets/fonts/source-han-sans-LICENSE.txt"],
-        ["source-han-serif-OFL.txt", "../papeer/core/assets/fonts/source-han-serif-LICENSE.txt"],
+        ["source-han-sans-OFL.txt", "../papeer/assets/fonts/source-han-sans-LICENSE.txt"],
+        ["source-han-serif-OFL.txt", "../papeer/assets/fonts/source-han-serif-LICENSE.txt"],
         ["LICENSE", "../LICENSE"],
         ["SOURCE.md", "../docs/distribution-source.md"],
       ]) {

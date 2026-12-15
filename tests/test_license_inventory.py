@@ -94,7 +94,7 @@ def test_bundled_assets_match_the_files(inventory):
     fonts = [asset for asset in inventory["bundledAssets"] if "sha256" in asset]
     assert len(fonts) == 2
     for asset in fonts:
-        data = (ROOT / "papeer/core/assets/fonts" / asset["name"]).read_bytes()
+        data = (ROOT / "papeer/assets/fonts" / asset["name"]).read_bytes()
         assert hashlib.sha256(data).hexdigest() == asset["sha256"], asset["name"]
         assert (ROOT / asset["licenseEvidence"]).is_file()
     pdfjs = ROOT / "frontend/public/pdfjs"

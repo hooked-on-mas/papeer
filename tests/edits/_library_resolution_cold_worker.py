@@ -57,8 +57,8 @@ def main():
 
     # Import only after the parent supplied isolated production paths and real configured bearer.
     from fastapi.testclient import TestClient
-    from papeer.core.edits.datasets import checkpoint_hash
-    from papeer.core.edit_model import EditGraph
+    from papeer.store.edits.datasets import checkpoint_hash
+    from papeer.store.model import EditGraph
     from sidecar import deps
     from sidecar.app import app
 

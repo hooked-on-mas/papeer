@@ -29,7 +29,7 @@ if scope_root is None:
     raise ValueError("not-an-isolated-fixture-directory")
 os.environ["PAPEER_TOKEN"] = token
 os.environ["PAPEER_DATA_DIR"] = str(database.parent)
-from papeer.core import paths
+from papeer.infra import paths
 _mark("papeer-paths-imported")
 device_root = Path(sys.argv[5]).resolve()
 if not device_root.is_relative_to(scope_root):

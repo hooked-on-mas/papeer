@@ -3,11 +3,11 @@
 # papeer-sidecar(.exe) and _internal/ (Python, the libraries and the datas below; sys._MEIPASS in the app).
 # Nothing is unpacked at launch: a onefile exe unpacked ~90 MB into %TEMP%\_MEI* each time (slow, scanned
 # by antivirus each time, left behind when killed). Tauri bundles the whole folder as a resource and starts
-# the launcher from it (frontend/src-tauri/src/sidecar.rs); the names are also in papeer/core/code_version.py
+# the launcher from it (frontend/src-tauri/src/sidecar.rs); the names are also in papeer/infra/code_version.py
 # (SIDECAR_DIR, SIDECAR_EXE, CLI_EXE) and tools/smoke_sidecar.py.
 #
 # The command line client papeer-cli(.exe) (papeer/cli, `papeer-cli setup-path`) is a second launcher in the same
-# folder and shares _internal with the sidecar. It is standard library only (and a few papeer.core modules): it
+# folder and shares _internal with the sidecar. It is standard library only (and a few papeer.infra modules): it
 # takes the heavy packages below out so that nothing of them is pulled in by a hook, and it carries none of the
 # sidecar's data (prompts, fonts). It must never be called papeer.exe, which is Tauri's main binary.
 
@@ -33,7 +33,7 @@ a = Analysis(
     ['sidecar/__main__.py'],
     pathex=[],
     binaries=[],
-    datas=[('papeer/core/prompts/*', 'papeer/core/prompts'), ('papeer/core/assets/fonts/*', 'papeer/core/assets/fonts'), ('papeer/core/assets/*', 'papeer/core/assets'), ('code-version.txt', '.'), (str(distribution_notices), 'licenses'), *oauth_datas],
+    datas=[('papeer/ai/prompts/*', 'papeer/ai/prompts'), ('papeer/assets/fonts/*', 'papeer/assets/fonts'), ('papeer/assets/*', 'papeer/assets'), ('code-version.txt', '.'), (str(distribution_notices), 'licenses'), *oauth_datas],
     hiddenimports=['papeer'],
     hookspath=[],
     hooksconfig={},

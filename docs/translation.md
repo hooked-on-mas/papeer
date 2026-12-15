@@ -1,6 +1,6 @@
 # 翻訳処理の仕様
 
-PDF を日本語に翻訳し、原文と同じレイアウトの `translated.pdf` を生成する処理の挙動と制限をまとめます。実装は `papeer/translation/`、`papeer/layout/`、`papeer/pdf/`、`papeer/core/service.py`（入口の `PaperService.translate`）と `papeer/core/translation_run.py`（1 回の翻訳の手順 `TranslationRun`）にあります。段・ページをまたぐ結合の詳細は [reading-flow.md](archive/reading-flow.md) を参照してください。
+PDF を日本語に翻訳し、原文と同じレイアウトの `translated.pdf` を生成する処理の挙動と制限をまとめます。実装は `papeer/translation/`、`papeer/layout/`、`papeer/pdf/`、`papeer/ai/service.py`（入口の `PaperService.translate`）と `papeer/ai/translation_run.py`（1 回の翻訳の手順 `TranslationRun`）にあります。段・ページをまたぐ結合の詳細は [reading-flow.md](archive/reading-flow.md) を参照してください。
 
 ## 基本の流れ
 
@@ -39,7 +39,7 @@ PDF を日本語に翻訳し、原文と同じレイアウトの `translated.pdf
 
 ### 翻訳プロンプトの共通部分
 
-訳文の品質とスタイルの指示（正確で読みやすい日本語、要約しない、数値・引用・固有名の保持、訳語の統一と辞書の訳語、英語の併記は初出の定義だけ、TeX を使わない、行末ハイフンの修復など）は `papeer/core/prompts/_translation_style.txt` にまとめ、`translation`・`translation_recovery`・`translation_fallback` の 3 つがそれぞれ `{{translation_style}}` の目印で読み込みます（送る直前に `prompts.expand` で置き換え）。先頭が `_` のファイルはプロンプトではない共通部分で、設定画面には出ず、上書きもできません。設定画面の文面には目印のまま表示されます。上書きしたプロンプトは、目印を残していれば共通部分（とその後の修正）が入り、目印のない文面（共通化より前に保存した上書きなど）はそのまま送るので、共通部分が二重に付くことはありません。
+訳文の品質とスタイルの指示（正確で読みやすい日本語、要約しない、数値・引用・固有名の保持、訳語の統一と辞書の訳語、英語の併記は初出の定義だけ、TeX を使わない、行末ハイフンの修復など）は `papeer/ai/prompts/_translation_style.txt` にまとめ、`translation`・`translation_recovery`・`translation_fallback` の 3 つがそれぞれ `{{translation_style}}` の目印で読み込みます（送る直前に `prompts.expand` で置き換え）。先頭が `_` のファイルはプロンプトではない共通部分で、設定画面には出ず、上書きもできません。設定画面の文面には目印のまま表示されます。上書きしたプロンプトは、目印を残していれば共通部分（とその後の修正）が入り、目印のない文面（共通化より前に保存した上書きなど）はそのまま送るので、共通部分が二重に付くことはありません。
 
 ## 読み順と段・ページをまたぐ本文
 
@@ -145,7 +145,7 @@ PDFで語を選んで右クリック「この訳語を一括修正…」を押�
 
 辞書の変更は、各論文で次に翻訳を実行した際、指定範囲のうち、その論文に使う辞書の該当語を含むページに反映します。影響のないページはキャッシュを再利用します。保存済みPDFを一括で書き換える処理は行いません。別画面からの変更を上書きしないよう、古い一覧を使った保存は拒否します。AIによる訳語の遵守は完全には保証されないため、重要な用語は原文と照合してください。
 
-辞書（その論文に使う辞書）の語は段落の原文から次の規則で探し、見つかった語だけを依頼に添えます（`papeer/core/terminology.py`）。添える語は `{source, target}` だけで、分野名は送りません。
+辞書（その論文に使う辞書）の語は段落の原文から次の規則で探し、見つかった語だけを依頼に添えます（`papeer/ai/terminology.py`）。添える語は `{source, target}` だけで、分野名は送りません。
 
 - 語の境目で照合します。英字・数字で始まる（終わる）語は、長い単語の一部には当たりません（RL は world・RLHF に、state は state_space に当たりません）。数字で終わる語は小数の続きにも当たりません（GPT-4 は GPT-4.5 に当たりません）。
 - 大文字・小文字は区別しません。ただし RL・MPC・GPT-4 のような全大文字の略語（大文字 2 文字以上・小文字なし）は大文字だけに当たります。
@@ -198,7 +198,7 @@ effort、依頼にだけ添える前後の文脈、依頼の形（送る項目�
 
 ## コード識別値（描画）
 
-`papeer/core/code_version.py` の `RENDER_SOURCES`（抽出・レイアウト・PDF 生成の Python ソース）から計算する SHA-256 です。翻訳の再利用には使わず、翻訳レポートの `render_version` とステータスバーの表示に使います。
+`papeer/infra/code_version.py` の `RENDER_SOURCES`（抽出・レイアウト・PDF 生成の Python ソース）から計算する SHA-256 です。翻訳の再利用には使わず、翻訳レポートの `render_version` とステータスバーの表示に使います。
 
 - `layout`・`pdf`・`translation`・`providers` のモジュールは、`RENDER_SOURCES` か `RENDER_EXCLUDED` のどちらかに必ず載せます（`tests/test_code_version.py` が検査します）。ファイルを新設・移動したときは一覧を更新してください。
 - 改行コードだけの変更は識別値に影響しません。

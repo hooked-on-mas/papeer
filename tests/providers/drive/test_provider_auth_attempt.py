@@ -8,9 +8,9 @@ from urllib.parse import parse_qs, urlencode
 from urllib.request import ProxyHandler, build_opener
 import pytest
 
-from papeer.core import cloud_drive_auth as auth
-from papeer.core.cloud_drive_config import DesktopOAuth
-from papeer.core.providers.drive.verifier import create_google_drive_provider_host
+from papeer.drive import auth
+from papeer.drive.config import DesktopOAuth
+from papeer.drive.verifier import create_google_drive_provider_host
 
 
 @pytest.fixture
@@ -162,8 +162,8 @@ def test_precancel_before_auth_creation_does_not_start_worker_or_open_browser(au
 def test_same_host_b_connect_completes_before_cancelled_a_launch_returns(authorization, monkeypatch):
     import io
     import json
-    from papeer.core.providers.drive import transport
-    from papeer.core.providers.drive.principal import google_drive_principal_digest
+    from papeer.drive import transport
+    from papeer.drive.principal import google_drive_principal_digest
     path, _opened, workers, _start, callback = authorization
     entered, release_launch, token_entered, release_token = (threading.Event() for _ in range(4))
     original = auth._token

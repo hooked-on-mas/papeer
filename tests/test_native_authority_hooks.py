@@ -7,12 +7,12 @@ from pathlib import Path
 import sqlite3
 import pytest
 
-from papeer.core.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization
-from papeer.core.bootstrap.canonical_local_grant_sqlite import provision_local_grant
-from papeer.core.edits.datasets import checkpoint_hash
-from papeer.core.edit_repository import SqliteEditRepository
+from papeer.store.bootstrap.canonical_initialization_sqlite import SqliteCanonicalInitialization
+from papeer.store.bootstrap.canonical_local_grant_sqlite import provision_local_grant
+from papeer.store.edits.datasets import checkpoint_hash
+from papeer.store.repository import SqliteEditRepository
 from sidecar import deps
-from sidecar.canonical_host import AuthorityError, NativeAuthority, canonical_storage_path
+from sidecar.host.canonical_host import AuthorityError, NativeAuthority, canonical_storage_path
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 

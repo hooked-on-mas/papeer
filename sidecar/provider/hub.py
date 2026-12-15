@@ -1,12 +1,12 @@
 """Stable host-owned entry. Constructing and preloading do not provision data."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from papeer.core.bootstrap.canonical_local_grant_sqlite import discover_local_grant
+from papeer.store.bootstrap.canonical_local_grant_sqlite import discover_local_grant
 import secrets
 import threading
 import re
 import time
-from sidecar.canonical_host import AuthorityError, _bearer
+from sidecar.host.canonical_host import AuthorityError, _bearer
 from sidecar.provider.create_service import ProviderCreateService
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.join_service import ProviderJoinService
@@ -35,7 +35,7 @@ class NativeProviderHub:
 
     def preload(self):
         self._assert_open()
-        from papeer.core.cloud_drive_auth import desktop_oauth
+        from papeer.drive.auth import desktop_oauth
         return {'configured': bool(desktop_oauth().configured)}
 
     def connect(self, authorization, attempt_id):
@@ -68,7 +68,7 @@ class NativeProviderHub:
     def status(self, authorization, attempt_id):
         with self._lock:
             self._check_attempt(authorization, attempt_id)
-            from papeer.core.cloud_drive_auth import status
+            from papeer.drive.auth import status
             return status()
 
     def cancel_connect(self, authorization, attempt_id):
@@ -97,7 +97,7 @@ class NativeProviderHub:
         operation = operations.capture_owner(authorization, lease)
         try:
             owner = operations.resolve(operation, authorization, lease)
-            from papeer.core.edits.provider.activation import upgrade_provider_metadata
+            from papeer.store.provider.activation import upgrade_provider_metadata
             with self._lock:
                 verify_fn()
                 if operations is not self._operations: raise AuthorityError('provider-attempt-invalid')
@@ -124,8 +124,8 @@ class NativeProviderHub:
             self._assert_open()
             _bearer(authorization)
             if self._auth_attempt is not None: raise AuthorityError('provider-attempt-active')
-            from papeer.core import cloud_drive_auth
-            saved_status = cloud_drive_auth.status()
+            from papeer.drive import auth
+            saved_status = auth.status()
             if saved_status.get('connecting') or not saved_status.get('connected'):
                 return None
             self._resume_epoch += 1
@@ -479,6 +479,6 @@ class NativeProviderHub:
 
 
 def create_native_provider_hub():
-    from papeer.core.providers.drive.verifier import create_google_drive_provider_host
-    from sidecar.canonical_host import authority
+    from papeer.drive.verifier import create_google_drive_provider_host
+    from sidecar.host.canonical_host import authority
     return NativeProviderHub(authority, create_google_drive_provider_host())

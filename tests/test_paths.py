@@ -1,4 +1,4 @@
-"""Where the library and this PC's files go on each platform (papeer/core/paths.py)."""
+"""Where the library and this PC's files go on each platform (papeer/infra/paths.py)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from papeer.core import paths
-from papeer.core.edit_storage import edit_storage_root
+from papeer.infra import paths
+from papeer.store.db import edit_storage_root
 
 
 @pytest.fixture

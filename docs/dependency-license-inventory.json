@@ -12367,14 +12367,14 @@
       "version": "Version 2.003;hotconv 1.1.1;makeotfexe 2.6.0",
       "license": "OFL-1.1",
       "sha256": "e5f502bb193c28829895b098498f0f9dd8f658c760b0f83656ad41c1137a8785",
-      "licenseEvidence": "papeer/core/assets/fonts/source-han-serif-LICENSE.txt"
+      "licenseEvidence": "papeer/assets/fonts/source-han-serif-LICENSE.txt"
     },
     {
       "name": "SourceHanSansJP-Bold.otf",
       "version": "Version 2.005;addfeatures 5.0.0b21",
       "license": "OFL-1.1",
       "sha256": "3a2722f94c97a53b172579a10ef8fc34b3fa8a6bb4f7947a2ec709ab647fb755",
-      "licenseEvidence": "papeer/core/assets/fonts/source-han-sans-LICENSE.txt"
+      "licenseEvidence": "papeer/assets/fonts/source-han-sans-LICENSE.txt"
     },
     {
       "name": "PDF.js CMaps copied from pdfjs-dist 6.3.289",

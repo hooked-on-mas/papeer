@@ -1,7 +1,7 @@
 """Tests only: CachedPaper.document hands out a deeply read-only view of the shared extraction.
 
 CachedPaper.document returns one value shared by every caller until document.json changes
-(papeer.core.shared_json), so no caller may change it in place. tests/conftest.py wraps the method
+(papeer.infra.shared_json), so no caller may change it in place. tests/conftest.py wraps the method
 for every test with `frozen_view`, so that such a change raises TypeError at the place it is made
 instead of silently altering what the next caller reads. Production code is not touched.
 

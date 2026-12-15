@@ -31,7 +31,7 @@ const DEV_TOKEN: &str = "dev_token";
 
 /// The WebView2 profile of a debug build's window: PAPEER_E2E_DIR (the end-to-end tests, frontend/e2e),
 /// else `webview` in PAPEER_HOME, else in PapeerDev, the folder of a sidecar run from source
-/// (papeer/core/paths.py). A debug build also leaves out the window-state plugin, so it never touches the
+/// (papeer/infra/paths.py). A debug build also leaves out the window-state plugin, so it never touches the
 /// installed app's %LOCALAPPDATA%\local.paperdesk (the profile Tauri would otherwise pick through the
 /// Windows known folders, which ignore LOCALAPPDATA) nor the window position in %APPDATA%\local.paperdesk.
 #[cfg(debug_assertions)]

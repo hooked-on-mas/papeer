@@ -4,8 +4,8 @@ Existing low-level storage tests may use this explicit purpose to test edit and
 migration semantics without claiming bearer, owner, or transaction admission.
 """
 from contextlib import contextmanager
-from papeer.core.edit_repository import initialize_edit_schema
-from papeer.core.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
+from papeer.store.repository import initialize_edit_schema
+from papeer.store.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
 
 _READ = {'read','receipt','pending','pending-records','pending-publications','intent','pending-intents','checkpoint','datasets','dataset-control','read-resource','resource-metadata','bootstrap-list','bootstrap-query','bootstrap-snapshot'}
 _WRITE = {'commit','publish','replace-intent','store-resource','initialize','install-checkpoint','install-dataset','replace-dataset-control','receive-records','acknowledge-upload','bootstrap-peer','bootstrap-prepare','bootstrap-execute','bootstrap-acknowledge'}
@@ -40,6 +40,6 @@ def core_repository(connection, scope):
     The schema is provisioned explicitly (idempotent DDL, as a restart would find it) and every
     repository transaction enters the Core harness above. This is not a host lease or owner admission.
     """
-    from papeer.core.edit_repository import SqliteEditRepository
+    from papeer.store.repository import SqliteEditRepository
     provision_for_core_test(connection)
     return SqliteEditRepository(CoreTestAuthority(connection, scope['accountId']), scope)

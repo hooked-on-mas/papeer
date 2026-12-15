@@ -1,8 +1,8 @@
 """One finite host-private replication pass using the existing SQLite repository."""
-from papeer.core.edits.datasets import snapshot_resources
-from papeer.core.edits.records import assert_edit_record
-from papeer.core.edits.resources import publication_item
-from papeer.core.edit_model import canonical_json
+from papeer.store.edits.datasets import snapshot_resources
+from papeer.store.edits.records import assert_edit_record
+from papeer.store.edits.resources import publication_item
+from papeer.store.model import canonical_json
 import hashlib
 
 

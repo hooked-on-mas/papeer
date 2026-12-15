@@ -11,7 +11,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from papeer.core.service import stored_translations
+from papeer.ai.service import stored_translations
 from papeer.pdf.pdf_engine import build_translated_pdf, translation_units
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.layout.reading_flow import join_unit_translations, unit_pages

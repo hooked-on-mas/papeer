@@ -3,8 +3,8 @@ import json
 import threading
 from uuid import uuid4
 
-from papeer.core.edits.provider.activation import mark_join_published, prepare_join, activate_prepared
-from papeer.core.edits.provider.prepare_plan import prepare_joined_provider_library
+from papeer.store.provider.activation import mark_join_published, prepare_join, activate_prepared
+from papeer.store.provider.prepare_plan import prepare_joined_provider_library
 from sidecar.provider.create_service import require_development_library
 from sidecar.provider.owner import ProviderCommitUnknown
 

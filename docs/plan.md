@@ -109,7 +109,7 @@ R05、R11、R18（アプリ内移行）、R21、R22、R26。
 - **実機確認④＝最終:** 変換後のデータで1週間普段使い
 
 ### M5. 翻訳・サマリーの再接続（PC実行、結果はiPadでも閲覧）
-旧エンジン（`papeer/core/service.py` 等）は流用し、旧 `library.sqlite3` は復活させない。AI作業キャッシュはPC側の `.Papeer-shared-app/ai-cache/<原文sha256>/` に置く。AI実行・設定はPC版専用（Webビルドへ混入させない）。
+旧エンジン（`papeer/ai/service.py` 等）は流用し、旧 `library.sqlite3` は復活させない。AI作業キャッシュはPC側の `.Papeer-shared-app/ai-cache/<原文sha256>/` に置く。AI実行・設定はPC版専用（Webビルドへ混入させない）。
 - [x] 旧データのサマリー（`article.md`＋図表画像）を移行スクリプトで新ライブラリへ入れる（所有PDFに紐づくMarkdown項目、メタデータ `papeer.summary`、画像はresource、引用は canonical 引用URIへ変換）
 - [x] AI接続設定（Codex／Claude Code／API・モデル・ログイン確認・プロンプト）をPC版に追加（読書画面の「翻訳・要約」内）
 - [x] ジョブ進捗・キャンセル表示をPC版に追加（1秒ごとの状態確認）
@@ -129,7 +129,7 @@ R05、R11、R18（アプリ内移行）、R21、R22、R26。
 - [x] Stage 1c: 旧モジュールへの import を切る
 - [x] Stage 1d: 旧モジュールの削除
 - [x] Stage 1e: README の旧機能の節を削る
-- [ ] Stage 2: コード整理（移動と改名）
+- [x] Stage 2: コード整理（移動と改名）
 - [ ] Stage 3a: Python の組み立て・読み出し・AI 登録
 - [ ] Stage 3b: CLI の作り直し
 - [ ] Stage 3c: ヘッドレスの Drive と大きなライブラリの同期

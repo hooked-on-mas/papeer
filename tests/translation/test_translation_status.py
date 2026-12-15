@@ -1,5 +1,5 @@
 """The translation state a run reports for a paper is a code, decided in one place."""
-from papeer.core.translation_status import TranslationStatus, translation_status
+from papeer.ai.translation_status import TranslationStatus, translation_status
 
 
 def test_translation_status_decides_the_stored_code():

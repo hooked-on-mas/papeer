@@ -360,7 +360,7 @@ def test_a_japanese_scan_in_an_english_paper_is_read_as_japanese(tessdata, tmp_p
 
 # ---------------------------------------------------------------- the language of a page with little text
 
-FONT = Path(__file__).parent.parent.parent / "papeer" / "core" / "assets" / "fonts" / "SourceHanSerifJP-Regular.otf"
+FONT = Path(__file__).parent.parent.parent / "papeer" / "assets" / "fonts" / "SourceHanSerifJP-Regular.otf"
 
 
 def _first_lines(name: str, lines: float) -> Image.Image:

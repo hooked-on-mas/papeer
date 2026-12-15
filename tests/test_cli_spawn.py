@@ -18,8 +18,8 @@ import time
 import pytest
 
 from papeer.cli.connect import Connector, Options
-from papeer.core import instance as discovery
-from papeer.core.instance import LibraryLock
+from papeer.infra import instance as discovery
+from papeer.infra.instance import LibraryLock
 
 from _isolation import point_pc_folders
 

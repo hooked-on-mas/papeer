@@ -3,11 +3,11 @@ import json
 import threading
 import time
 
-from papeer.core import paths
-from papeer.core.edits.provider.activation import (acknowledge, activate_prepared, assert_provider_schema, mark_create_published,
-                                                   prepare_create, query_prepared, recoveries)
-from papeer.core.edits.provider.prepare_plan import prepare_new_provider_library
-from sidecar.canonical_host import AuthorityError
+from papeer.infra import paths
+from papeer.store.provider.activation import (acknowledge, activate_prepared, assert_provider_schema, mark_create_published,
+                                              prepare_create, query_prepared, recoveries)
+from papeer.store.provider.prepare_plan import prepare_new_provider_library
+from sidecar.host.canonical_host import AuthorityError
 from sidecar.errors import log
 from sidecar.provider.publication import publish_retained_create
 from sidecar.provider.owner import ProviderCommitUnknown

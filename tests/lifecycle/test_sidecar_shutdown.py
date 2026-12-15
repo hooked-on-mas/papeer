@@ -15,7 +15,7 @@ from unittest.mock import Mock
 from fastapi.testclient import TestClient
 import pytest
 
-from papeer.providers import check_cancel
+from papeer.ai.backends import check_cancel
 from sidecar import deps
 from sidecar.app import app
 from sidecar.lifecycle import instance

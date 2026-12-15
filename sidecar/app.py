@@ -17,14 +17,14 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from papeer import __version__
-from papeer.core.errors import AppError
-from papeer.core.paths import app_env
+from papeer.infra.errors import AppError
+from papeer.infra.paths import app_env
 from sidecar import deps
 from sidecar.lifecycle import instance
 from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
-from sidecar.routes import ai, canonical_bootstrap, edits, provider_owner, settings, system
-from sidecar.canonical_host import AuthorityError
+from sidecar.routes import ai, bootstrap, edits, provider_owner, settings, system
+from sidecar.host.canonical_host import AuthorityError
 from sidecar.edit_schema import add_edit_schemas
 
 
@@ -122,7 +122,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (edits, canonical_bootstrap, provider_owner, system, settings, ai):
+for module in (edits, bootstrap, provider_owner, system, settings, ai):
     app.include_router(module.router)
 app.include_router(system.public)
 

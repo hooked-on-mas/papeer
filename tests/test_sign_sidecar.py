@@ -38,7 +38,7 @@ def test_every_mach_o_file_is_found_and_the_launcher_comes_last(tmp_path):
 
 
 def test_the_launchers_are_the_ones_the_build_places():
-    from papeer.core.code_version import LAUNCHERS
+    from papeer.infra.code_version import LAUNCHERS
 
     assert sign_sidecar.LAUNCHERS == tuple(path.name.removesuffix(".exe") for path in LAUNCHERS)
 

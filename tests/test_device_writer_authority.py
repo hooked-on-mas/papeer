@@ -7,9 +7,11 @@ import threading
 
 import pytest
 
-from papeer.core import cloud_drive_auth, config, device_authority as device
-from papeer.core import file_lock, paths
-from papeer.core.instance import LibraryLock
+from papeer.drive import auth
+from papeer.ai import settings
+from papeer.infra import device_authority as device
+from papeer.infra import file_lock, paths
+from papeer.infra.instance import LibraryLock
 
 
 @pytest.fixture
@@ -44,10 +46,10 @@ def test_nested_writer_uses_one_handle_and_exception_releases_actual_os_lock(mon
 def test_retained_device_authority_refuses_actual_cross_library_global_mutators(library, monkeypatch, mutation):
     other = library.with_name('library-B')
     other.mkdir()
-    monkeypatch.setattr(cloud_drive_auth, '_protect', lambda body, **_kwargs: body)
+    monkeypatch.setattr(auth, '_protect', lambda body, **_kwargs: body)
     action = {
-        'settings': lambda: config.Settings().save(other),
-        'credentials': lambda: cloud_drive_auth._save({'access_token': 'synthetic-never-log'}),
+        'settings': lambda: settings.Settings().save(other),
+        'credentials': lambda: auth._save({'access_token': 'synthetic-never-log'}),
     }[mutation]
     lease = device.reserve_maintenance()
     try:
@@ -70,19 +72,19 @@ def test_settings_load_defers_guarded_migration_while_busy_and_remains_readonly(
     before = path.read_bytes()
     lease = device.reserve_maintenance()
     try:
-        loaded = config.Settings.load(library)
+        loaded = settings.Settings.load(library)
         assert loaded.options('codex') == {'cli_path': 'synthetic-never-executed'}
         assert path.read_bytes() == before
-        assert not config.device_settings_path().exists()
+        assert not settings.device_settings_path().exists()
     finally:
         lease.release()
-    config.Settings.load(library)
-    assert json.loads(config.device_settings_path().read_text('utf8'))['migrated'] is True
+    settings.Settings.load(library)
+    assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
     assert 'cli_path' not in json.loads(path.read_text('utf8'))['provider_options'].get('codex', {})
-    after = {file: file.read_bytes() for file in (path, config.device_settings_path())}
+    after = {file: file.read_bytes() for file in (path, settings.device_settings_path())}
     lease = device.reserve_maintenance()
     try:
-        assert isinstance(config.Settings.load(library), config.Settings)
+        assert isinstance(settings.Settings.load(library), settings.Settings)
         assert all(file.read_bytes() == body for file, body in after.items())
     finally:
         lease.release()
@@ -127,11 +129,11 @@ def test_retained_handle_has_no_dead_capture_thread_rlock_ownership():
 
 
 def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_generation(library, monkeypatch):
-    monkeypatch.setattr(cloud_drive_auth, '_protect', lambda body, **_kwargs: body)
-    monkeypatch.setattr(cloud_drive_auth, '_attempt', None)
-    cloud_drive_auth._changing.clear()
-    cloud_drive_auth._save({'access_token': 'synthetic-old', 'refresh_token': 'synthetic-refresh',
-                           'client_id': 'synthetic-client', 'expires_at': 0})
+    monkeypatch.setattr(auth, '_protect', lambda body, **_kwargs: body)
+    monkeypatch.setattr(auth, '_attempt', None)
+    auth._changing.clear()
+    auth._save({'access_token': 'synthetic-old', 'refresh_token': 'synthetic-refresh',
+               'client_id': 'synthetic-client', 'expires_at': 0})
     reached = []
 
     def renew(_values):
@@ -139,14 +141,14 @@ def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_gener
             device.assert_writer()
         # A genuine other-thread global settings write must complete while the
         # synthetic remote response is being obtained; no global lease over HTTP.
-        worker = threading.Thread(target=lambda: (config.Settings().save(library), reached.append(True)))
+        worker = threading.Thread(target=lambda: (settings.Settings().save(library), reached.append(True)))
         worker.start(); worker.join(2)
         assert not worker.is_alive() and reached == [True]
         return {'access_token': 'synthetic-new', 'expires_at': 10**12}
 
-    monkeypatch.setattr(cloud_drive_auth, '_token', renew)
-    assert cloud_drive_auth.capture_provider_access_token(cloud_drive_auth.generation()) == 'synthetic-new'
-    assert json.loads(cloud_drive_auth._path().read_bytes())['access_token'] == 'synthetic-new'
+    monkeypatch.setattr(auth, '_token', renew)
+    assert auth.capture_provider_access_token(auth.generation()) == 'synthetic-new'
+    assert json.loads(auth._path().read_bytes())['access_token'] == 'synthetic-new'
 
 
 def test_unavailable_os_lock_never_falls_back_to_unlocked_write(library, monkeypatch):
@@ -155,35 +157,35 @@ def test_unavailable_os_lock_never_falls_back_to_unlocked_write(library, monkeyp
 
     monkeypatch.setattr(file_lock, 'try_lock', unavailable)
     with pytest.raises(OSError, match='synthetic-filesystem-lock-unavailable'):
-        config.Settings().save(library)
-    assert not config.device_settings_path().exists()
+        settings.Settings().save(library)
+    assert not settings.device_settings_path().exists()
     assert not (library / 'settings.json').exists()
 
 
 _CHILD_SETUP = r'''
 import importlib.util, pathlib, sys
 root, candidate = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-for name in ('papeer.core.device_authority', 'papeer.core.config'):
+for name in ('papeer.infra.device_authority', 'papeer.ai.settings'):
     source = candidate / (name.replace('.', '/') + '.py')
     spec = importlib.util.spec_from_file_location(name, source)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-device, config = sys.modules['papeer.core.device_authority'], sys.modules['papeer.core.config']
+device, settings = sys.modules['papeer.infra.device_authority'], sys.modules['papeer.ai.settings']
 '''
 
 _CHILD = _CHILD_SETUP + r'''
 print('ready', flush=True)
 try:
     with device.writer(timeout=.15):
-        config.Settings().save(root)
+        settings.Settings().save(root)
 except device.DeviceWriterBusy:
     print('blocked', flush=True)
 else:
     raise AssertionError('writer bypassed retained OS lock')
 assert sys.stdin.readline().strip() == 'retry-after-release'
 with device.writer(timeout=2):
-    config.Settings().save(root)
+    settings.Settings().save(root)
 print('saved-after-release', flush=True)
 '''
 
@@ -200,14 +202,14 @@ def test_actual_second_process_cannot_save_while_retained_capture_then_retries_a
         assert process.stdout is not None and process.stdin is not None
         assert process.stdout.readline().strip() == 'ready'
         assert process.stdout.readline().strip() == 'blocked'
-        assert not config.device_settings_path().exists()
+        assert not settings.device_settings_path().exists()
         assert not (library / 'settings.json').exists()
         lease.release()
         process.stdin.write('retry-after-release\n'); process.stdin.flush()
         output, error = process.communicate(timeout=5)
         assert process.returncode == 0, error
         assert output.strip() == 'saved-after-release'
-        assert json.loads(config.device_settings_path().read_text('utf8'))['migrated'] is True
+        assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
         assert (library / 'settings.json').exists()
     finally:
         lease.release()
@@ -222,7 +224,7 @@ def test_actual_second_process_cannot_save_while_retained_capture_then_retries_a
 def test_capture_times_out_behind_real_existing_writer_then_acquires_after_owned_release(library):
     holder = _CHILD_SETUP + r'''
 with device.writer(timeout=2):
-    config.Settings().save(root)
+    settings.Settings().save(root)
     print('writer-held', flush=True)
     assert sys.stdin.readline().strip() == 'finish-write'
 print('writer-released', flush=True)
@@ -233,10 +235,10 @@ print('writer-released', flush=True)
     try:
         assert process.stdout is not None and process.stdin is not None
         assert process.stdout.readline().strip() == 'writer-held'
-        before = config.device_settings_path().read_bytes()
+        before = settings.device_settings_path().read_bytes()
         with pytest.raises(device.DeviceWriterBusy):
             device.reserve_maintenance(timeout=.15)
-        assert config.device_settings_path().read_bytes() == before
+        assert settings.device_settings_path().read_bytes() == before
         process.stdin.write('finish-write\n'); process.stdin.flush()
         output, error = process.communicate(timeout=5)
         assert process.returncode == 0, error
@@ -245,8 +247,8 @@ print('writer-released', flush=True)
         try:
             lease.assert_current()
             with pytest.raises(device.DeviceWriterBusy):
-                config.Settings().save(library)
-            assert config.device_settings_path().read_bytes() == before
+                settings.Settings().save(library)
+            assert settings.device_settings_path().read_bytes() == before
         finally:
             lease.release()
     finally:
@@ -258,12 +260,12 @@ print('writer-released', flush=True)
 
 @pytest.mark.parametrize('raw', ['{"migrated":true,"provider_options":{}}', '{broken JSON'])
 def test_pure_device_reads_never_request_a_writer_lease(library, monkeypatch, raw):
-    path = config.device_settings_path()
+    path = settings.device_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True); path.write_text(raw, 'utf8')
     def forbidden(*_args, **_kwargs):
         raise AssertionError('pure device read requested a writer lease')
-    monkeypatch.setattr(config, 'writer', forbidden)
-    assert isinstance(config.Settings.load(library), config.Settings)
+    monkeypatch.setattr(settings, 'writer', forbidden)
+    assert isinstance(settings.Settings.load(library), settings.Settings)
     assert path.read_text('utf8') == raw
     assert not (paths.device_directory() / device.LOCK_NAME).exists()
 
@@ -272,7 +274,7 @@ def test_guarded_migration_body_error_is_not_reclassified_as_unavailable_lease(l
     source = library / 'settings.json'
     raw = '{"provider_options":{"codex":{"cli_path":"synthetic-late-write"}}}'
     source.write_text(raw, 'utf8')
-    original = config.atomic_write_json
+    original = settings.atomic_write_json
     writes = []
     def write(path, value):
         device.assert_writer()
@@ -280,14 +282,14 @@ def test_guarded_migration_body_error_is_not_reclassified_as_unavailable_lease(l
         if path == source:
             raise OSError('synthetic-library-cleanup-failure-after-device-write')
         return original(path, value)
-    monkeypatch.setattr(config, 'atomic_write_json', write)
+    monkeypatch.setattr(settings, 'atomic_write_json', write)
     with pytest.raises(OSError, match='synthetic-library-cleanup-failure-after-device-write'):
-        config.Settings.load(library)
+        settings.Settings.load(library)
     # Existing migration is not one transaction: device publication succeeded,
     # cleanup failed. Preserve both facts rather than pretend this was a pure
     # read/failed lease entry or silently report completion.
-    assert writes == [config.device_settings_path(), source]
-    assert json.loads(config.device_settings_path().read_text('utf8'))['migrated'] is True
+    assert writes == [settings.device_settings_path(), source]
+    assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
     assert source.read_text('utf8') == raw
     with device.writer(timeout=0):
         device.assert_writer()

@@ -15,13 +15,13 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from native_core_test_authority import core_repository, provision_for_core_test
-from papeer.core.bootstrap.canonical_local_grant_sqlite import provision_local_grant
-from papeer.core.edits.datasets import checkpoint_hash
-from papeer.core.edit_model import canonical_json
-from papeer.core import paths
+from papeer.store.bootstrap.canonical_local_grant_sqlite import provision_local_grant
+from papeer.store.edits.datasets import checkpoint_hash
+from papeer.store.model import canonical_json
+from papeer.infra import paths
 from sidecar import deps
 from sidecar.app import app
-from sidecar.canonical_host import authority
+from sidecar.host.canonical_host import authority
 
 F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').read_text(encoding='utf8'))
 TOKEN = 'native-owner-api-token'

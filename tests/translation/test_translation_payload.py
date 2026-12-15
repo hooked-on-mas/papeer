@@ -7,16 +7,16 @@ import threading
 
 import pymupdf as fitz
 
-from papeer.core import prompts
-from papeer.core.config import Settings
-from papeer.core.fileio import atomic_write_json
-from papeer.core.paths import PaperFiles
-from papeer.core.service import PaperService, stored_translations
-from papeer.core.terminology import apply_glossary, save_global_glossary
+from papeer.ai import prompts
+from papeer.ai.settings import Settings
+from papeer.infra.fileio import atomic_write_json
+from papeer.infra.paths import PaperFiles
+from papeer.ai.service import PaperService, stored_translations
+from papeer.ai.terminology import apply_glossary, save_global_glossary
 from papeer.layout.math_layout import MATH_TOKEN
 from papeer.layout.reading_flow import unit_pages
 from papeer.pdf.pdf_engine import batches, translation_units
-from papeer.providers.common import wrap_document_prompt
+from papeer.ai.backends.common import wrap_document_prompt
 from papeer.translation.translation import (MAX_BLOCK_RETRIES, TranslationKey, page_fingerprint, shared_translations,
                                              standalone_source)
 from papeer.translation.translation_context import contextual_units, request_payload, request_text
@@ -259,7 +259,7 @@ def test_cli_prompt_holds_json_data_once():
 
 
 def test_a_domain_is_not_sent_with_the_terms():
-    from papeer.core.terminology import _filtered
+    from papeer.ai.terminology import _filtered
     terms = _filtered([{"source": "alpha", "target": "アルファ", "domain": "数学"}], None)
     units = [{"id": "u", "text": "alpha here"}]
     apply_glossary(units, terms)

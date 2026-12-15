@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from papeer.core.edit_model import apply_batch, assert_snapshot
+from papeer.store.model import apply_batch, assert_snapshot
 from native_core_test_authority import core_repository
 
 
