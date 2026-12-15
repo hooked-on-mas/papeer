@@ -36,7 +36,7 @@ def test_two_isolated_native_owners_exchange_real_sqlite_edits_through_fake_goog
     put('manifest', {'kind': 'dataset-manifest', 'manifest': plan['publication']['manifest']})
     put('checkpoint', {'kind': 'repository-checkpoint', 'checkpoint': plan['publication']['checkpoint']})
     auth, first_lease, first_registry = first_owner._authorization, first_owner._lease_id, first_owner._registry
-    first_path = os.environ['PAPEER_DATA_DIR']
+    first_path = os.environ['PAPEER_HOME']
 
     def join(registry, lease, request):
         operations = ProviderOperations(registry, host); token = operations.capture_owner(auth, lease)
@@ -63,13 +63,13 @@ def test_two_isolated_native_owners_exchange_real_sqlite_edits_through_fake_goog
     first_create, first_repo, first_sync = join(first_registry, first_lease, '00000000-0000-0000-0000-000000001125')
     first_batch = add_folder(first_repo, 'first'); first_sync.flush()
     assert first_repo.receipt(first_batch['id'])['upload'] == 'accepted'
-    second_path = tmp_path / 'second-owner'; monkeypatch.setenv('PAPEER_DATA_DIR', str(second_path))
+    second_path = tmp_path / 'second-owner'; monkeypatch.setenv('PAPEER_HOME', str(second_path))
     second_registry = NativeAuthority(); second_lease = second_registry.provision(auth)
     second_create, second_repo, second_sync = join(second_registry, second_lease, '00000000-0000-0000-0000-000000001126')
     second_sync.flush(); assert names(second_repo) == {'first'}
     second_batch = add_folder(second_repo, 'second'); second_sync.flush()
     assert second_repo.receipt(second_batch['id'])['upload'] == 'accepted'
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(first_path)); first_sync.flush()
+    monkeypatch.setenv('PAPEER_HOME', str(first_path)); first_sync.flush()
     assert names(first_repo) == {'first', 'second'}
     first_create.close()
     restarted = NativeAuthority(); restarted_lease = restarted.issue(auth)
@@ -79,7 +79,7 @@ def test_two_isolated_native_owners_exchange_real_sqlite_edits_through_fake_goog
     reopened_proof = restarted.inspect_handle(auth, restarted_lease, reopened['handleId'])
     reopened_repo = SqliteEditRepository(restarted.bind_repository(auth, restarted_lease, reopened_proof['admissionId']), reopened_proof['scope'])
     assert names(reopened_repo) == {'first', 'second'} and reopened_repo.receipt(first_batch['id'])['upload'] == 'accepted'
-    restarted_create.close(); monkeypatch.setenv('PAPEER_DATA_DIR', str(second_path)); second_create.close()
+    restarted_create.close(); monkeypatch.setenv('PAPEER_HOME', str(second_path)); second_create.close()
 
 
 def test_local_sqlite_commit_does_not_wait_for_held_provider_http(context, monkeypatch):  # noqa: F811 - pytest fixture injection

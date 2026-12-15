@@ -197,15 +197,11 @@ def main() -> None:
     # with instance.EXIT_LIBRARY_IN_USE.
     who = instance.launcher()
     while True:
-        root = deps.get_data_dir()
+        root = deps.get_library_dir()
         instance.claim_library(root, who)
-        # A concurrent launch may have moved the library while this one waited for its lock.
-        if deps.get_data_dir() != root:
+        if deps.get_library_dir() != root:
             instance.release()
             continue
-        # A saved pending location is legacy/device input, even if this source is
-        # empty. Do not copy SQL, recover or rewrite that setting before P6 admits
-        # both source and destination. Keep the current root locked and unchanged.
         break
     sock = bind_socket(int(app_env("PORT") or str(DEFAULT_PORT)))
     port = sock.getsockname()[1]

@@ -83,7 +83,7 @@ def verify(db: sqlite3.Connection) -> dict[str, Any]:
             files.verify(sha, byte_length)
         except ResourceFileMissing:
             missing.append({"table": "edit_resources", "scope": scope, "id": res_id, "sha256": sha, "byteLength": byte_length})
-        except ResourceFileCorrupt:
+        except (ResourceFileCorrupt, ValueError):
             corrupt.append({"table": "edit_resources", "scope": scope, "id": res_id, "sha256": sha, "byteLength": byte_length})
 
     if _table_exists(db, "canonical_provider_resource_bytes"):
@@ -98,7 +98,7 @@ def verify(db: sqlite3.Connection) -> dict[str, Any]:
             except ResourceFileMissing:
                 missing.append({"table": "canonical_provider_resource_bytes", "owner": owner, "requestId": request_id,
                                 "id": res_id, "sha256": sha})
-            except ResourceFileCorrupt:
+            except (ResourceFileCorrupt, ValueError):
                 corrupt.append({"table": "canonical_provider_resource_bytes", "owner": owner, "requestId": request_id,
                                 "id": res_id, "sha256": sha})
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 import threading
 import pymupdf as fitz
-from papeer.ai.settings import Settings, data_directory
+from papeer.ai.settings import Settings
 from papeer.pdf.pdf_engine import extract_pdf, translation_units, batches, build_translated_pdf, bilingual_pdf
 from papeer.infra.fileio import atomic_write_json
 from papeer.ai.backends import create_provider
@@ -22,7 +22,7 @@ def review(papers: Path, output: Path, seed: int, count: int, cases: list[str], 
         raise ValueError('Output must be separate from the paper library.')
     output.mkdir(parents=True, exist_ok=False)
     if settings is None:
-        settings = Settings.load(data_directory())
+        settings = Settings.load()
     cancel = threading.Event()
     provider = create_provider(settings, cancel)
     sources = {}

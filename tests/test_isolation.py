@@ -10,7 +10,7 @@ import pytest
 
 from _isolation import REAL_LIBRARY, RealDataAccessError, is_under, path_forms, take_violations
 from papeer.ai.settings import device_settings_path
-from papeer.infra.paths import data_directory, device_directory
+from papeer.infra.paths import device_directory, library_directory
 
 # Below the real library but never existing: if the guard ever broke, these calls stop at
 # FileNotFoundError (or sqlite's "unable to open") instead of changing real data.
@@ -18,14 +18,14 @@ PROBE = REAL_LIBRARY / "__papeer_guard_probe__"
 
 
 def test_data_folders_point_at_the_test_folder(isolated_app_data):
-    assert data_directory() == (isolated_app_data / "Papeer").resolve()
+    assert library_directory() == (isolated_app_data / "library").resolve()
     assert device_directory().is_relative_to(isolated_app_data)
     assert device_settings_path().is_relative_to(isolated_app_data)
-    assert not data_directory().is_relative_to(REAL_LIBRARY)
+    assert not library_directory().is_relative_to(REAL_LIBRARY)
 
 
 def test_each_test_gets_a_fresh_data_folder(isolated_app_data):
-    assert not (isolated_app_data / "Papeer").exists()
+    assert not (isolated_app_data / "library").exists()
 
 
 @pytest.mark.parametrize("touch", [
@@ -91,7 +91,6 @@ def test_clean():
     pass
 """)
     monkeypatch.setenv("LOCALAPPDATA", str(fake_real))
-    monkeypatch.delenv("PAPEER_DATA_DIR")
     monkeypatch.delenv("PAPEER_HOME")
     monkeypatch.setenv("PYTHONUTF8", "1")  # the Japanese messages come back through a pipe
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")

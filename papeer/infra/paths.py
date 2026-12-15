@@ -1,11 +1,10 @@
-"""Where the library keeps its files: the data directory and each paper's folder.
+"""Where the library keeps its files: the home directory and each paper's ai-work folder.
 
-Code that needs a paper's file asks PaperFiles for it instead of spelling the name,
+Code that needs a paper's AI work files asks PaperFiles for it instead of spelling the name,
 so the on-disk layout is written down once.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,27 +19,19 @@ def app_env(name: str, default: str | None = None) -> str | None:
     return os.environ.get(f"PAPEER_{name}", os.environ.get(f"PAPERDESK_{name}", default))
 
 
-# Where Papeer keeps its files. The installed (frozen) app uses the platform's places:
+# Where Papeer keeps its files. Everything lives under one home folder (`PAPEER_HOME`):
 #
-#   Windows: library %LOCALAPPDATA%\Papeer; this PC's files %LOCALAPPDATA%\PapeerSync (caches and logs in it too).
-#   macOS:   library ~/Library/Application Support/Papeer; this PC's files ~/Library/Application Support/PapeerSync;
-#            caches ~/Library/Caches/Papeer; logs ~/Library/Logs/Papeer.
-#   Linux:   library $XDG_DATA_HOME/papeer (~/.local/share/papeer); this PC's files $XDG_STATE_HOME/papeer
-#            (~/.local/state/papeer, logs in it too); caches $XDG_CACHE_HOME/papeer (~/.cache/papeer).
+#   library/  library.sqlite3 and resources/<2 hex>/<sha256>
+#   device/   this PC's files (settings.json, google-drive-credentials.dpapi, prompts/, instances/)
+#   ai-work/  per-paper AI working folders (<sha256>/)
+#   cache/    rebuilt caches (converted fonts, text extraction cache)
+#   logs/     sidecar.log
 #
-# This PC's folder holds more than state that can be rebuilt: the folder-sync state (without it the next sync
-# cannot tell a change from a conflict), this PC's history of the library (local_history: a safety net), the CLI
-# paths and the downloaded OCR data. So on macOS it stays in Application Support (kept by Time Machine, never
-# cleared as a cache), and only the converted fonts, which are rebuilt from the bundled ones, go to Caches. On
-# Linux the XDG state folder is meant for exactly such files (this machine's, persistent, not worth syncing).
-# The files keyed by the library's path (sync_state_path and the others below) stay in one folder, so they
-# can be told apart and moved together when the library moves.
-#
-# PAPEER_HOME names one folder that holds all of these instead, laid out as on Windows (Papeer, PapeerSync with
-# the caches and logs in it, and the library's siblings). A run from source (development, tests) without it uses
-# PapeerDev in the platform's data folder (%LOCALAPPDATA%\PapeerDev), so that development never touches the
-# installed app's data, Google sign-in, locks or logs. A debug build of the window keeps its WebView2 profile
-# there too (frontend/src-tauri/src/lib.rs).
+# Defaults when PAPEER_HOME is unset:
+#   - Built (frozen) app: %LOCALAPPDATA%\PapeerData (Windows), ~/Library/Application Support/PapeerData (macOS),
+#     $XDG_DATA_HOME/papeer (Linux).
+#   - Running from source: PapeerDev in the platform's data base folder (%LOCALAPPDATA%\PapeerDev), so
+#     development never touches the installed app's data, Google sign-in, locks or logs.
 
 
 def _platform() -> str:
@@ -72,92 +63,66 @@ def _platform_data_base() -> Path:
     return _application_support() if platform == "macos" else _xdg("XDG_DATA_HOME", ".local/share")
 
 
-def home_directory() -> Path | None:
-    """The folder that holds all of Papeer's folders (see above), or None for the platform's places."""
+def _production_home() -> Path:
+    """Default home folder of the installed (frozen) app on this platform."""
+    platform = _platform()
+    if platform == "linux":
+        return _xdg("XDG_DATA_HOME", ".local/share") / "papeer"
+    return _platform_data_base() / "PapeerData"
+
+
+def home_directory() -> Path:
+    """The root folder that holds library/, device/, ai-work/, cache/, and logs/."""
     value = os.environ.get("PAPEER_HOME")
     if value:
         return Path(value).expanduser().absolute()
-    return None if getattr(sys, "frozen", False) else _platform_data_base() / "PapeerDev"
+    if getattr(sys, "frozen", False):
+        return _production_home()
+    return _platform_data_base() / "PapeerDev"
 
 
 def development_mode() -> bool:
     """A run from source, or a PAPEER_HOME other than the installed app's own."""
-    return not getattr(sys, "frozen", False) or home_directory() not in (None, _platform_data_base())
+    return not getattr(sys, "frozen", False) or home_directory() != _production_home()
 
 
-def default_data_directory() -> Path:
-    """The library's folder when PAPEER_DATA_DIR names none (see above)."""
-    home = home_directory()
-    if home is not None:
-        return home / "Papeer"
-    platform = _platform()
-    if platform == "windows":
-        return _local_appdata() / "Papeer"
-    if platform == "macos":
-        return _application_support() / "Papeer"
-    return _xdg("XDG_DATA_HOME", ".local/share") / "papeer"
+def library_directory() -> Path:
+    """The library folder (`library.sqlite3`, `resources/`, `tmp/`)."""
+    return home_directory() / "library"
 
 
-def _data_directory_selection() -> tuple[Path, bool]:
-    # The folder earlier versions used while Papeer was called PaperDesk (%LOCALAPPDATA%\PaperDesk) is no longer
-    # read: a library there is expected to have been moved here.
-    override = app_env("DATA_DIR")
-    if override:
-        return Path(override).expanduser().absolute(), True
-    location = storage_location_settings()
-    if location.get("path"):
-        return Path(location["path"]), False
-    return default_data_directory(), False
-
-
-def selected_data_directory() -> Path:
-    """Selected spelling before resolving links; canonical admission must inspect it."""
-    return _data_directory_selection()[0]
-
-
-def data_directory() -> Path:
-    selected, override = _data_directory_selection()
-    # Keep the legacy caller contract: environment overrides are resolved.
-    return selected.resolve() if override else selected
-
-
-def _parse_storage_location_settings(content: str) -> dict[str, Any]:
-    value = json.loads(content)
-    if not isinstance(value, dict) or not isinstance(value.get("path"), str) or not Path(value["path"]).is_absolute():
-        raise ValueError("保存先の設定を読み込めません。storage-location.json を確認してください。")
-    pending = value.get("pending")
-    if pending is not None and (not isinstance(pending, dict) or any(
-        not isinstance(pending.get(key), str) or not Path(pending[key]).is_absolute() for key in ("source", "destination")
-    )):
-        raise ValueError("保存先の変更予約を読み込めません。storage-location.json を確認してください。")
-    if "history_key" in value and (not isinstance(value["history_key"], str) or not re.fullmatch(r"[a-f0-9]{64}", value["history_key"])):
-        raise ValueError("保存先の履歴の設定を読み込めません。storage-location.json を確認してください。")
-    return value
-
-
-def storage_location_settings() -> dict[str, Any]:
-    """This PC's library location; an unreadable setting must never silently open an empty library."""
-    path = device_directory() / "storage-location.json"
-    if not path.exists():
-        return {}
-    # This small device setting is never allowed to consume an unbounded body.
-    with path.open("rb") as stream:
-        content = stream.read(65_537)
-    if len(content) > 65_536:
-        raise ValueError("保存先の設定が大きすぎます。storage-location.json を確認してください。")
-    return _parse_storage_location_settings(content.decode("utf-8"))
+def database_path() -> Path:
+    """The SQLite database file of this PAPEER_HOME."""
+    return library_directory() / "library.sqlite3"
 
 
 def device_directory() -> Path:
-    """Files that belong to this PC rather than to the library: never backed up or synced.
+    """Files that belong to this PC rather than to the library: never backed up or synced."""
+    return home_directory() / "device"
 
-    Holds the folder-sync state, this PC's history and the connection options that name a program or
-    server on this PC (config.DEVICE_OPTION_KEYS). It stays in the platform's place or PAPEER_HOME (see
-    above) even when PAPEER_DATA_DIR moves the library elsewhere.
-    """
-    home = home_directory()
-    if home is not None:
-        return home / "PapeerSync"
+
+def ai_work_directory() -> Path:
+    """Per-paper AI work folders (`<sha256>/`), rebuilt or resumed per source PDF."""
+    return home_directory() / "ai-work"
+
+
+def cache_directory() -> Path:
+    """Rebuilt local caches (converted fonts, extracted text)."""
+    return home_directory() / "cache"
+
+
+def log_directory() -> Path:
+    """Sidecar log directory (`sidecar.log`)."""
+    return home_directory() / "logs"
+
+
+def _legacy_data_root() -> Path:
+    if _platform() == "linux":
+        return _xdg("XDG_DATA_HOME", ".local/share") / "papeer"
+    return _platform_data_base() / "Papeer"
+
+
+def _legacy_device_root() -> Path:
     platform = _platform()
     if platform == "windows":
         return _local_appdata() / "PapeerSync"
@@ -166,65 +131,31 @@ def device_directory() -> Path:
     return _xdg("XDG_STATE_HOME", ".local/state") / "papeer"
 
 
-def cache_directory() -> Path:
-    """This PC's files that are rebuilt when missing (the converted fonts): the platform's cache folder,
-    which a system or the user may clear; on Windows and under PAPEER_HOME, the device folder."""
-    platform = _platform()
-    if platform == "windows" or home_directory() is not None:
-        return device_directory()
-    if platform == "macos":
-        return Path.home() / "Library" / "Caches" / "Papeer"
-    return _xdg("XDG_CACHE_HOME", ".cache") / "papeer"
-
-
-def log_directory() -> Path:
-    """The sidecar's log (sidecar/errors.log_to_file): this PC's, like the rest of device_directory()
-    (~/Library/Logs/Papeer on macOS, where Console shows it)."""
-    if _platform() == "macos" and home_directory() is None:
-        return Path.home() / "Library" / "Logs" / "Papeer"
-    return device_directory() / "logs"
-
-
-def library_key(root: Path) -> str:
-    """The name this PC's files for the library at `root` go by in device_directory() (a digest of its path)."""
-    return hashlib.sha256(str(root.resolve()).encode()).hexdigest()
-
-
-def sync_state_path(root: Path) -> Path:
-    """This PC's folder-sync state for the library at `root` (see drive_sync)."""
-    return device_directory() / (library_key(root) + ".json")
-
-
-def fingerprint_cache_path(root: Path) -> Path:
-    """The file digests this PC remembers for the library at `root` (see drive_sync.fingerprint)."""
-    return device_directory() / (library_key(root) + ".fingerprint.json")
-
-
-def sync_blobs_path(root: Path) -> Path:
-    """When this PC first saw each blob of the sync folder of the library at `root` (see sync_store's clean-up)."""
-    return device_directory() / (hashlib.sha256(str(root.resolve()).encode()).hexdigest() + ".sync-blobs.json")
-
-
-def history_directory(root: Path) -> Path:
-    """This PC's history of the library at `root`: the states folder sync settled on (see local_history)."""
-    saved = storage_location_settings()
-    key = saved.get("history_key", "") if saved.get("path") == str(root.resolve()) else ""
-    return device_directory() / "history" / (key if re.fullmatch(r"[a-f0-9]{64}", key) else library_key(root))
-
-
-def review_cache_path(root: Path) -> Path:
-    """The pages needing translation this PC has worked out for the library at `root` (see translation_review)."""
-    return device_directory() / (library_key(root) + ".review-pages.json")
-
-
-def opened_papers_path(root: Path) -> Path:
-    """When each paper of the library at `root` was last opened on this PC (see opened_papers)."""
-    return device_directory() / (library_key(root) + ".opened.json")
-
-
-def search_index_path(root: Path) -> Path:
-    """This PC's full-text index of the library at `root` (see search_index)."""
-    return device_directory() / (library_key(root) + ".search.sqlite3")
+def unmigrated_legacy_exists() -> bool:
+    """True if legacy `.Papeer-shared-app/content.sqlite3` exists in the default or storage-location path."""
+    candidates: list[Path] = [_legacy_data_root()]
+    location = _legacy_device_root() / "storage-location.json"
+    try:
+        if location.is_file():
+            with location.open("rb") as stream:
+                raw = stream.read(65_537)
+            if len(raw) <= 65_536:
+                parsed = json.loads(raw.decode("utf-8"))
+                if isinstance(parsed, dict) and isinstance(parsed.get("path"), str) and Path(parsed["path"]).is_absolute():
+                    candidates.append(Path(parsed["path"]))
+    except (OSError, ValueError, TypeError):
+        pass
+    for root in candidates:
+        try:
+            source = root.resolve()
+            if not source.name:
+                continue
+            legacy_db = source.with_name("." + source.name + "-shared-app") / "content.sqlite3"
+            if legacy_db.is_file():
+                return True
+        except OSError:
+            continue
+    return False
 
 
 

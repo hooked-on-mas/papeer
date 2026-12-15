@@ -299,7 +299,7 @@ def test_instance_answers_who_this_sidecar_is(client, root):
 def test_instance_without_a_discovery_file_still_answers(client):
     answer = client.get("/api/instance", headers=AUTH).json()
     assert answer["pid"] == os.getpid() and answer["port"] is None
-    assert answer["data_dir"] == str(deps.get_data_dir())
+    assert answer["data_dir"] == str(deps.get_library_dir())
 
 
 def test_exit_process_withdraws_the_discovery_file_before_the_exit(root, monkeypatch):
@@ -493,8 +493,7 @@ def sidecar_environment(tmp_path: Path, monkeypatch, **extra: str) -> dict[str, 
            if not name.upper().startswith(("PAPEER_", "PAPERDESK_", "VIRTUAL_ENV"))}
     point_pc_folders(env.__setitem__, tmp_path / "pc")
     point_pc_folders(monkeypatch.setenv, tmp_path / "pc")
-    env.update(PAPEER_DATA_DIR=str(tmp_path / "data"), PAPEER_TOKEN="subprocess-token", PYTHONUTF8="1", **extra)
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
+    env.update(PAPEER_TOKEN="subprocess-token", PYTHONUTF8="1", **extra)
     return env
 
 
@@ -572,7 +571,7 @@ def assert_lock_is_free(root: Path) -> None:
 
 def test_a_cli_sidecar_advertises_itself_and_leaves_when_idle(tmp_path, monkeypatch, sidecars):
     env = sidecar_environment(tmp_path, monkeypatch, PAPEER_LAUNCHER="cli", PAPEER_PORT="0", PAPEER_IDLE_EXIT="3")
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     process = sidecars.start(env)
     try:
         info = wait_for(file_other_than(root), 60, "the discovery file")
@@ -595,7 +594,7 @@ def test_a_cli_sidecar_advertises_itself_and_leaves_when_idle(tmp_path, monkeypa
 
 def test_a_request_keeps_a_cli_sidecar_and_the_next_idle_period_ends_it(tmp_path, monkeypatch, sidecars):
     env = sidecar_environment(tmp_path, monkeypatch, PAPEER_LAUNCHER="cli", PAPEER_PORT="0", PAPEER_IDLE_EXIT="3")
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     process = sidecars.start(env)
     try:
         info = wait_for(file_other_than(root), 60, "the discovery file")
@@ -611,7 +610,7 @@ def test_a_request_keeps_a_cli_sidecar_and_the_next_idle_period_ends_it(tmp_path
 
 def test_a_window_takes_over_from_a_cli_sidecar(tmp_path, monkeypatch, sidecars):
     cli_env = sidecar_environment(tmp_path, monkeypatch, PAPEER_LAUNCHER="cli", PAPEER_PORT="0")
-    root = Path(cli_env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(cli_env["PAPEER_HOME"]).resolve() / "library"
     cli = sidecars.start(cli_env)
     try:
         cli_info = wait_for(file_other_than(root), 60, "the cli sidecar's file")
@@ -628,7 +627,7 @@ def test_a_window_takes_over_from_a_cli_sidecar(tmp_path, monkeypatch, sidecars)
 
 def test_a_second_window_sidecar_gives_up_with_exit_code_4_and_leaves_the_first_alone(tmp_path, monkeypatch, sidecars):
     env = sidecar_environment(tmp_path, monkeypatch, PAPEER_LAUNCHER="app", PAPEER_PORT="0")
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     sidecars.start(env)
     try:
         info = wait_for(file_other_than(root), 60, "the first sidecar's file")
@@ -647,7 +646,7 @@ def test_a_second_window_sidecar_gives_up_with_exit_code_4_and_leaves_the_first_
 def test_the_port_taken_still_exits_with_3_and_leaves_no_file(tmp_path, monkeypatch, sidecars):
     import socket
     env = sidecar_environment(tmp_path, monkeypatch, PAPEER_LAUNCHER="app")
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()

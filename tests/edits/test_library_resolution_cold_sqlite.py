@@ -18,7 +18,7 @@ def test_native_authority_library_resolution_disk_cold_retry_preserves_full_snap
     owned = tmp_path / 'native-library-resolution-cold'
     proof = owned / 'proof'
     proof.mkdir(parents=True)
-    for name in ('legacy', 'device', 'roaming', 'xdg-data', 'xdg-state', 'xdg-cache', 'xdg-config', 'temp'):
+    for name in ('home', 'device', 'roaming', 'xdg-data', 'xdg-state', 'xdg-cache', 'xdg-config', 'temp'):
         (owned / name).mkdir()
     executed = proof / 'executed-library-resolution-worker.py'
     with executed.open('xb') as stream: stream.write(source.read_bytes())
@@ -27,7 +27,7 @@ def test_native_authority_library_resolution_disk_cold_retry_preserves_full_snap
     for key in list(env):
         if key.upper().startswith(('PAPEER_', 'PAPERDESK_', 'WEBVIEW2_', 'TAURI_')) or key.upper() in ('PYTHONPATH', 'PYTHONHOME'):
             env.pop(key, None)
-    env.update(PAPEER_DATA_DIR=str(owned / 'legacy'), PAPEER_TOKEN=secrets.token_urlsafe(32),
+    env.update(PAPEER_HOME=str(owned / 'home'), PAPEER_TOKEN=secrets.token_urlsafe(32),
         LOCALAPPDATA=str(owned / 'device'), APPDATA=str(owned / 'roaming'), XDG_DATA_HOME=str(owned / 'xdg-data'),
         XDG_STATE_HOME=str(owned / 'xdg-state'), XDG_CACHE_HOME=str(owned / 'xdg-cache'), XDG_CONFIG_HOME=str(owned / 'xdg-config'),
         TEMP=str(owned / 'temp'), TMP=str(owned / 'temp'), TMPDIR=str(owned / 'temp'),

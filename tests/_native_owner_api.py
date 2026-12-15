@@ -53,8 +53,8 @@ def owner_scope(scope, account):
 @contextmanager
 def owner_api(tmp_path, monkeypatch, library_id, epoch, seed=None, data_dir=None):
     """Yield an OwnerApi whose admitted scope is {grant namespace, library_id, epoch}."""
-    data_dir = data_dir or tmp_path / 'owner-data'
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(data_dir))
+    _ = data_dir
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'owner-home'))
     monkeypatch.setattr(paths, 'device_directory', lambda: tmp_path / 'owner-device')
     monkeypatch.setattr(deps, 'get_auth_token', lambda: TOKEN)
     authority.revoke_all()

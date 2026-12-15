@@ -18,7 +18,7 @@ F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').rea
 
 @pytest.fixture
 def owner(tmp_path, monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'legacy'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'home'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
     authority = NativeAuthority(); auth = 'Bearer test-real-token'; lease_id = authority.provision(auth)
     return authority, auth, lease_id, canonical_storage_path()
@@ -74,8 +74,8 @@ def test_repository_resource_checks_grant_in_same_write_transaction(owner):
     with sqlite3.connect(path) as db: assert db.execute('SELECT count(*) FROM edit_resources').fetchone()[0] == 1
 
 def test_incomplete_schema_is_only_resumed_when_empty(tmp_path,monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'legacy')); monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
-    path = canonical_storage_path(); path.parent.mkdir(); provision_local_grant(path); authority = NativeAuthority(); auth = 'Bearer test-real-token'
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'home')); monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
+    path = canonical_storage_path(); path.parent.mkdir(parents=True); provision_local_grant(path); authority = NativeAuthority(); auth = 'Bearer test-real-token'
     with pytest.raises(AuthorityError,match='setup-required'): authority.issue(auth)
     lease = authority.provision(auth); assert lease
     with sqlite3.connect(path) as db:

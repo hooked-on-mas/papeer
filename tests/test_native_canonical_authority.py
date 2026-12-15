@@ -17,10 +17,10 @@ F = json.loads((Path(__file__).parent / 'fixtures/canonical-bootstrap.json').rea
 
 @pytest.fixture
 def seeded(tmp_path, monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'legacy'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'home'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'test-real-token')
     # Prove the authority derives its path without opening a legacy library.
-    path = canonical_storage_path(); path.parent.mkdir()
+    path = canonical_storage_path(); path.parent.mkdir(parents=True)
     grant = provision_local_grant(path); account = grant['namespaceId']; profile = deepcopy(F['profile'])
     profile['identity']['accountId'] = account; profile['origin']['installedScope']['accountId'] = account
     library = profile['identity']['libraryId']; epoch = F['epoch']
@@ -52,7 +52,7 @@ def test_real_bearer_fixed_path_and_generation(seeded, monkeypatch, tmp_path):
     with pytest.raises(AuthorityError):
         with authority.transaction('Bearer test-real-token',lease,'bootstrap-query'): pass
     lease = authority.issue('Bearer test-real-token')
-    monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'different'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'different'))
     with pytest.raises(AuthorityError):
         with authority.transaction('Bearer test-real-token',lease,'bootstrap-query'): pass
     assert path.exists() and grant['namespaceId'] == scope['accountId']

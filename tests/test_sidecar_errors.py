@@ -26,7 +26,7 @@ SOURCE = "/api/ai/sources/" + "0" * 64
 def data_env(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(data))
+    monkeypatch.setenv("PAPEER_HOME", str(data))
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
     monkeypatch.setattr(deps, "job_manager", JobManager())
     return data
@@ -104,19 +104,19 @@ def test_a_failed_job_reports_the_message_not_the_key(caplog):
     assert job.status == "failed" and job.error and job.error.startswith("予期しないエラー") and "'abc'" not in job.error
 
 
-def test_a_broken_device_file_is_warned_about_once(tmp_path, capsys, monkeypatch):
+def test_a_broken_device_file_is_warned_about_once(capsys, monkeypatch):
     monkeypatch.setattr(settings, "_warned", set())
     path = device_settings_path()
     path.parent.mkdir(parents=True)
     path.write_text("{broken", "utf-8")
     for _ in range(3):
-        Settings.load(tmp_path)
+        Settings.load()
     assert capsys.readouterr().err.count("PCごとの設定") == 1
     # Once it reads again, a later break is told again.
-    path.write_text(json.dumps({"version": 1, "migrated": True, "provider_options": {}}), "utf-8")
-    Settings.load(tmp_path)
+    path.write_text(json.dumps({"provider_options": {}}), "utf-8")
+    Settings.load()
     path.write_text("{broken", "utf-8")
-    Settings.load(tmp_path)
+    Settings.load()
     assert capsys.readouterr().err.count("PCごとの設定") == 1
 
 
@@ -167,7 +167,12 @@ def test_the_cores_own_value_errors_are_400_and_others_bugs(caplog):
 
 
 def test_a_broken_settings_file_is_a_logged_500_and_the_token_stays_out(data_env, monkeypatch, caplog):
-    (data_env / "settings.json").write_text("{broken", "utf-8")
+    from json import JSONDecodeError
+
+    def boom():
+        raise JSONDecodeError("Expecting value", "{broken", 1)
+
+    monkeypatch.setattr(deps, "get_settings_with_unknown_keys", boom)
     monkeypatch.delenv("PAPEER_DEV_NO_AUTH")
     monkeypatch.setenv("PAPEER_TOKEN", "secret-token")
     with TestClient(runtime.app) as client, caplog.at_level(logging.ERROR, logger="papeer.sidecar"):

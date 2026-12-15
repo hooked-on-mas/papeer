@@ -44,12 +44,12 @@ def summary_env(tmp_path, monkeypatch):
     content = path.read_bytes()
     provider = RecordingProvider()
     data = tmp_path / "data"
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(data))
+    monkeypatch.setenv("PAPEER_HOME", str(data))
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
     monkeypatch.setenv("PAPEER_TOKEN", "")
     monkeypatch.setattr(deps, "get_settings", lambda: Settings())
     monkeypatch.setattr(deps, "provider_for", lambda *_: provider)
-    paper = CachedPaper(data, hashlib.sha256(content).hexdigest())
+    paper = CachedPaper(data / "ai-work", hashlib.sha256(content).hexdigest())
     client = TestClient(app)
     source = f"/api/ai/sources/{paper.sha256}"
     assert client.put(source, content=content).status_code == 200

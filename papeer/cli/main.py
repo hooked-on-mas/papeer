@@ -25,7 +25,7 @@ from papeer.infra.paths import app_env
 PROG = "papeer-cli"
 EXIT_USAGE = 2
 # The variables --home stands in for: PAPEER_HOME, and the ones that would move the library out of it.
-_HOME_VARIABLES = ("PAPEER_HOME", "PAPEER_DATA_DIR", "PAPERDESK_DATA_DIR")
+_HOME_VARIABLES = ("PAPEER_HOME",)
 
 _TRANSLATED_ERRORS = (
     ("the following arguments are required: ", "必須の引数がありません: "),

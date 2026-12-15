@@ -145,7 +145,7 @@ def test_a_sidecar_that_cannot_start_exits_with_its_code_while_watching_its_stdi
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
-        env.update(PAPEER_DATA_DIR=str(tmp_path / "data"), PAPEER_TOKEN="t", PAPEER_WATCH_STDIN="1",
+        env.update(PAPEER_HOME=str(tmp_path / "pc"), PAPEER_TOKEN="t", PAPEER_WATCH_STDIN="1",
                    PAPEER_PORT=str(taken.getsockname()[1]), PYTHONUTF8="1")
         process = subprocess.Popen([sys.executable, "-m", "sidecar"], cwd=ROOT, env=env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

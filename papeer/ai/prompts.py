@@ -9,14 +9,14 @@ from pathlib import Path
 import re
 
 from papeer.infra.fileio import atomic_write_text
-from papeer.infra.paths import data_directory
+from papeer.infra.paths import device_directory
 
 _BUILTIN_DIR = Path(__file__).parent / "prompts"
 _SHARED = re.compile(r"\{\{([a-z_]+)\}\}")
 
 
 def _custom_dir() -> Path:
-    return data_directory() / "prompts"
+    return device_directory() / "prompts"
 
 
 def load(name: str) -> str:

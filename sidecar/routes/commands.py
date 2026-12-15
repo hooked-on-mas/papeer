@@ -6,6 +6,7 @@ An answer is {data, sync, warnings}; a failure is {detail, code, hint?, details?
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import math
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header
@@ -214,8 +215,7 @@ def status(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         except CommandError as error:  # One unreadable library does not hide the others.
             warnings.append(f"「{row['title']}」: {error.message}")
         libraries.append(entry)
-    home = paths.home_directory()
-    sidecar = {"launcher": instance.launcher(), "version": __version__, "home": None if home is None else str(home)}
+    sidecar = {"launcher": instance.launcher(), "version": __version__, "home": str(paths.home_directory())}
     jobs = [job.model_dump(mode="json") for job in deps.job_manager.get_jobs() if job.running]
     return answer({"sidecar": sidecar, "libraries": libraries, "jobs": jobs}, warnings)
 
@@ -338,7 +338,7 @@ def restore(body: RestoreRequest, authorization: str | None = Header(default=Non
 @router.post("/ai/prepare-source")
 def prepare_source(body: PrepareSourceRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with commands_host.reading(authorization, body.library) as (library, repository):
-        data = ai_results.prepare_source(repository, deps.get_data_dir(), body.id, kind=body.kind,
+        data = ai_results.prepare_source(repository, deps.get_ai_work_dir(), body.id, kind=body.kind,
                                          pages=body.pages, replace=body.replace)
     if data["action"] != "none":
         # Before any AI work: the library must be one the result can be saved to now.
@@ -356,13 +356,13 @@ def prepare_source(body: PrepareSourceRequest, authorization: str | None = Heade
 def register_translation(body: RegisterTranslationRequest,
                          authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _write(authorization, body.library, lambda repository: ai_results.register_translation(
-        repository, deps.get_data_dir(), body.id, replace=body.replace))
+        repository, deps.get_ai_work_dir(), body.id, replace=body.replace))
 
 
 @router.post("/ai/save-summary")
 def save_summary(body: ItemRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _write(authorization, body.library, lambda repository: ai_results.save_summary(
-        repository, deps.get_data_dir(), body.id))
+        repository, deps.get_ai_work_dir(), body.id))
 
 
 # --- sync ---
@@ -392,8 +392,10 @@ def maint_verify(authorization: str | None = Header(default=None)) -> dict[str, 
 
 @router.post("/maint/gc")
 def maint_gc(body: MaintGcRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    with commands_host.maintenance_db(authorization, write=True) as db:
+    with commands_host.maintenance_db(authorization, write=not body.dryRun) as db:
         if db is None:
+            if not math.isfinite(body.minAgeSeconds) or body.minAgeSeconds < 0:
+                raise CommandError("usage", "--min-age-seconds には 0 以上の有限の秒数を指定してください。")
             data = {"dryRun": body.dryRun, "minAgeSeconds": body.minAgeSeconds, "deletedFiles": 0,
                     "freedBytes": 0, "deletedScratch": 0, "keptUnreferenced": 0, "strayCount": 0}
         else:

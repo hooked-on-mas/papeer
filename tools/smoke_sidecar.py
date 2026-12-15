@@ -135,14 +135,14 @@ def pc_folders(pc_dir: Path) -> dict[str, str]:
     return {name: str(path) for name, path in folders.items()}
 
 
-def sidecar_environment(base: dict[str, str], *, data_dir: Path, pc_dir: Path, temp_dir: Path,
-                        token: str, port: int) -> dict[str, str]:
+def sidecar_environment(base: dict[str, str], *, pc_dir: Path, temp_dir: Path,
+                        token: str, port: int, data_dir: Path | None = None) -> dict[str, str]:
     """The sidecar's environment: the caller's, minus Papeer variables and API keys, plus the smoke folders."""
+    _ = data_dir
     env = {name: value for name, value in base.items()
            if not name.upper().startswith(INHERITED_PREFIXES) and name.upper() not in API_KEY_VARIABLES}
     env.update({
-        "PAPEER_DATA_DIR": str(data_dir),
-        # Device settings (PapeerSync), logs and caches stay in the smoke folder on every platform.
+        # PAPEER_HOME holds library, device, ai-work, cache and logs; platform folders stay in the smoke folder too.
         **pc_folders(pc_dir),
         # A onefile bootloader would unpack into the temporary folder (GetTempPath reads TMP first on
         # Windows, the POSIX bootloader TMPDIR): a folder of our own shows that the onedir sidecar makes
@@ -383,16 +383,15 @@ class Smoke:
         self.cwd = cwd
         self.frozen = frozen
         self.out = out
-        self.data_dir = root / "data"
         self.pc_dir = root / "pc"
         self.temp_dir = root / "temp"
         self.log_path = root / "sidecar.log"
-        for folder in (self.data_dir, self.pc_dir, self.temp_dir):
+        for folder in (self.pc_dir, self.temp_dir):
             folder.mkdir(parents=True)
         self.token = secrets.token_urlsafe(32)
         self.port = free_port()
         self.client = Client(self.port, self.token)
-        self.env = sidecar_environment(dict(os.environ), data_dir=self.data_dir, pc_dir=self.pc_dir,
+        self.env = sidecar_environment(dict(os.environ), pc_dir=self.pc_dir,
                                        temp_dir=self.temp_dir, token=self.token, port=self.port)
         if os.name != "nt":
             Path(self.env["HOME"]).mkdir()
@@ -507,12 +506,8 @@ class Smoke:
         settings = self.client.call("GET", "/api/settings")
         if settings.get("provider") != "api" or settings["provider_options"]["api"].get("base_url") != stub.base_url:
             raise SmokeFailure(f"保存した設定が読み戻せません: {settings!r}")
-        # The API URL is this PC's setting (paths.device_directory(): %LOCALAPPDATA%\PapeerSync on Windows,
-        # ~/Library/Application Support/PapeerSync on macOS, $XDG_STATE_HOME/papeer on Linux), the rest the library's.
-        if not (self.data_dir / "settings.json").is_file():
-            raise SmokeFailure("設定が一時データフォルダーに保存されていません。")
-        if not self.device_dir.is_dir():
-            raise SmokeFailure(f"この PC の設定が一時フォルダーの {self.device_dir} に保存されていません。")
+        if not (self.device_dir / "settings.json").is_file():
+            raise SmokeFailure(f"設定が一時フォルダーの {self.device_dir / 'settings.json'} に保存されていません。")
 
     def check_upload(self) -> str:
         """Send the sample PDF to the AI cache, as the window does before translating; its API path."""

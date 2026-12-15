@@ -72,7 +72,7 @@ class SyntheticVerifier:
 
 @pytest.fixture
 def context(tmp_path, monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'isolated'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'isolated'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     registry = NativeAuthority(); auth = 'Bearer synthetic-token'; lease = registry.provision(auth)
     plan = deepcopy(FIXTURE['plans']['join']); plan['intent']['phase'] = 'published'
@@ -461,7 +461,7 @@ def test_host_create_service_retains_then_publishes_then_activates(context, monk
 
 def test_hub_construction_and_connect_do_not_provision_before_auth(tmp_path, monkeypatch):
     data = tmp_path / 'hub-isolated'
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(data))
+    monkeypatch.setenv('PAPEER_HOME', str(data))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     registry = NativeAuthority(); verifier = SyntheticVerifier()
     verifier.connect = lambda: {'connecting': True}
@@ -481,7 +481,7 @@ def test_hub_construction_and_connect_do_not_provision_before_auth(tmp_path, mon
 
 
 def test_cancel_is_bound_to_exact_attempt_and_cannot_cancel_new_login(tmp_path, monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'attempts'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'attempts'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     cancelled = []
     verifier = SyntheticVerifier(); verifier.connect = lambda: {'connecting': True}
@@ -496,7 +496,7 @@ def test_cancel_is_bound_to_exact_attempt_and_cannot_cancel_new_login(tmp_path, 
 
 def test_hub_cancel_does_not_wait_for_browser_launch_or_clear_new_attempt(tmp_path, monkeypatch):
     import threading
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'launch-race'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'launch-race'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     started, release = threading.Event(), threading.Event(); calls = []
     verifier = SyntheticVerifier()
@@ -676,7 +676,7 @@ def test_native_owner_routes_create_and_open_with_opaque_handles(tmp_path, monke
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import hashlib
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'route-isolated'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'route-isolated'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     registry = NativeAuthority(); verifier = SyntheticVerifier(); principal = {'digest': 'a' * 64, 'generation': 1}
     verifier.connect = lambda: {'connecting': True}; verifier.finish_connect = lambda: principal; verifier.current = lambda: principal
@@ -918,7 +918,7 @@ def test_cancel_held_finish_does_not_provision_or_retire_new_attempt(tmp_path, m
     from sidecar import deps
     from sidecar.host.canonical_host import NativeAuthority, AuthorityError, _bearer
     from sidecar.provider.hub import NativeProviderHub
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'held-finish'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'held-finish'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-token')
     verifier = SyntheticVerifier(); verifier.connect = lambda: {'connecting': True}
     entered = threading.Event(); release = threading.Event(); errors = []

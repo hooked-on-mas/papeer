@@ -52,7 +52,7 @@ def update_settings(body: SettingsModel) -> dict[str, str]:
         # connection at a time. New selections and every execution path still reject it.
         if not (provider == previous and provider in RETIRED_PROVIDER_IDS):
             spec_for(provider)
-    settings.save(deps.get_data_dir())
+    settings.save()
     if unknown:
         # The frontend told the user beforehand (settingsVersionNotice.ts); the log keeps what was lost.
         log.warning("settings.json の、この版が知らない項目を保存で削除しました: %s", ", ".join(unknown))

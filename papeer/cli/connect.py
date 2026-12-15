@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from papeer.cli.client import CliError, ConnectionLost, Session, Target, Transport, UrllibTransport
 from papeer.infra import instance as discovery
-from papeer.infra.paths import app_env, data_directory, home_directory, log_directory
+from papeer.infra.paths import app_env, home_directory, library_directory, log_directory
 
 EXIT_NO_SIDECAR = 3
 # The exit code of a sidecar that found the library served by another (sidecar/lifecycle/instance.py).
@@ -118,8 +118,8 @@ class Connector:
 
     @property
     def root(self) -> Path:
-        """The library's folder: PAPEER_DATA_DIR, else in PAPEER_HOME (--home), else the platform's place."""
-        return data_directory()
+        """The library's folder (`<PAPEER_HOME>/library`)."""
+        return library_directory()
 
     # --- Checking a claim ---
 
@@ -219,12 +219,9 @@ class Connector:
         env = {name: value for name, value in os.environ.items() if name.upper() not in DROPPED_VARIABLES}
         env.update(PAPEER_PORT="0", PAPEER_TOKEN=token, PAPEER_LAUNCHER="cli",
                    PAPEER_IDLE_EXIT=f"{self.options.idle:g}")
-        # Always the absolute folder this process resolved: the child runs in another working directory (the
-        # repository, the exe's folder), where a relative PAPEER_DATA_DIR would be another library.
-        env["PAPEER_DATA_DIR"] = str(self.root)
-        # The same for PAPEER_HOME: the child must find this process's device folder and locks.
-        if (home := home_directory()) is not None:
-            env["PAPEER_HOME"] = str(home)
+        # Always the absolute PAPEER_HOME this process resolved: the child runs in another working
+        # directory (the repository, the exe's folder), where a relative PAPEER_HOME would point elsewhere.
+        env["PAPEER_HOME"] = str(home_directory())
         try:
             return self.popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, **detach_options())

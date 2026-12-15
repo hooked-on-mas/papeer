@@ -28,7 +28,7 @@ scope_root = next((parent for parent in (database.parent, *database.parent.paren
 if scope_root is None:
     raise ValueError("not-an-isolated-fixture-directory")
 os.environ["PAPEER_TOKEN"] = token
-os.environ["PAPEER_DATA_DIR"] = str(database.parent)
+os.environ["PAPEER_HOME"] = str(scope_root)
 from papeer.infra import paths
 _mark("papeer-paths-imported")
 device_root = Path(sys.argv[5]).resolve()
@@ -70,7 +70,10 @@ async def isolated_lifespan(_app):
     yield  # No startup AI/jobs or cleanup; requests use the temporary fixture library.
 
 
-deps.get_data_dir = lambda: database.parent
+paths.database_path = lambda: database
+paths.library_directory = lambda: database.parent
+deps.get_library_dir = lambda: database.parent
+deps.get_canonical_storage_path = lambda: database
 app.dependency_overrides[deps.verify_token] = verify_fixture
 app.router.lifespan_context = isolated_lifespan
 

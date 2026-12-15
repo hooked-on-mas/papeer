@@ -19,7 +19,7 @@ REAL_LIBRARY = Path(ORIGINAL_LOCALAPPDATA) / "Papeer"
 
 
 def point_pc_folders(setenv, base: Path) -> None:
-    """Make every folder of this PC that papeer uses (paths.default_data_directory, device_directory,
+    """Make every folder of this PC that papeer uses (paths.library_directory, device_directory,
     cache_directory, log_directory) a folder under `base`, on any platform. Also how a test plays
     another PC: call it again with another folder.
 

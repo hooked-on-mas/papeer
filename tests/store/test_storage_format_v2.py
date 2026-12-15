@@ -30,7 +30,7 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 def test_provision_sets_user_version_2_and_old_databases_require_migration(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("PAPEER_HOME", str(data_dir))
     monkeypatch.setattr(deps, "get_auth_token", lambda: TOKEN)
     authority = NativeAuthority()
     lease = authority.provision("Bearer " + TOKEN)
@@ -73,15 +73,14 @@ def test_prepare_source_hardlinks_resource_into_ai_work(owner, tmp_path, monkeyp
     admission, scope = authority.admit(auth, lease, req["profile"]["identity"]["libraryId"])
     repo = SqliteEditRepository(authority.bind_repository(auth, lease, admission), scope)
 
-    # Set up library root so CachedPaper finds ai-cache under data_dir.
-    data_dir = tmp_path / "ai-data"
+    ai_work = tmp_path / "ai-work"
     added = publications.add_pdfs(repo, [str(SAMPLE_PDF)])[0]
     # Fail if read_resource is called instead of resource_path (avoid reading whole PDF into memory).
     monkeypatch.setattr(repo, "read_resource", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("read_resource")))
-    prepared = ai_results.prepare_source(repo, data_dir, added["id"], kind="translate")
+    prepared = ai_results.prepare_source(repo, ai_work, added["id"], kind="translate")
     assert prepared["action"] == "generate"
     digest = prepared["sha256"]
-    ai_original = data_dir.with_name("." + data_dir.name + "-shared-app") / "ai-cache" / digest / "original.pdf"
+    ai_original = ai_work / digest / "original.pdf"
     stored_file = resource_files.ResourceFiles(path.parent).path(digest)
     assert ai_original.is_file() and stored_file.is_file()
     assert os.path.samefile(ai_original, stored_file)
@@ -89,7 +88,7 @@ def test_prepare_source_hardlinks_resource_into_ai_work(owner, tmp_path, monkeyp
 
 def test_maint_verify_and_gc_check_files_and_remove_only_old_unreferenced_files(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("PAPEER_HOME", str(data_dir))
     monkeypatch.setattr(deps, "get_auth_token", lambda: TOKEN)
     authority = NativeAuthority()
     monkeypatch.setattr(commands_host, "authority", authority)

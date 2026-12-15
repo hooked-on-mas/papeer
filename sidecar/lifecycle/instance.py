@@ -258,7 +258,7 @@ def describe() -> dict[str, Any]:
     return {
         "pid": os.getpid(),
         "launcher": info.launcher if info else launcher(),
-        "data_dir": str(_root) if _root is not None else str(deps.get_data_dir()),
+        "data_dir": str(_root) if _root is not None else str(deps.get_library_dir()),
         "port": info.port if info else None,
         "version": __version__,
         "idle_exit": _idle_grace,

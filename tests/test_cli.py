@@ -749,19 +749,17 @@ def test_the_guide_is_the_documentation_and_the_guide_command_prints_it():
 
 
 def test_home_is_set_for_the_run_and_given_back(tmp_path, monkeypatch):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("PAPERDESK_DATA_DIR", str(tmp_path / "data"))
     before = os.environ["PAPEER_HOME"]
-    seen: list[dict[str, str | None]] = []
+    seen: list[str | None] = []
 
     def route(body, query):
-        seen.append({name: os.environ.get(name) for name in ("PAPEER_HOME", "PAPEER_DATA_DIR", "PAPERDESK_DATA_DIR")})
+        seen.append(os.environ.get("PAPEER_HOME"))
         return []
 
     home = tmp_path / "h"
     assert run(["--home", str(home), "job", "list"], FakeTransport({("GET", "/api/jobs"): route}))[0] == 0
-    assert seen == [{"PAPEER_HOME": str(home), "PAPEER_DATA_DIR": None, "PAPERDESK_DATA_DIR": None}]
-    assert os.environ["PAPEER_HOME"] == before and os.environ["PAPEER_DATA_DIR"] == str(tmp_path / "data")
+    assert seen == [str(home)]
+    assert os.environ["PAPEER_HOME"] == before
 
 
 # --- job and status ---
@@ -836,7 +834,7 @@ def test_ctrl_c_while_waiting_for_somebody_elses_job_does_not_cancel_it(quick):
 
 @pytest.mark.parametrize("command", [["job", "list"], ["job", "show", "j1"], ["job", "wait", "j1"], ["job", "cancel", "j1"]])
 def test_job_commands_do_not_start_a_sidecar(tmp_path, monkeypatch, command):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("PAPEER_HOME", str(tmp_path / "empty"))
 
     def boom(*args, **kwargs):
         raise AssertionError("a sidecar was started")
@@ -862,7 +860,7 @@ def test_status_merges_the_sidecars_own_account_of_itself():
 
 
 def test_status_starts_a_sidecar_like_any_read_unless_told_not_to(tmp_path, monkeypatch):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("PAPEER_HOME", str(tmp_path / "empty"))
     started = []
 
     def popen(*args, **kwargs):
@@ -1119,10 +1117,10 @@ def test_a_request_is_sent_again_on_the_new_sidecar_once_the_old_is_gone_or_clos
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """The library's folder for the Connector tests (PAPEER_DATA_DIR, which a Connector resolves)."""
-    folder = (tmp_path / "lib").resolve()
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(folder))
-    return folder
+    """The library's folder for the Connector tests (`<PAPEER_HOME>/library`)."""
+    home = (tmp_path / "home").resolve()
+    monkeypatch.setenv("PAPEER_HOME", str(home))
+    return home / "library"
 
 
 def write_file(folder: Path, *, token: str = "tok", port: int = 4242, launcher: str = "app", pid: int | None = None) -> None:
@@ -1246,7 +1244,8 @@ def test_a_headless_sidecar_is_started_with_its_token_and_found_by_it(root, monk
     (call,) = spawner.calls
     env = call["env"]
     assert call["command"][-2:] == ["-m", "sidecar"] and call["cwd"] == str(ROOT)
-    assert (env["PAPEER_PORT"], env["PAPEER_LAUNCHER"], env["PAPEER_IDLE_EXIT"], env["PAPEER_DATA_DIR"]) == ("0", "cli", "7", str(root))
+    assert (env["PAPEER_PORT"], env["PAPEER_LAUNCHER"], env["PAPEER_IDLE_EXIT"]) == ("0", "cli", "7")
+    assert "PAPEER_DATA_DIR" not in env
     assert env["PAPEER_HOME"] == os.environ["PAPEER_HOME"]  # The child finds this run's device folder and locks.
     assert len(env["PAPEER_TOKEN"]) == 64 and "PAPEER_WATCH_STDIN" not in env
     assert (call["stdin"], call["stdout"], call["stderr"]) == (subprocess.DEVNULL,) * 3
@@ -1291,17 +1290,18 @@ def test_a_child_that_fails_for_another_reason_is_an_error_naming_the_log(root):
 
 
 def test_the_child_always_gets_the_absolute_library_folder(tmp_path, monkeypatch):
-    # PAPEER_DATA_DIR relative: this process resolves it against its working directory, but the child runs in
-    # the repository (or the exe's folder), where the same text would be another library.
+    # PAPEER_HOME relative: this process resolves it against its working directory, but the child runs in
+    # the repository (or the exe's folder), where the same text would be another home.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PAPEER_DATA_DIR", "rel/lib")
-    folder = (tmp_path / "rel" / "lib").resolve()
+    monkeypatch.setenv("PAPEER_HOME", "rel/home")
+    home = (tmp_path / "rel" / "home").resolve()
+    folder = home / "library"
     spawner = Spawner(folder)
     connector = Connector(Options(), transport_factory=factory_for({4242: instance_answer(folder, launcher="cli")}),
                           popen=spawner, sleep=lambda _s: None)
     assert connector.connect().target.spawned
     (call,) = spawner.calls
-    assert call["env"]["PAPEER_DATA_DIR"] == str(folder) and Path(call["env"]["PAPEER_DATA_DIR"]).is_absolute()
+    assert call["env"]["PAPEER_HOME"] == str(home) and Path(call["env"]["PAPEER_HOME"]).is_absolute()
     assert call["cwd"] != str(tmp_path)
 
 

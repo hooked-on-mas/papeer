@@ -42,7 +42,6 @@ pytest_plugins = ["pytester"]
 
 def _point_environment_at(base: Path, setenv) -> None:
     point_pc_folders(setenv, base)
-    setenv("PAPEER_DATA_DIR", str(base / "Papeer"))
 
 
 # Before collection imports papeer: modules that read the data folder at import time get a temporary one.

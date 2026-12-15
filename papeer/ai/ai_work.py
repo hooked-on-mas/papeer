@@ -1,7 +1,7 @@
-"""Per-PDF working folder for AI jobs (translation, summary) of the shared-app library.
+"""Per-PDF working folder for AI jobs (translation, summary) under `ai-work/<sha256>/`.
 
 The engine (PaperService, TranslationRun) was written against the old Library. CachedPaper gives it
-the few members it uses, over one folder `.Papeer-shared-app/ai-cache/<sha256 of the original>/`.
+the few members it uses, over one folder `ai-work/<sha256 of the original>/`.
 No library.sqlite3 is created: the folder only holds work that can be made again.
 """
 from __future__ import annotations
@@ -12,7 +12,6 @@ import re
 
 import pymupdf as fitz
 
-from papeer.store.db import edit_storage_root
 from papeer.store.resource_files import ResourceFiles
 from papeer.infra.errors import Invalid, NotFound
 from papeer.infra.fileio import atomic_write_bytes, atomic_write_json
@@ -36,10 +35,10 @@ def write_document(path: Path, document: dict) -> None:
 
 
 class CachedPaper:
-    def __init__(self, data_dir: Path, sha256: str):
+    def __init__(self, ai_work_dir: Path, sha256: str):
         if not _SHA256.fullmatch(sha256):
             raise Invalid("原文の指定が不正です。")
-        self.root = edit_storage_root(data_dir) / "ai-cache"
+        self.root = Path(ai_work_dir)
         self.dir = self.root / sha256
         self.sha256 = sha256
         # The engine writes this id into citations and keys jobs by it; it expects 32 hex digits.

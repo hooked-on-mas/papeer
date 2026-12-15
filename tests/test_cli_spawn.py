@@ -34,8 +34,7 @@ def cli_environment(tmp_path: Path, monkeypatch) -> dict[str, str]:
            if not name.upper().startswith(("PAPEER_", "PAPERDESK_", "VIRTUAL_ENV"))}
     point_pc_folders(env.__setitem__, tmp_path / "pc")
     point_pc_folders(monkeypatch.setenv, tmp_path / "pc")
-    env.update(PAPEER_DATA_DIR=str(tmp_path / "data"), PYTHONUTF8="1")
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
+    env.update(PYTHONUTF8="1")
     return env
 
 
@@ -94,7 +93,7 @@ def start_headless(idle: float) -> list[str]:
 
 def test_the_cli_starts_a_headless_sidecar_and_it_leaves_by_itself(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     try:
         assert any("起動しています" in line for line in start_headless(2))
         info = discovery.read_instance(root)
@@ -109,7 +108,7 @@ def test_the_cli_starts_a_headless_sidecar_and_it_leaves_by_itself(tmp_path, mon
 
 def test_a_command_uses_the_running_sidecar_and_server_stop_ends_it(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     try:
         start_headless(30)
         started = discovery.read_instance(root)
@@ -139,7 +138,7 @@ def test_a_command_uses_the_running_sidecar_and_server_stop_ends_it(tmp_path, mo
 
 def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     window = None
     try:
         start_headless(60)
@@ -174,7 +173,7 @@ def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path,
 
 def test_no_spawn_without_a_sidecar_exits_3_and_starts_nothing(tmp_path, monkeypatch):
     env = cli_environment(tmp_path, monkeypatch)
-    root = Path(env["PAPEER_DATA_DIR"]).resolve()
+    root = Path(env["PAPEER_HOME"]).resolve() / "library"
     try:
         result = run_cli(env, "--no-spawn", "--json", "job", "list")
         assert result.returncode == 3

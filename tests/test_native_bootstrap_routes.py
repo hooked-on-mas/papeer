@@ -16,7 +16,7 @@ AUTH = {'Authorization':'Bearer native-test-token'}
 
 @pytest.fixture
 def client(tmp_path,monkeypatch):
-    monkeypatch.setenv('PAPEER_DATA_DIR',str(tmp_path / 'fixed-legacy'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'fixed-home'))
     monkeypatch.setattr(deps,'get_auth_token',lambda: 'native-test-token')
     authority.revoke_all()
     with TestClient(app) as value: yield value

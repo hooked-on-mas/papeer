@@ -20,7 +20,7 @@ FIXTURE_PDF = Path(__file__).parent / "fixtures/sample.pdf"
 def test_env():
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        with patch.dict("os.environ", {"PAPEER_DATA_DIR": str(tmp_path), "PAPEER_TOKEN": "", "PAPEER_DEV_NO_AUTH": "1"}):
+        with patch.dict("os.environ", {"PAPEER_HOME": str(tmp_path), "PAPEER_TOKEN": "", "PAPEER_DEV_NO_AUTH": "1"}):
             client = TestClient(app)
             yield client, tmp_path
 
@@ -37,7 +37,7 @@ def test_health(test_env):
 
 def test_auth_token():
     with tempfile.TemporaryDirectory() as tmp_dir:
-        with patch.dict("os.environ", {"PAPEER_DATA_DIR": str(tmp_dir), "PAPEER_TOKEN": "secret-token-123"}):
+        with patch.dict("os.environ", {"PAPEER_HOME": str(tmp_dir), "PAPEER_TOKEN": "secret-token-123"}):
             client = TestClient(app)
             # Without token
             resp = client.get("/api/settings")
@@ -135,7 +135,9 @@ def test_retired_connection_public_actions_are_refused(test_env, provider):
 def test_saved_retired_connections_can_be_preserved_and_migrated_independently(test_env, provider):
     client, tmp_path = test_env
     legacy_options = {"cli_path": "C:/legacy/agy.exe", "model": "legacy-model", "reasoning_effort": "high"}
-    (tmp_path / "settings.json").write_text(json.dumps({
+    device_settings = tmp_path / "device" / "settings.json"
+    device_settings.parent.mkdir(parents=True, exist_ok=True)
+    device_settings.write_text(json.dumps({
         "provider": provider, "model": "legacy-model", "reasoning_effort": "high",
         "paper_metadata_provider": provider, "paper_metadata_model": "legacy-lookup-model",
         "paper_metadata_ai_enabled": True, "provider_options": {"antigravity": legacy_options},
@@ -200,7 +202,9 @@ def test_settings_file_with_keys_of_a_newer_version_still_loads(test_env):
     # settings.json lives in the (synced) library, so a newer Papeer on another PC may have written keys this one
     # does not know. They must not stop the settings from loading or being saved.
     client, tmp_path = test_env
-    (tmp_path / "settings.json").write_text(json.dumps(
+    device_settings = tmp_path / "device" / "settings.json"
+    device_settings.parent.mkdir(parents=True, exist_ok=True)
+    device_settings.write_text(json.dumps(
         {"provider": "claude", "model": "claude-x", "future_option": {"a": 1}}), "utf-8")
     settings = client.get("/api/settings").json()
     assert settings["provider"] == "claude" and settings["model"] == "claude-x"
@@ -211,7 +215,9 @@ def test_settings_file_with_keys_of_a_newer_version_still_loads(test_env):
 
 def test_legacy_settings_file_is_served_in_the_new_shape(test_env):
     client, tmp_path = test_env
-    (tmp_path / "settings.json").write_text(json.dumps(
+    device_settings = tmp_path / "device" / "settings.json"
+    device_settings.parent.mkdir(parents=True, exist_ok=True)
+    device_settings.write_text(json.dumps(
         {"provider": "gemini", "model": "gemini-x", "gemini_path": "C:/agy.exe"}), "utf-8")
     settings = client.get("/api/settings").json()
     assert settings["provider"] == "antigravity"

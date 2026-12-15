@@ -817,7 +817,6 @@ mod tests {
             let port = closed_port();
             let mut command = sidecar_command(&exe, port, "test-token");
             command
-                .env("PAPEER_DATA_DIR", &data)
                 .env("PAPEER_HOME", pc.join("localappdata"))
                 .env("LOCALAPPDATA", pc.join("localappdata"))
                 .env("XDG_DATA_HOME", pc.join("xdg-data"))

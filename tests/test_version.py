@@ -258,7 +258,7 @@ def test_health_reports_the_release_and_the_code_version_separately(monkeypatch,
 
     from sidecar.app import app
 
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PAPEER_HOME", str(tmp_path))
     monkeypatch.setenv("PAPEER_DEV_NO_AUTH", "1")
     monkeypatch.setenv("PAPEER_TOKEN", "")
     data = TestClient(app).get("/health").json()

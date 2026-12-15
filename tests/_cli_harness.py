@@ -73,7 +73,7 @@ class Harness:
 
     @property
     def data_dir(self) -> Path:
-        return self.home / "Papeer"
+        return self.home / "library"
 
     def run(self, *args: str, stdin: str | bytes | None = None, json_mode: bool = True, idle: float = 120.0) -> Result:
         """One command, as `papeer-cli --json <args>` (the sidecar it needs is started on the first one)."""

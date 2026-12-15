@@ -48,7 +48,7 @@ def main():
     owned = args.root.resolve()
     assert owned.name == 'native-library-resolution-cold' and owned.is_dir()
     assert args.output.resolve().parent == owned / 'proof'
-    assert os.environ['PAPEER_DATA_DIR'] == str(owned / 'legacy')
+    assert os.environ['PAPEER_HOME'] == str(owned / 'home')
     assert Path(os.environ['LOCALAPPDATA']).resolve() == owned / 'device'
     assert os.environ.get('PAPEER_TOKEN') and not os.environ.get('PAPEER_DEV_NO_AUTH')
     if args.previous:
@@ -63,7 +63,7 @@ def main():
     from sidecar.app import app
 
     path = deps.get_canonical_storage_path().resolve()
-    assert path == owned / '.legacy-shared-app' / 'content.sqlite3'
+    assert path == owned / 'home' / 'library' / 'library.sqlite3'
     assert path.is_relative_to(owned) and not path.is_symlink() and not path.parent.is_symlink()
     assert not path.is_junction() and not path.parent.is_junction()
     auth = {'Authorization': 'Bearer ' + os.environ['PAPEER_TOKEN']}

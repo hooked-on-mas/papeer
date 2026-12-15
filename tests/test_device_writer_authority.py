@@ -43,12 +43,10 @@ def test_nested_writer_uses_one_handle_and_exception_releases_actual_os_lock(mon
 
 
 @pytest.mark.parametrize('mutation', ['settings', 'credentials'])
-def test_retained_device_authority_refuses_actual_cross_library_global_mutators(library, monkeypatch, mutation):
-    other = library.with_name('library-B')
-    other.mkdir()
+def test_retained_device_authority_refuses_actual_cross_library_global_mutators(monkeypatch, mutation):
     monkeypatch.setattr(auth, '_protect', lambda body, **_kwargs: body)
     action = {
-        'settings': lambda: settings.Settings().save(other),
+        'settings': lambda: settings.Settings().save(),
         'credentials': lambda: auth._save({'access_token': 'synthetic-never-log'}),
     }[mutation]
     lease = device.reserve_maintenance()
@@ -60,32 +58,6 @@ def test_retained_device_authority_refuses_actual_cross_library_global_mutators(
         assert error.value.code == 'device-maintenance-active'
         assert before == {file.relative_to(paths.device_directory()): file.read_bytes()
                           for file in paths.device_directory().rglob('*') if file.is_file() and file.name != device.LOCK_NAME}
-        assert not (other / 'settings.json').exists()
-    finally:
-        lease.release()
-
-
-def test_settings_load_defers_guarded_migration_while_busy_and_remains_readonly(library):
-    raw = {'provider_options': {'codex': {'cli_path': 'synthetic-never-executed'}}}
-    path = library / 'settings.json'
-    path.write_text(json.dumps(raw), encoding='utf8')
-    before = path.read_bytes()
-    lease = device.reserve_maintenance()
-    try:
-        loaded = settings.Settings.load(library)
-        assert loaded.options('codex') == {'cli_path': 'synthetic-never-executed'}
-        assert path.read_bytes() == before
-        assert not settings.device_settings_path().exists()
-    finally:
-        lease.release()
-    settings.Settings.load(library)
-    assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
-    assert 'cli_path' not in json.loads(path.read_text('utf8'))['provider_options'].get('codex', {})
-    after = {file: file.read_bytes() for file in (path, settings.device_settings_path())}
-    lease = device.reserve_maintenance()
-    try:
-        assert isinstance(settings.Settings.load(library), settings.Settings)
-        assert all(file.read_bytes() == body for file, body in after.items())
     finally:
         lease.release()
 
@@ -128,7 +100,7 @@ def test_retained_handle_has_no_dead_capture_thread_rlock_ownership():
         device.assert_writer()
 
 
-def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_generation(library, monkeypatch):
+def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_generation(monkeypatch):
     monkeypatch.setattr(auth, '_protect', lambda body, **_kwargs: body)
     monkeypatch.setattr(auth, '_attempt', None)
     auth._changing.clear()
@@ -141,7 +113,7 @@ def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_gener
             device.assert_writer()
         # A genuine other-thread global settings write must complete while the
         # synthetic remote response is being obtained; no global lease over HTTP.
-        worker = threading.Thread(target=lambda: (settings.Settings().save(library), reached.append(True)))
+        worker = threading.Thread(target=lambda: (settings.Settings().save(), reached.append(True)))
         worker.start(); worker.join(2)
         assert not worker.is_alive() and reached == [True]
         return {'access_token': 'synthetic-new', 'expires_at': 10**12}
@@ -151,15 +123,14 @@ def test_refresh_http_runs_outside_device_authority_then_commit_uses_exact_gener
     assert json.loads(auth._path().read_bytes())['access_token'] == 'synthetic-new'
 
 
-def test_unavailable_os_lock_never_falls_back_to_unlocked_write(library, monkeypatch):
+def test_unavailable_os_lock_never_falls_back_to_unlocked_write(monkeypatch):
     def unavailable(_handle):
         raise OSError('synthetic-filesystem-lock-unavailable')
 
     monkeypatch.setattr(file_lock, 'try_lock', unavailable)
     with pytest.raises(OSError, match='synthetic-filesystem-lock-unavailable'):
-        settings.Settings().save(library)
+        settings.Settings().save()
     assert not settings.device_settings_path().exists()
-    assert not (library / 'settings.json').exists()
 
 
 _CHILD_SETUP = r'''
@@ -178,14 +149,14 @@ _CHILD = _CHILD_SETUP + r'''
 print('ready', flush=True)
 try:
     with device.writer(timeout=.15):
-        settings.Settings().save(root)
+        settings.Settings().save()
 except device.DeviceWriterBusy:
     print('blocked', flush=True)
 else:
     raise AssertionError('writer bypassed retained OS lock')
 assert sys.stdin.readline().strip() == 'retry-after-release'
 with device.writer(timeout=2):
-    settings.Settings().save(root)
+    settings.Settings().save()
 print('saved-after-release', flush=True)
 '''
 
@@ -203,14 +174,12 @@ def test_actual_second_process_cannot_save_while_retained_capture_then_retries_a
         assert process.stdout.readline().strip() == 'ready'
         assert process.stdout.readline().strip() == 'blocked'
         assert not settings.device_settings_path().exists()
-        assert not (library / 'settings.json').exists()
         lease.release()
         process.stdin.write('retry-after-release\n'); process.stdin.flush()
         output, error = process.communicate(timeout=5)
         assert process.returncode == 0, error
         assert output.strip() == 'saved-after-release'
-        assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
-        assert (library / 'settings.json').exists()
+        assert settings.device_settings_path().is_file()
     finally:
         lease.release()
         if process.poll() is None:
@@ -224,7 +193,7 @@ def test_actual_second_process_cannot_save_while_retained_capture_then_retries_a
 def test_capture_times_out_behind_real_existing_writer_then_acquires_after_owned_release(library):
     holder = _CHILD_SETUP + r'''
 with device.writer(timeout=2):
-    settings.Settings().save(root)
+    settings.Settings().save()
     print('writer-held', flush=True)
     assert sys.stdin.readline().strip() == 'finish-write'
 print('writer-released', flush=True)
@@ -247,7 +216,7 @@ print('writer-released', flush=True)
         try:
             lease.assert_current()
             with pytest.raises(device.DeviceWriterBusy):
-                settings.Settings().save(library)
+                settings.Settings().save()
             assert settings.device_settings_path().read_bytes() == before
         finally:
             lease.release()
@@ -258,38 +227,13 @@ print('writer-released', flush=True)
             process.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('raw', ['{"migrated":true,"provider_options":{}}', '{broken JSON'])
-def test_pure_device_reads_never_request_a_writer_lease(library, monkeypatch, raw):
+@pytest.mark.parametrize('raw', ['{"provider_options":{}}', '{broken JSON'])
+def test_pure_device_reads_never_request_a_writer_lease(monkeypatch, raw):
     path = settings.device_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True); path.write_text(raw, 'utf8')
     def forbidden(*_args, **_kwargs):
         raise AssertionError('pure device read requested a writer lease')
-    monkeypatch.setattr(settings, 'writer', forbidden)
-    assert isinstance(settings.Settings.load(library), settings.Settings)
+    monkeypatch.setattr(device, 'writer', forbidden)
+    assert isinstance(settings.Settings.load(), settings.Settings)
     assert path.read_text('utf8') == raw
     assert not (paths.device_directory() / device.LOCK_NAME).exists()
-
-
-def test_guarded_migration_body_error_is_not_reclassified_as_unavailable_lease(library, monkeypatch):
-    source = library / 'settings.json'
-    raw = '{"provider_options":{"codex":{"cli_path":"synthetic-late-write"}}}'
-    source.write_text(raw, 'utf8')
-    original = settings.atomic_write_json
-    writes = []
-    def write(path, value):
-        device.assert_writer()
-        writes.append(path)
-        if path == source:
-            raise OSError('synthetic-library-cleanup-failure-after-device-write')
-        return original(path, value)
-    monkeypatch.setattr(settings, 'atomic_write_json', write)
-    with pytest.raises(OSError, match='synthetic-library-cleanup-failure-after-device-write'):
-        settings.Settings.load(library)
-    # Existing migration is not one transaction: device publication succeeded,
-    # cleanup failed. Preserve both facts rather than pretend this was a pure
-    # read/failed lease entry or silently report completion.
-    assert writes == [settings.device_settings_path(), source]
-    assert json.loads(settings.device_settings_path().read_text('utf8'))['migrated'] is True
-    assert source.read_text('utf8') == raw
-    with device.writer(timeout=0):
-        device.assert_writer()

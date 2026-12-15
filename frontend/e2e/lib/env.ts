@@ -2,7 +2,7 @@
  * The isolated environment every process of the end-to-end tests runs in (README「E2E テスト」).
  *
  * Everything that could reach the user's real data points into the test's own temporary folder:
- * the library (PAPEER_DATA_DIR), PAPEER_HOME (PapeerSync), LOCALAPPDATA, APPDATA, the home folder (USERPROFILE,
+ * PAPEER_HOME (library, device, ai-work, cache, logs), LOCALAPPDATA, APPDATA, the home folder (USERPROFILE,
  * HOME, CODEX_HOME), the XDG base folders (XDG_DATA_HOME and the others), TEMP/TMP/TMPDIR and the
  * WebView2 profile (WEBVIEW2_USER_DATA_FOLDER). Tauri itself finds
  * its folders through the Windows known-folder API, which ignores these variables: app.ts also passes
@@ -46,7 +46,6 @@ export function pathWithoutAiClis(value: string): string {
 /** The folders of one launch, all under `root`. */
 export interface IsolatedDirs {
   root: string;
-  data: string;
   localAppData: string;
   appData: string;
   home: string;
@@ -59,7 +58,6 @@ export interface IsolatedDirs {
 export function isolatedDirs(root: string): IsolatedDirs {
   const dirs = {
     root,
-    data: path.join(root, "data"),
     localAppData: path.join(root, "LocalAppData"),
     appData: path.join(root, "Roaming"),
     home: path.join(root, "home"),
@@ -83,7 +81,6 @@ export function isolatedEnv(base: NodeJS.ProcessEnv, dirs: IsolatedDirs, extra: 
   for (const name of Object.keys(env)) if (name.toUpperCase() === "PATH") delete env[name];
   Object.assign(env, {
     Path: pathWithoutAiClis(pathValue),
-    PAPEER_DATA_DIR: dirs.data,
     PAPEER_HOME: dirs.localAppData,
     LOCALAPPDATA: dirs.localAppData,
     APPDATA: dirs.appData,

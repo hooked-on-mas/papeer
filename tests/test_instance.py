@@ -1,6 +1,7 @@
 """The library's single sidecar and its discovery file (papeer.infra.instance)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 
 from papeer.infra import fileio, instance
 from papeer.infra.instance import InstanceInfo, LibraryLock
-from papeer.infra.paths import device_directory, library_key
+from papeer.infra.paths import device_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,7 +91,7 @@ def test_keys_are_stable_and_differ_per_library(tmp_path):
     # A relative or dotted spelling of the same folder meets at the same files.
     assert instance.instance_key(first / ".." / "a") == instance.instance_key(first)
     if os.name != "nt":
-        assert instance.instance_key(first) == library_key(first)
+        assert instance.instance_key(first) == hashlib.sha256(str(first.resolve()).encode()).hexdigest()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows ignores the case of a path")

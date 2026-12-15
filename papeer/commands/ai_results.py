@@ -217,7 +217,7 @@ def register_translation(repository, data_dir: Path, document_id: str, *, replac
     return result
 
 
-def save_summary(repository, data_dir: Path, document_id: str) -> dict[str, Any]:
+def save_summary(repository, ai_work_dir: Path, document_id: str) -> dict[str, Any]:
     """Keep the job's article as the PDF's summary note: {id, noteId, status: "created" | "exists"}."""
     catalog, item = _pdf(repository, document_id)
     existing = catalog.summary_id(item["id"])
@@ -225,7 +225,7 @@ def save_summary(repository, data_dir: Path, document_id: str) -> dict[str, Any]
         return {"id": item["id"], "noteId": existing, "status": "exists"}
     document = _document(repository, item)
     resource_id, sha256 = _source(item, document)
-    paper = CachedPaper(data_dir, sha256)
+    paper = CachedPaper(ai_work_dir, sha256)
     if not paper.files.article_md.is_file():
         raise CommandError("not-found", f"「{item['title']}」の要約の結果がありません。", hint="summarize を実行してください。")
     data = paper.files.article_md.read_bytes()

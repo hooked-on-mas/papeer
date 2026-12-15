@@ -14,6 +14,7 @@ import threading
 import weakref
 from typing import cast
 
+from papeer.infra.paths import database_path, development_mode, unmigrated_legacy_exists
 from papeer.store.bootstrap.canonical_bootstrap import assert_canonical_profile
 from papeer.store.bootstrap.canonical_local_grant_sqlite import _grant, _refuse_link, _tables, _occupied, provision_local_grant, STORAGE_SCHEMA_VERSION
 from papeer.store.contracts import validate_canonicaldevicepeer
@@ -272,7 +273,10 @@ class NativeAuthority:
         from papeer.store.bootstrap.canonical_initialization_sqlite import initialize_canonical_metadata
         with self._lock:
             token_hash = _bearer(authorization); path = canonical_storage_path()
-            _refuse_link(path); path.parent.mkdir(mode=0o700, parents=True, exist_ok=True); _refuse_link(path)
+            _refuse_link(path)
+            if not path.exists() and not development_mode() and path == database_path() and unmigrated_legacy_exists():
+                raise AuthorityError('migration-required')
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True); _refuse_link(path)
             grant = provision_local_grant(path)
             with _existing(path, True) as db:
                 if _current_grant(db) != grant: raise AuthorityError('lease-expired')

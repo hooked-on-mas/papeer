@@ -30,7 +30,7 @@ _IMAGE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.png")
 
 
 def _paper(sha256: str) -> CachedPaper:
-    return CachedPaper(deps.get_data_dir(), sha256)
+    return CachedPaper(deps.get_ai_work_dir(), sha256)
 
 
 @router.get("/api/ai/sources/{sha256}", response_model=AiSourceStatus)

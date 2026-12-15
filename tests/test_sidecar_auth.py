@@ -137,7 +137,7 @@ def _no_server(monkeypatch, started: bool = True) -> list[dict]:
             ran.append({"host": self.config.host, "port": self.config.port, "log_level": self.config.log_level,
                         "access_log": self.config.access_log,
                         "timeout_graceful_shutdown": self.config.timeout_graceful_shutdown,
-                        "sockets": sockets, "advertised": instance_module.read_instance(deps.get_data_dir())})
+                        "sockets": sockets, "advertised": instance_module.read_instance(deps.get_library_dir())})
 
     monkeypatch.setattr("uvicorn.Server", FakeServer)
     monkeypatch.setattr(app_module, "bind_socket", _FakeSocket)
@@ -179,7 +179,7 @@ def test_sidecar_starts_with_a_token_and_keeps_it_out_of_the_access_log(monkeypa
     advertised = ran[0]["advertised"]
     assert (advertised.port, advertised.token, advertised.launcher) == (8123, TOKEN, "app")
     # Withdrawn and released once the server has stopped.
-    assert instance_module.read_instance(deps.get_data_dir()) is None
+    assert instance_module.read_instance(deps.get_library_dir()) is None
     assert ends == ["stdin", "sigterm"]
 
 

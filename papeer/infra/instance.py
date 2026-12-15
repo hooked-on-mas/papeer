@@ -78,9 +78,8 @@ def instance_folder() -> Path:
 def instance_key(root: Path) -> str:
     """The name the instance files of the library at `root` go by: a digest of its resolved folder.
 
-    Computed as paths.library_key is, except that the path is case-normalised first (os.path.normcase:
-    Windows ignores case and the library's folder may not exist yet when it is spelled two ways), as
-    two keys for one library would let two sidecars serve it. On macOS and Linux it is paths.library_key.
+    The path is case-normalised first (os.path.normcase: Windows ignores case and the library's folder
+    may not exist yet when it is spelled two ways), as two keys for one library would let two sidecars serve it.
     """
     resolved = os.path.normcase(str(Path(root).resolve()))
     return hashlib.sha256(resolved.encode()).hexdigest()

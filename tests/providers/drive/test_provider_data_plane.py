@@ -21,7 +21,7 @@ from sidecar.provider.owner import ProviderOperationOwner
 @pytest.fixture
 def context(google_http, monkeypatch, tmp_path):  # noqa: F811 - imported pytest fixture injection
     http = google_http
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(tmp_path / 'isolated-library'))
+    monkeypatch.setenv('PAPEER_HOME', str(tmp_path / 'isolated-library'))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: 'synthetic-owner-token')
     plan = json.loads((Path(__file__).parents[2] / 'fixtures/synthetic-provider-owner-plan.json').read_text('utf8'))['plans']['join']
     host, principal = connected()

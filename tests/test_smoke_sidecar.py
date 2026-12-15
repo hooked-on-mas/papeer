@@ -41,11 +41,11 @@ def test_environment_isolates_the_sidecar(tmp_path):
     base = {"PATH": "C:\\bin", "PAPEER_TOKEN": "old", "PAPERDESK_DATA_DIR": "C:\\real", "papeer_dev_no_auth": "1",
             "OPENAI_API_KEY": "sk-real", "LOCALAPPDATA": "C:\\Users\\me\\AppData\\Local", "TEMP": "C:\\Temp",
             "HOME": "/home/me", "XDG_STATE_HOME": "/home/me/.local/state", "TMPDIR": "/var/folders/x"}
-    env = sidecar_environment(base, data_dir=tmp_path / "data", pc_dir=tmp_path / "pc",
-                              temp_dir=tmp_path / "temp", token="t0ken", port=5123)
+    env = sidecar_environment(base, pc_dir=tmp_path / "pc", temp_dir=tmp_path / "temp",
+                              token="t0ken", port=5123)
     assert env["PATH"] == "C:\\bin"
     assert env["PAPEER_TOKEN"] == "t0ken" and env["PAPEER_PORT"] == "5123"
-    assert env["PAPEER_DATA_DIR"] == str(tmp_path / "data")
+    assert "PAPEER_DATA_DIR" not in env
     for name in ("PAPEER_HOME", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
         assert Path(env[name]).parent == tmp_path / "pc"
     # Python reads HOME only on macOS and Linux (Path.home() is USERPROFILE on Windows).
@@ -67,7 +67,7 @@ def test_this_pcs_settings_are_looked_for_where_the_platform_keeps_them(tmp_path
         env["USERPROFILE"] = str(tmp_path / "pc" / "home")
     device = device_directory_in(env)
     assert device.is_relative_to(tmp_path / "pc")
-    assert device.name in {"PapeerSync", "papeer"}
+    assert device.name == "device"
 
 
 def test_mei_folders_lists_only_extraction_folders(tmp_path):

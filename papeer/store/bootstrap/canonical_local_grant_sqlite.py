@@ -7,6 +7,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
+from papeer.infra.paths import database_path, development_mode, unmigrated_legacy_exists
 from papeer.store.bootstrap.canonical_local_grant import assert_local_owner_grant, make_local_owner_grant
 
 _KEY = 'primary-local-context'
@@ -47,7 +48,10 @@ def discover_local_grant(path):
     path = Path(path)
     try:
         _refuse_link(path)
-        if not path.exists(): return {'status':'setup-required','reason':'absent'}
+        if not path.exists():
+            if not development_mode() and path == database_path() and unmigrated_legacy_exists():
+                return {'status':'recovery-required','reason':'migration-required'}
+            return {'status':'setup-required','reason':'absent'}
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
             db.execute('BEGIN'); tables = _tables(db)
             version = db.execute('PRAGMA user_version').fetchone()[0]

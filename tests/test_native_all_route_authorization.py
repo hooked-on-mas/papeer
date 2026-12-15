@@ -57,8 +57,8 @@ PROVIDER_OWNER = {'provider-owner/resume-retained', 'provider-owner/cancel-resum
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     token = {'value': TOKEN}
-    root = {'value': tmp_path / 'fixed-legacy'}
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(root['value']))
+    root = {'value': tmp_path / 'fixed-home'}
+    monkeypatch.setenv('PAPEER_HOME', str(root['value']))
     monkeypatch.setattr(deps, 'get_auth_token', lambda: token['value'])
     authority.revoke_all()
     with TestClient(app) as value:
@@ -229,12 +229,12 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
     assert client.post(ROOT + '/discover', json={}, headers=other).status_code == 200
     own_root = client.root['value']
     client.root['value'] = own_root.parent / 'other-root'
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(client.root['value']))
+    monkeypatch.setenv('PAPEER_HOME', str(client.root['value']))
     for path in sorted(BOOTSTRAP_LEASED | OFFLINE):
         assert_denied(client, path, body[path], other)
     assert not deps.get_canonical_storage_path().exists()
     client.root['value'] = own_root
-    monkeypatch.setenv('PAPEER_DATA_DIR', str(own_root))
+    monkeypatch.setenv('PAPEER_HOME', str(own_root))
     # Revoked generation: the remaining live lease, a fresh admission and a fresh handle are rejected everywhere.
     fresh = client.post(ROOT + '/discover', json={}, headers=other).json()['libraries'][0]['handleId']
     other['X-Papeer-Admission'] = client.post(ROOT + '/inspect', json={'handleId': fresh}, headers=other).json()['admissionId']

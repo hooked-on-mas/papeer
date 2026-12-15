@@ -18,7 +18,7 @@ from typing import Any, Callable
 from fastapi import Header, HTTPException, Query, status
 
 from papeer.ai.settings import Settings, api_key_from_env
-from papeer.infra.paths import app_env, data_directory
+from papeer.infra.paths import ai_work_directory, app_env, database_path, library_directory
 from papeer.ai.backends import ProviderBackend, create_provider
 from sidecar.lifecycle.job_types import JobKind, JobStarted
 from sidecar.lifecycle.jobs import JobManager
@@ -80,18 +80,21 @@ def verify_token(authorization: str | None = Header(None), token: str | None = Q
 
 # --- Data ---
 
-def get_data_dir() -> Path:
-    return data_directory()
+def get_library_dir() -> Path:
+    return library_directory()
+
+
+def get_ai_work_dir() -> Path:
+    return ai_work_directory()
 
 
 def get_canonical_storage_path() -> Path:
-    from papeer.store.db import edit_storage_root
-    return edit_storage_root(get_data_dir()) / 'content.sqlite3'
+    return database_path()
 
 
 def get_edit_connection():
     from papeer.store.db import canonical_edit_connection
-    return canonical_edit_connection(get_data_dir())
+    return canonical_edit_connection(get_library_dir())
 
 
 # --- Jobs ---
@@ -104,12 +107,12 @@ def submit_job(kind: JobKind, action: Callable[..., Any], paper_id: str | None =
 # --- Settings and AI connections ---
 
 def get_settings() -> Settings:
-    return Settings.load(get_data_dir())
+    return Settings.load()
 
 
 def get_settings_with_unknown_keys() -> tuple[Settings, list[str]]:
     """The settings, and the keys of settings.json this version does not know (Settings.load_with_unknown_keys)."""
-    return Settings.load_with_unknown_keys(get_data_dir())
+    return Settings.load_with_unknown_keys()
 
 
 def runtime_api_key() -> str:

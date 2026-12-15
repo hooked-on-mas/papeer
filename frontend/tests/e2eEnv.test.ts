@@ -22,7 +22,7 @@ test("isolatedEnv points every user folder into the test's folder and drops toke
     for (const name of ["PAPEER_TOKEN", "PAPERDESK_DATA_DIR", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "VIRTUAL_ENV"]) {
       assert.equal(env[name], undefined, name);
     }
-    for (const name of ["PAPEER_DATA_DIR", "PAPEER_HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "CODEX_HOME", "TEMP", "TMP", "TMPDIR",
+    for (const name of ["PAPEER_HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "CODEX_HOME", "TEMP", "TMP", "TMPDIR",
       "WEBVIEW2_USER_DATA_FOLDER", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) {
       assert.ok(isInside(env[name] ?? "", root), `${name}=${env[name]}`);
     }

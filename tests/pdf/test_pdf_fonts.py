@@ -72,11 +72,10 @@ def conversions(monkeypatch, tmp_path):
 def test_cache_lives_in_this_pcs_folder_not_in_the_library(monkeypatch, isolated_app_data):
     monkeypatch.delenv("PAPEER_FONT_CACHE_DIR", raising=False)
     monkeypatch.delenv("PAPERDESK_FONT_CACHE_DIR", raising=False)
-    # Beside the folder-sync state (paths.device_directory): never backed up or synced, even
-    # when PAPEER_DATA_DIR puts the library elsewhere.
+    # Under cache_directory() (never in library/).
     assert font_cache_directory() == cache_directory() / "font-cache"
     assert font_cache_directory().is_relative_to(isolated_app_data)
-    assert (isolated_app_data / "Papeer") not in font_cache_directory().parents
+    assert (isolated_app_data / "library") not in font_cache_directory().parents
 
 
 def test_face_is_converted_once_and_then_read_from_the_cache(conversions, monkeypatch, tmp_path):
