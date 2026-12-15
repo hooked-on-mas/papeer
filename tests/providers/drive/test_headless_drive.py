@@ -246,3 +246,99 @@ def test_the_windows_flush_goes_on_while_a_pass_has_more_to_receive(drive, monke
     assert flushed.status_code == 200 and flushed.json()["error"] == ""
     heads, folders, _ = drive.state()
     assert heads == [theirs[-1]["id"]] and len(folders) == 23  # one request took all four passes
+
+
+def test_opening_a_second_drive_library_reuses_the_connection_without_cutting_the_first(drive):
+    assert drive.post("folder/create", path="one").status_code == 200
+    drive.wait_jobs()
+    first_rep = headless.for_hub(drive.hub).replication(drive.library)
+    assert first_rep is not None and drive.reconnects == [1]
+
+    class TwoLibrariesHub:
+        def __init__(self, inner):
+            self._inner = inner
+            self.opened = []
+            self.released = []
+            self.authority = self
+
+        def provider_request_id(self, authorization, lease, scope):
+            if scope["libraryId"] == "L2":
+                return "req-L2"
+            return self._inner.authority.provider_request_id(authorization, lease, scope)
+
+        def release(self, authorization, lease):
+            self.released.append(lease)
+
+        def live_admission(self, scope):
+            if scope["libraryId"] == "L2" and "L2" in self.opened:
+                return ("lease-1", "adm-2", "rep-2")
+            return self._inner.live_admission(scope)
+
+        def reconnect_saved(self, authorization):
+            raise AssertionError("reconnect_saved must not run when opening a second library")
+
+        def open_library(self, authorization, lease, operation, request_id):
+            self.opened.append("L2")
+
+    proxy = TwoLibrariesHub(drive.hub)
+    drive_two = headless.HeadlessDrive(proxy)
+    drive_two._connection = headless.for_hub(drive.hub)._connection
+    drive_two._replications[drive.library] = first_rep
+    assert drive_two.connect(BEARER, {"accountId": drive.scope["accountId"], "libraryId": "L2", "epoch": "e1"}) == (
+        "lease-1", "adm-2", "rep-2")
+    assert proxy.opened == ["L2"] and proxy.released == []
+    # The first library's replication is still live and not suspended.
+    assert first_rep.borrow() is not None and not first_rep._stopped.is_set()
+
+
+def test_sync_job_does_not_join_pull_only_and_handles_concurrent_or_tail_writes():
+    pass_one_started, allow_finish = threading.Event(), threading.Event()
+    calls = []
+
+    class Controlled:
+        def sync(self, *, send, timeout, should_stop, on_pass):
+            calls.append(send)
+            pass_one_started.set()
+            allow_finish.wait(5)
+            return {"passes": 1, "read": 0, "applied": 0, "uploaded": 1 if send else 0, "pending": 0,
+                    "more": False, "complete": True, "timedOut": False, "stopped": False}
+
+    # A send=True request must never join a running send=False (--pull-only) job.
+    pull_id, pull_joined = sync_jobs.start(Controlled(), "L-mode", send=False, timeout=60)
+    assert not pull_joined and pass_one_started.wait(5)
+    send_id, send_joined = sync_jobs.start(Controlled(), "L-mode", send=True, timeout=60)
+    assert not send_joined and send_id != pull_id
+    allow_finish.set()
+    assert deps.job_manager.wait_idle(10)
+    assert sorted(calls) == [False, True]
+
+    # A send=True join while send=True is running triggers one more pass, and once done a caller starts fresh.
+    calls.clear()
+    pass_one_started.clear()
+    allow_finish.clear()
+    tail_ready, tail_release = threading.Event(), threading.Event()
+
+    class TailSync:
+        def sync(self, *, send, timeout, should_stop, on_pass):
+            calls.append(send)
+            if len(calls) == 1:
+                pass_one_started.set()
+                allow_finish.wait(5)
+            else:
+                tail_ready.set()
+                tail_release.wait(5)
+            return {"passes": 1, "read": 0, "applied": 0, "uploaded": 1, "pending": 0,
+                    "more": False, "complete": True, "timedOut": False, "stopped": False}
+
+    j1, joined1 = sync_jobs.start(TailSync(), "L-rerun", send=True, timeout=60)
+    assert not joined1 and pass_one_started.wait(5)
+    j2, joined2 = sync_jobs.start(TailSync(), "L-rerun", send=True, timeout=60)
+    assert (j2, joined2) == (j1, True)
+    allow_finish.set()
+    assert tail_ready.wait(5)  # second pass ran inside j1 because of the concurrent send=True join
+    tail_release.set()
+    assert deps.job_manager.wait_idle(10)
+    assert len(calls) == 2
+    j3, joined3 = sync_jobs.start(TailSync(), "L-rerun", send=True, timeout=60)
+    assert not joined3 and j3 != j1
+    assert deps.job_manager.wait_idle(10)

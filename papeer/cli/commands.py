@@ -88,10 +88,11 @@ class Context:
             if error.exit_code == EXIT_INTERRUPTED:
                 raise
             return {**sync, "state": "pending"}, [f"保存しましたが、送信できませんでした: {error.message}"], EXIT_SYNC_INCOMPLETE
-        state = {"state": "pending" if outcome["pending"] else "uploaded", "pending": outcome["pending"]}
+        pending = outcome["pending"] if outcome.get("measured") else sync.get("pending", 0)
+        state = {"state": "uploaded" if outcome["complete"] else "pending", "pending": pending}
         if outcome["complete"]:
             return state, [], 0
-        return state, [_incomplete_note(outcome, pull_only=False)], EXIT_SYNC_INCOMPLETE
+        return state, [_incomplete_note(outcome, pull_only=False, pending=pending)], EXIT_SYNC_INCOMPLETE
 
 
 def _label(storage: str) -> str:
@@ -485,7 +486,7 @@ def cmd_summarize(ctx: Context) -> int:
 
 # --- sync ---
 
-def _incomplete_note(outcome: dict[str, Any], *, pull_only: bool) -> str:
+def _incomplete_note(outcome: dict[str, Any], *, pull_only: bool, pending: int | None = 0) -> str:
     title = outcome.get("title") or outcome["id"]
     if outcome.get("error"):
         reason = f"（{outcome['error']}）"
@@ -495,20 +496,24 @@ def _incomplete_note(outcome: dict[str, Any], *, pull_only: bool) -> str:
         reason = "（時間切れです）"
     if pull_only:
         return f"「{title}」の受信が終わっていません{reason}。同じコマンドをもう一度実行すると、続きから受け取ります。"
-    return (f"「{title}」の送信が終わっていません{reason}。残り {outcome['pending']} 件は保存されています。"
+    if pending is None:
+        return (f"「{title}」の送信が終わっていません{reason}。"
+                "保存されている変更は、同じコマンド（sync）をもう一度実行すると続きから送ります。")
+    return (f"「{title}」の送信が終わっていません{reason}。残り {pending} 件は保存されています。"
             "同じコマンド（sync）をもう一度実行すると、続きから送ります。")
 
 
 def sync_library(ctx: Context, selector: str | None, timeout: float, *, pull_only: bool) -> dict[str, Any]:
     """Run the sync of one library on the sidecar until it is complete, or `timeout` seconds are over.
 
-    {id, title, pulled, uploaded, pending, complete} (+ error: why a job failed, local: it is a library of this
-    PC and was not synced). A sync that is already
+    {id, title, pulled, uploaded, pending, complete, passes, measured} (+ error: why a job failed, local: it
+    is a library of this PC and was not synced). A sync that is already
     running for the library is joined; a sync that ended at its own, shorter limit is followed by another for
     the time that is left. The sidecar's refusals (no login, no network: exit code 8) are raised.
     """
     deadline = time.monotonic() + timeout
-    total: dict[str, Any] = {"id": selector, "title": None, "pulled": 0, "uploaded": 0, "pending": 0, "complete": False}
+    total: dict[str, Any] = {"id": selector, "title": None, "passes": 0, "pulled": 0, "uploaded": 0,
+                              "pending": 0, "measured": False, "complete": False}
     for _ in range(MAX_SYNC_ROUNDS):
         left = max(deadline - time.monotonic(), 1.0)
         first: list[str | None] = []
@@ -531,11 +536,14 @@ def sync_library(ctx: Context, selector: str | None, timeout: float, *, pull_onl
         job = run_job(ctx.session(), submit, out=ctx.out, reconnects=0 if ctx.args.no_resume else 2)
         if not job.succeeded:
             total["error"] = job.error or "同期のジョブが失敗しました"
+            total["measured"] = False
             return total
         result = job.result or {}
+        total["passes"] += result.get("passes", 0)
         total["pulled"] += result.get("read", 0)
         total["uploaded"] += result.get("uploaded", 0)
         total["pending"] = result.get("pending", 0)
+        total["measured"] = total["passes"] > 0
         total["complete"] = bool(result.get("complete"))
         total["stopped"] = bool(result.get("stopped"))
         if total["complete"] or total["stopped"] or not result.get("timedOut") or time.monotonic() >= deadline:
@@ -577,16 +585,18 @@ def cmd_sync(ctx: Context) -> int:
         warnings.append("Google ドライブのライブラリがありません。")
     incomplete = [row for row in results if not row["complete"]]
     for row in incomplete:
-        warnings.append(_incomplete_note(row, pull_only=args.pull_only))
+        warnings.append(_incomplete_note(row, pull_only=args.pull_only,
+                                         pending=row["pending"] if row.get("measured") else None))
     data = {"libraries": [{key: row[key] for key in ("id", "title", "pulled", "uploaded", "pending", "complete")}
                           for row in results]}
     pending = sum(row["pending"] for row in results)
-    sync = {"state": "pending" if pending else "uploaded", "pending": pending} if results else None
+    sync = {"state": "pending" if (pending or incomplete) else "uploaded", "pending": pending} if results else None
 
     def text() -> str:
         if not results:
             return "同期するライブラリはありません。"
-        rows = [[row["id"], str(row["pulled"]), str(row["uploaded"]), str(row["pending"]),
+        rows = [[row["id"], str(row["pulled"]), str(row["uploaded"]),
+                 str(row["pending"]) if row.get("measured") else "-",
                  "完了" if row["complete"] else "途中", row["title"]] for row in results]
         return table(rows, ["ID", "受信", "送信", "送信待ち", "状態", "題名"])
 

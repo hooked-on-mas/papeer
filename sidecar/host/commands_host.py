@@ -101,6 +101,9 @@ def _drive_failure(error: Exception) -> CommandError:
     if status == 401 or str(error) in _LOGIN_FAILURES or code == "invalid_grant":
         return CommandError("drive-login-required", "Google ドライブへのログインが必要です。",
                             hint="アプリで Google ドライブに接続し直してください。")
+    if isinstance(error, ValueError) and str(error).startswith("開発モードでは"):
+        return CommandError("drive-unavailable", str(error),
+                            hint="開発モードでは「開発」で始まる名前のライブラリだけを使えます。")
     return CommandError("drive-unavailable", "Google ドライブを利用できないため、書き込めませんでした。",
                         hint="ネットワークを確認してから、もう一度実行してください。")
 

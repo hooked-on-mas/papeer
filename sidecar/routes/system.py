@@ -65,14 +65,14 @@ def stop_work(end_clis: bool = False, own_requests: int = 0) -> tuple[int, bool]
     def remaining() -> float:
         return max(0.0, deadline - time.monotonic())
 
-    # Cancel the provider's own HTTP requests before waiting for request drain;
-    # this is inert when no provider hub was ever opened.
+    # Mark jobs cancelled first so an interrupted sync job sees cancel.is_set() before its sockets close,
+    # then cancel the provider's own HTTP requests before waiting for drain.
+    manager = deps.job_manager
+    cancelled = manager.close()
     from sidecar.routes import provider_owner
     provider = None; provider_stopped = True
     try: provider = provider_owner.stop_if_created()
     except Exception: provider_stopped = False  # noqa: BLE001 - preserve unknown outcome or complete cleanup
-    manager = deps.job_manager
-    cancelled = manager.close()
     if end_clis:
         end_running_clis()
     jobs_stopped = manager.wait_idle(min(SHUTDOWN_JOB_TIMEOUT, remaining()))

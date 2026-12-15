@@ -20,6 +20,16 @@ from sidecar.host.canonical_host import AuthorityError
 
 # What a check of the permission says when the login this connection was made with is gone: connect afresh.
 _STALE = ("drive-provider-auth-changed", "drive-provider-not-connected")
+# What a call on an existing (lease, operation) says when that connection/operation was revoked or expired.
+_STALE_AUTHORITY = ("provider-operation-invalid", "lease-expired", "unauthorized",
+                    "provider-attempt-invalid", "provider-unavailable", "provider-principal-changed")
+
+
+def _is_stale(error: Exception) -> bool:
+    if isinstance(error, AuthorityError) and str(error) in _STALE_AUTHORITY:
+        return True
+    return str(error) in _STALE or getattr(error, "status", None) == 401
+
 
 _instances: dict[int, "HeadlessDrive"] = {}
 _instances_lock = threading.Lock()
@@ -36,6 +46,8 @@ class HeadlessDrive:
     def connect(self, authorization: str | None, scope: dict[str, Any]) -> tuple[str, str, Any] | None:
         """(lease id, admission id, replication) of the library `scope`, opened now unless it already is.
 
+        Reuses the existing (lease, operation) when opening another library so open replications stay alive;
+        only reconnects once if the existing connection turns out stale or revoked.
         CommandError drive-login-required when there is no saved login (or it is another account's);
         other failures (offline, expired) are raised as they are, for commands_host to name."""
         with self._lock:
@@ -43,21 +55,32 @@ class HeadlessDrive:
             if found is not None:
                 self._replications[scope["libraryId"]] = found[2]
                 return found
-            if self._connection is not None:
-                # Opened before, now gone or stale: connect afresh, once (this cuts what was open).
-                self._forget()
-            lease, operation = self._connect(authorization)
-            request_id = self._hub.authority.provider_request_id(authorization, lease, scope)
-            if request_id is None:
-                raise CommandError("internal", "このライブラリの Google ドライブとの結び付きを確認できません。",
-                                   hint="アプリで開いて確認してください。")
-            self._hub.open_library(authorization, lease, operation, request_id)
-            opened = self._live(scope)
-            if opened is None:
-                raise CommandError("drive-unavailable", "Google ドライブのライブラリを開けませんでした。",
-                                   hint="ネットワークを確認してから、もう一度実行してください。")
-            self._replications[scope["libraryId"]] = opened[2]
-            return opened
+            had_connection = self._connection is not None
+            try:
+                return self._open(authorization, scope)
+            except Exception as error:
+                if had_connection and _is_stale(error):
+                    self._forget()
+                    return self._open(authorization, scope)
+                if not had_connection and self._connection is not None:
+                    # Opening failed right after a fresh reconnect_saved (e.g. network error that revoked
+                    # operation, or dev-mode refusal); drop the unused connection so the next call starts clean.
+                    self._forget()
+                raise
+
+    def _open(self, authorization: str | None, scope: dict[str, Any]) -> tuple[str, str, Any]:
+        lease, operation = self._connect(authorization)
+        request_id = self._hub.authority.provider_request_id(authorization, lease, scope)
+        if request_id is None:
+            raise CommandError("internal", "このライブラリの Google ドライブとの結び付きを確認できません。",
+                               hint="アプリで開いて確認してください。")
+        self._hub.open_library(authorization, lease, operation, request_id)
+        opened = self._live(scope)
+        if opened is None:
+            raise CommandError("drive-unavailable", "Google ドライブのライブラリを開けませんでした。",
+                               hint="ネットワークを確認してから、もう一度実行してください。")
+        self._replications[scope["libraryId"]] = opened[2]
+        return opened
 
     def replication(self, library_id: str) -> Any | None:
         """The replication connect() last gave for this library."""
@@ -88,7 +111,11 @@ class HeadlessDrive:
     def _forget(self) -> None:
         """Drop what this connection opened (reconnect_saved is about to cut it anyway)."""
         connection, self._connection = self._connection, None
+        replications = list(self._replications.values())
         self._replications.clear()
+        for replication in replications:
+            with suppress(Exception):
+                replication.suspend()
         if connection is not None:
             with suppress(AuthorityError, ValueError):
                 self._hub.authority.release(self._authorization, connection[0])  # No admission named: the whole lease.

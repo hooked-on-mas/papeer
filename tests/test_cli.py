@@ -598,10 +598,16 @@ def test_a_sync_that_does_not_get_to_the_end_is_exit_code_6_with_the_result_ok(q
     assert pulled[0] == 6 and "受信が終わっていません" in envelope(pulled[1])["warnings"][0]
     # A job that failed on the way (the network went) or was stopped is the same: saved, not sent.
     failed = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], job_state("failed", kind="sync", error="通信できませんでした")))
-    assert failed[0] == 6 and envelope(failed[1])["ok"] is True and "通信できませんでした" in envelope(failed[1])["warnings"][0]
+    failed_body = envelope(failed[1])
+    assert failed[0] == 6 and failed_body["ok"] is True and failed_body["sync"] == {"state": "pending", "pending": 0}
+    assert "通信できませんでした" in failed_body["warnings"][0] and "残り 0 件" not in failed_body["warnings"][0]
     stopped = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], job_state(
         "succeeded", kind="sync", result=synced(False, stopped=True, pending=1))))
     assert stopped[0] == 6 and "止められました" in envelope(stopped[1])["warnings"][0]
+    stopped_early = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], job_state(
+        "succeeded", kind="sync", result={"passes": 0, "read": 0, "applied": 0, "uploaded": 0, "pending": 0,
+        "more": False, "complete": False, "timedOut": False, "stopped": True})))
+    assert stopped_early[0] == 6 and envelope(stopped_early[1])["sync"]["state"] == "pending"
 
 
 def test_a_sync_the_sidecar_refuses_is_exit_code_8_and_one_library_does_not_stop_the_others(quick):
@@ -644,7 +650,12 @@ def test_sync_flag_waits_for_the_library_a_write_went_to_and_a_failure_to_send_i
     transport = FakeTransport({**routes, ("POST", "/api/commands/sync"): fail(409, "ネットワークがありません。", "drive-unavailable")})
     code, stdout, _ = run(["--json", "add", "--sync", "a.pdf"], transport)
     body = envelope(stdout)
-    assert code == 6 and body["ok"] is True and body["sync"]["state"] == "pending" and "ネットワークがありません" in body["warnings"][0]
+    assert code == 6 and body["ok"] is True and body["sync"] == {"state": "pending", "pending": 2} and "ネットワークがありません" in body["warnings"][0]
+    # A sync job that fails preserves the write's pending count and keeps state="pending".
+    failed_sync = FakeTransport({**routes, ("GET", "/api/jobs/j1"): job_state("failed", kind="sync", error="通信できませんでした")})
+    code, stdout, _ = run(["--json", "add", "--sync", "a.pdf"], failed_sync)
+    body = envelope(stdout)
+    assert code == 6 and body["ok"] is True and body["sync"] == {"state": "pending", "pending": 2} and "残り 2 件" in body["warnings"][0]
     # A library of this PC has nothing to send: the flag does nothing.
     local = FakeTransport({("POST", "/api/commands/add"): answer([])})
     assert run(["add", "--sync", "a.pdf"], local)[0] == 0 and local.paths("POST") == ["/api/commands/add"]
