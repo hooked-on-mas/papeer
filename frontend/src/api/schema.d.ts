@@ -1642,6 +1642,10 @@ export interface components {
              * @default false
              */
             full_document?: boolean;
+            /** Model */
+            model?: string | null;
+            /** Effort */
+            effort?: string | null;
         };
         /** ArticleResult */
         ArticleResult: {

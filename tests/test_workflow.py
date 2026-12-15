@@ -28,6 +28,9 @@ FIXTURE = Path(__file__).parent / "fixtures/sample.pdf"
 
 
 class FakeProvider:
+    def configuration_problem(self):
+        return None
+
     def __init__(self, cancel=None):
         # One request at a time, so tests can rely on the order of requests and pages.
         self.settings = Settings(translation_concurrency=1)

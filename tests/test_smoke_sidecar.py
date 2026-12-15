@@ -91,14 +91,13 @@ def test_health_check():
 
 
 def test_cli_status_check():
-    instance = {"pid": 4242, "port": 5123, "version": "0.2.0", "launcher": "dev", "data_dir": "x"}
-    ok = {"running": True, "instance": instance, "jobs": []}
-    check_cli_status({**ok, "instance": {**instance, "version": smoke_sidecar.__version__}})
+    sidecar = {"launcher": "dev", "version": smoke_sidecar.__version__, "home": "x", "pid": 4242, "port": 5123, "idleExit": None}
+    ok = {"sidecar": sidecar, "libraries": [], "jobs": []}
+    check_cli_status(ok)
     with pytest.raises(SmokeFailure, match="ソースの版"):
-        check_cli_status({**ok, "instance": {**instance, "version": "0.0.1"}})
-    version = {**instance, "version": smoke_sidecar.__version__}
-    for broken in ({"running": False}, [], {**ok, "instance": {**version, "pid": 0}},
-                   {**ok, "instance": {**version, "port": None}}, {**ok, "instance": version, "jobs": None}):
+        check_cli_status({**ok, "sidecar": {**sidecar, "version": "0.0.1"}})
+    for broken in ({"running": False}, [], {**ok, "sidecar": {**sidecar, "pid": 0}},
+                   {**ok, "sidecar": {**sidecar, "port": None}}, {**ok, "jobs": None}, {**ok, "libraries": None}):
         with pytest.raises(SmokeFailure):
             check_cli_status(broken)
 

@@ -6,8 +6,7 @@ the library over from it (cancelling its jobs without the user's 中止, sidecar
 the job we wait on is gone with its sidecar. Telling that apart from a 中止 in the window is what
 `Session.gone` is for: when the sidecar we talked to no longer serves the library, the request is sent
 again to the one that does (at most `reconnects` times). That is safe because the work is restartable: a
-translation reuses its cache, an import skips the PDFs already in the library (by sha256), an organize
-only proposes.
+translation reuses its cache, and a summary is only saved to the library after the job.
 """
 from __future__ import annotations
 
@@ -79,15 +78,6 @@ class JobInfo:
         return self.status == "succeeded"
 
 
-def require_success(job: JobInfo) -> JobInfo:
-    """`job` when it succeeded; otherwise the failure as a CliError (exit 1) with the sidecar's own text."""
-    if job.succeeded:
-        return job
-    if job.status == "cancelled":
-        raise CliError(job.error or "ジョブが中止されました（Papeer の画面で中止された可能性があります）。")
-    raise CliError(job.error or "ジョブが失敗しました。")
-
-
 def run_job(
     session: Session,
     submit: Callable[[Session], str],
@@ -103,7 +93,7 @@ def run_job(
 ) -> JobInfo:
     """Start a job with `submit(session)` (returns its job id) and follow it until it ends.
 
-    Returns the finished job whatever its outcome (see require_success); raises Interrupted (exit 130)
+    Returns the finished job whatever its outcome; raises Interrupted (exit 130)
     after a Ctrl+C. `reconnects` is how many times the work is started again on another sidecar; 0 (--no-resume)
     reports the loss instead. `cancel_on_interrupt` False is for following a job somebody else started:
     Ctrl+C then only stops the waiting (exit 130) and the job goes on.
@@ -147,7 +137,7 @@ def _follow(session: Session, job_id: str, out: Output, sleep: Callable[[float],
                 sleep(poll_interval)
                 continue
             except ApiError as error:
-                if error.code == CLOSING_CODE:
+                if error.raw_code == CLOSING_CODE:
                     raise _Lost("sidecar が終了処理に入りました") from None
                 raise
             silent = 0

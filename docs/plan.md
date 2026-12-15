@@ -131,7 +131,7 @@ R05、R11、R18（アプリ内移行）、R21、R22、R26。
 - [x] Stage 1e: README の旧機能の節を削る
 - [x] Stage 2: コード整理（移動と改名）
 - [ ] Stage 3a: Python の組み立て・読み出し・AI 登録
-- [ ] Stage 3b: CLI の作り直し
+- [x] Stage 3b: CLI の作り直し
 - [ ] Stage 3c: ヘッドレスの Drive と大きなライブラリの同期
 - [ ] Stage 4a: 保存形式
 - [ ] Stage 4b: 保存場所と移行ツール

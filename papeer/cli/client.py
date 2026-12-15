@@ -3,7 +3,9 @@
 A Transport sends one request and returns its status and body; it raises ConnectionLost when nothing
 answered. A Session adds what the commands need on top: the answer decoded, a failure as ApiError, and
 (when it has a connector) a new connection when the sidecar it talked to has gone, once, for a request that
-can safely be sent again (the sidecar leaves when idle, which may happen while the user reads a prompt).
+can safely be sent again (the sidecar leaves when idle, which may happen while the user reads something).
+
+A failure has the code of docs/restructure-cli.md §4.4, which decides the exit code.
 
 Standard library only (see papeer/cli/__init__.py).
 """
@@ -20,41 +22,69 @@ import urllib.request
 # The `code` of the 503 a sidecar that is leaving answers with (sidecar/lifecycle/instance.py CLOSING_CODE).
 CLOSING_CODE = "sidecar_closing"
 DEFAULT_TIMEOUT = 30.0
-# Cap on what is read of an answer: the biggest is the library list.
-MAX_BODY = 64 * 1024 * 1024
+# Cap on what is read of an answer: the biggest is a note with its images.
+MAX_BODY = 512 * 1024 * 1024
+
+EXIT_CODES = {
+    "internal": 1,
+    "usage": 2, "ambiguous-id": 2, "library-required": 2,
+    "no-sidecar": 3,
+    "not-found": 4,
+    "conflict": 5, "conflict-unresolved": 5, "translation-would-lose": 5,
+    "sync-incomplete": 6,
+    "ai-not-configured": 7, "ai-failed": 7,
+    "drive-unavailable": 8, "drive-login-required": 8,
+    "interrupted": 130,
+}
+# The code of a failure that has none of its own: from the exit code, or from the sidecar's HTTP status.
+_EXIT_DEFAULTS = {2: "usage", 3: "no-sidecar", 130: "interrupted"}
+_STATUS_DEFAULTS = {400: "usage", 401: "no-sidecar", 404: "not-found", 409: "conflict", 422: "usage"}
+# Codes of the sidecar's other errors that stand for one of the above.
+_SAME_AS = {"summary_scope_required": "usage", CLOSING_CODE: "no-sidecar"}
 
 
 class CliError(Exception):
-    """A failure to tell the user in one line, with the exit code of the command."""
+    """A failure to tell the user, with its code and the exit code of the command."""
 
-    def __init__(self, message: str, exit_code: int = 1, code: str | None = None) -> None:
+    def __init__(self, message: str, exit_code: int | None = None, code: str | None = None, *,
+                 hint: str | None = None, details: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.message = message
-        self.exit_code = exit_code
-        self.code = code
+        self.code = code or _EXIT_DEFAULTS.get(exit_code or 1, "internal")
+        self.exit_code = exit_code if exit_code is not None else EXIT_CODES.get(self.code, 1)
+        self.hint = hint
+        self.details = details
 
 
 class ConnectionLost(CliError):
-    """Nothing answered: refused, reset, timed out, or not HTTP at all."""
+    """Nothing answered: refused, reset, timed out, or not HTTP at all. `sent` False: the request certainly
+    did not arrive."""
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(f"sidecar に接続できません（{reason}）。")
+    def __init__(self, reason: str, sent: bool = True) -> None:
+        super().__init__(f"sidecar に接続できません（{reason}）。", code="no-sidecar")
         self.reason = reason
+        self.sent = sent
 
 
 class ApiError(CliError):
-    """The sidecar answered with a failure ({"detail": ..., "code": ...}, sidecar/errors.py)."""
+    """The sidecar answered with a failure ({"detail", "code", "hint"?, "details"?}, sidecar/errors.py).
+    `raw_code` is its own code, `code` the one of §4.4 that stands for it."""
 
-    def __init__(self, status: int, detail: str, code: str | None = None) -> None:
-        super().__init__(detail, 1, code)
+    def __init__(self, status: int, detail: str, code: str | None = None, *, hint: str | None = None,
+                 details: dict[str, Any] | None = None) -> None:
+        public = code if code in EXIT_CODES else _SAME_AS.get(code or "") or _STATUS_DEFAULTS.get(status, "internal")
+        if code == "summary_scope_required":
+            hint = hint or "--pages か --full を付けてください。"
+        super().__init__(detail, code=public, hint=hint, details=details)
         self.status = status
         self.detail = detail
+        self.raw_code = code
 
 
 def error_from_reply(status: int, body: bytes) -> ApiError:
     """The ApiError for a failed answer: the repo's {"detail", "code"} body, FastAPI's 422 list, or plain text."""
     detail = f"HTTP {status}"
-    code: str | None = None
+    code = hint = details = None
     try:
         data = json.loads(body.decode("utf-8", "replace"))
     except ValueError:
@@ -72,10 +102,14 @@ def error_from_reply(status: int, body: bytes) -> ApiError:
                     parts.append(f"{where}: {item['msg']}" if where else item["msg"])
             if parts:
                 detail = "入力が正しくありません（" + "; ".join(parts) + "）"
-        raw_code = data.get("code")
-        if isinstance(raw_code, str):
-            code = raw_code
-    return ApiError(status, detail, code)
+        code = data.get("code") if isinstance(data.get("code"), str) else None
+        hint = data.get("hint") if isinstance(data.get("hint"), str) else None
+        details = data.get("details") if isinstance(data.get("details"), dict) else None
+    if status == 401:
+        detail = "sidecar の認証に失敗しました（--token か PAPEER_TOKEN を確かめてください）。"
+    elif status == 403:
+        detail = f"この操作は許可されていません（{detail}）。"
+    return ApiError(status, detail, code, hint=hint, details=details)
 
 
 @dataclass
@@ -122,7 +156,8 @@ class UrllibTransport:
                 return Reply(error.code, error.read(MAX_BODY))
         except (OSError, http.client.HTTPException) as error:
             reason = getattr(error, "reason", None) or error
-            raise ConnectionLost(str(reason) or type(error).__name__) from None
+            raise ConnectionLost(str(reason) or type(error).__name__,
+                                 sent=not isinstance(reason, ConnectionRefusedError)) from None
 
 
 @dataclass(frozen=True)
@@ -171,20 +206,24 @@ class Session:
             raise ApiError(reply.status, "sidecar の応答を読めませんでした。") from None
 
     def request(self, method: str, path: str, *, body: Any = None, query: Mapping[str, str] | None = None,
-                timeout: float = DEFAULT_TIMEOUT, reconnect: bool = True) -> Any:
+                timeout: float = DEFAULT_TIMEOUT, reconnect: bool = True, idempotent: bool = True) -> Any:
         """The decoded answer. When the sidecar has gone (nothing answers and it no longer checks out, or
         it answered 503 sidecar_closing) and `reconnect`: connect again and send the request once more.
 
-        A request that reached a sidecar that then died may have been done; every command's request is
-        safe to send twice (an import skips what is in the library, a move is checked against `expected`).
+        A request that reached a sidecar that then died may have been done. `idempotent` False is for one
+        that must not be done twice (note append, delete): it is sent again only when it cannot have arrived
+        (the connection was refused, or the sidecar answered that it is leaving).
         """
         try:
             return self._once(method, path, body, query, timeout)
-        except ConnectionLost:
+        except ConnectionLost as error:
+            if not idempotent and error.sent:
+                error.hint = "実行された可能性があります。読み取りコマンドで結果を確かめてから、やり直してください。"
+                raise
             if not reconnect or self.connector is None or not self.gone() or not self.reconnect():
                 raise
         except ApiError as error:
-            if error.code != CLOSING_CODE or not reconnect or self.connector is None or not self.reconnect():
+            if error.raw_code != CLOSING_CODE or not reconnect or self.connector is None or not self.reconnect():
                 raise
         return self._once(method, path, body, query, timeout)
 
@@ -193,12 +232,6 @@ class Session:
 
     def post(self, path: str, body: Any = None, **kwargs: Any) -> Any:
         return self.request("POST", path, body=body if body is not None else {}, **kwargs)
-
-    def patch(self, path: str, body: Any = None, **kwargs: Any) -> Any:
-        return self.request("PATCH", path, body=body, **kwargs)
-
-    def delete(self, path: str, **kwargs: Any) -> Any:
-        return self.request("DELETE", path, **kwargs)
 
     # --- The sidecar going away ---
 

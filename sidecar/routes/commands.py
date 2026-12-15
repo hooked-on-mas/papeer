@@ -129,6 +129,8 @@ class PrepareSourceRequest(ItemRequest):
     kind: str
     pages: str | None = None
     replace: bool = False
+    model: str | None = None  # What the job will be given (translate --model): the check below uses them.
+    effort: str | None = None
 
 
 class RegisterTranslationRequest(ItemRequest):
@@ -308,6 +310,10 @@ def prepare_source(body: PrepareSourceRequest, authorization: str | None = Heade
         # Before any AI work: the library must be one the result can be saved to now.
         with commands_host.writing(authorization, library["id"], hub=provider_owner.current_hub()):
             pass
+    if data["action"] == "generate":
+        problem = deps.provider_for(deps.settings_for_run(body.model, body.effort)).configuration_problem()
+        if problem:
+            raise CommandError("ai-not-configured", problem, hint="アプリの設定で、AI の接続先を確かめてください。")
     return answer(data)
 
 

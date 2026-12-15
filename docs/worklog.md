@@ -19,6 +19,7 @@
 ## 記録
 
 ### 2026-12-15
+- 構成の整理 Stage 3b（画面は変更なし）：CLI を作り直し、設計 §4.3 の表のうち Drive へ送るもの（`sync`・`--sync`・`--pull-only`）と `maint` を除く全コマンドを追加。`--json` は `{ok,data,sync,warnings}`（失敗は `{ok:false,error}`）、終了コードは §4.4、`guide` と docs/cli.md を新規。翻訳・要約の前に AI の設定を確かめるため provider に `configuration_problem()`、要約に `--model/--effort`（OpenAPI 再生成）を足した。ヘッドレスの sidecar を実際に起動する結合テスト（一時の `PAPEER_HOME`・代役の AI）で add→ls→text→翻訳→要約→ノート→改名→移動→削除→復元を確認。Drive ライブラリへの書き込みはウィンドウがないと終了コード 8（ヘッドレスの Drive は 3c）。
 - Stage 3a のレビュー指摘を修正：CLI の書き込み（`commit_built`・`publish_built`）もウィンドウと同じ取り消し用の記録を保存する（無いと画面の「元に戻す」で戻せず、それ以前の履歴もそこで切れていた）。
 - 構成の整理 Stage 3a 後半（画面の動作は変更なし）：CLI の書き込み（add・note create/edit/append・rename・mv・folder・delete・restore）と翻訳・要約の登録（`/api/commands/ai/*`）を追加。削除対象と登録の規則は TS と共通の fixture で照合。`tools/migrate_legacy_data.py` を削除。aiTranslationSummary の E2E は成功。CLI 本体はこれから。
 - 構成の整理 Stage 3a 前半（画面は変更なし）：CLI 用の `/api/commands/*`（読み取りと検索）と `papeer/commands`、書き込みの土台（`commit_built`・`publish_built`、読み取り専用の許可、ウィンドウが開いている Drive ライブラリの許可の借用）を追加。書き込みコマンドと CLI 本体はこれから。

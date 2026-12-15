@@ -86,7 +86,7 @@ def summarize_source(sha256: str, body: ArticleRequest) -> JobStarted:
     elif body.full_document:
         selected = set(range(1, count + 1))
     validate_summary_pages({"page_count": count}, selected)
-    settings = deps.get_settings()
+    settings = deps.settings_for_run(body.model, body.effort)
 
     def action(cancel: threading.Event, progress: Any) -> dict:
         provider = deps.provider_for(settings, cancel)

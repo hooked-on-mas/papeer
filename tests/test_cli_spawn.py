@@ -21,6 +21,7 @@ from papeer.cli.connect import Connector, Options
 from papeer.infra import instance as discovery
 from papeer.infra.instance import LibraryLock
 
+from _cli_harness import Harness
 from _isolation import point_pc_folders
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,9 +39,10 @@ def cli_environment(tmp_path: Path, monkeypatch) -> dict[str, str]:
     return env
 
 
-def run_cli(env: dict[str, str], *args: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
+def run_cli(env: dict[str, str], *args: str, timeout: float = 120.0, stdin: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "papeer.cli", *args], cwd=ROOT, env=env, capture_output=True,
-                          text=True, encoding="utf-8", timeout=timeout)
+                          text=True, encoding="utf-8", timeout=timeout, input=stdin,
+                          stdin=None if stdin is not None else subprocess.DEVNULL)
 
 
 def end_sidecar(root: Path) -> None:
@@ -83,8 +85,8 @@ def assert_lock_is_free(root: Path, timeout: float = 5.0) -> None:
 
 
 def start_headless(idle: float) -> list[str]:
-    """Start a headless sidecar as the CLI does (no command of this version does: status, job and server stop
-    only talk to one already there); what it told the user."""
+    """Start a headless sidecar as the CLI does (the Connector, which a command that needs a library starts
+    one with); what it told the user."""
     told: list[str] = []
     assert Connector(Options(idle=idle), notify=told.append).connect().target.spawned
     return told
@@ -114,22 +116,23 @@ def test_a_command_uses_the_running_sidecar_and_server_stop_ends_it(tmp_path, mo
         assert started is not None
         listed = run_cli(env, "--json", "job", "list")
         assert listed.returncode == 0, listed.stderr
-        assert json.loads(listed.stdout) == []  # stdout is the document and nothing else.
+        assert json.loads(listed.stdout) == {"ok": True, "data": [], "sync": {"state": "none", "pending": 0},
+                                             "warnings": []}  # stdout is the document and nothing else.
         assert "起動しています" not in listed.stderr  # Not started again.
         status = run_cli(env, "--json", "--no-spawn", "status")
         assert status.returncode == 0, status.stderr
-        data = json.loads(status.stdout)
-        assert data["instance"]["pid"] == started.pid and data["instance"]["launcher"] == "cli"
-        assert data["instance"]["idle_exit"] == 30.0  # The --idle of the one that started it.
+        sidecar = json.loads(status.stdout)["data"]["sidecar"]
+        assert sidecar["pid"] == started.pid and sidecar["launcher"] == "cli"
+        assert sidecar["idleExit"] == 30.0  # The --idle of the one that started it.
         assert discovery.read_instance(root) == started
         stopped = run_cli(env, "--json", "server", "stop")
         assert stopped.returncode == 0, stopped.stderr
-        assert json.loads(stopped.stdout)["stopped"] is True
+        assert json.loads(stopped.stdout)["data"]["stopped"] is True
         wait_for(lambda: discovery.read_instance(root) is None, 20, "the discovery file to go")
         assert_lock_is_free(root)
         # With nothing running, stop is a no-op that starts nothing.
         again = run_cli(env, "--json", "server", "stop")
-        assert again.returncode == 0 and json.loads(again.stdout)["running"] is False
+        assert again.returncode == 0 and json.loads(again.stdout)["data"]["running"] is False
     finally:
         end_sidecar(root)
 
@@ -152,12 +155,12 @@ def test_the_cli_talks_to_a_window_sidecar_that_took_over_from_its_own(tmp_path,
         # The CLI follows the file to it (verified with its token) and starts nothing.
         result = run_cli(env, "--json", "--no-spawn", "job", "list", timeout=60)
         assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout) == []
-        status = json.loads(run_cli(env, "--json", "--no-spawn", "status").stdout)
-        assert status["instance"]["launcher"] == "app" and status["instance"]["pid"] == info.pid
+        assert json.loads(result.stdout)["data"] == []
+        status = json.loads(run_cli(env, "--json", "--no-spawn", "status").stdout)["data"]["sidecar"]
+        assert status["launcher"] == "app" and status["pid"] == info.pid
         # It does not stop a window's sidecar.
         stop = run_cli(env, "--json", "server", "stop")
-        assert stop.returncode == 1 and "ウィンドウ" in stop.stderr
+        assert stop.returncode == 1 and "ウィンドウ" in json.loads(stop.stdout)["error"]["message"]
         assert discovery.read_instance(root) == info
     finally:
         end_sidecar(root)
@@ -175,7 +178,8 @@ def test_no_spawn_without_a_sidecar_exits_3_and_starts_nothing(tmp_path, monkeyp
     try:
         result = run_cli(env, "--no-spawn", "--json", "job", "list")
         assert result.returncode == 3
-        assert result.stdout == "" and "Papeer が起動していません。" in result.stderr
+        error = json.loads(result.stdout)["error"]  # With --json a failure is a document on stdout, too.
+        assert error["code"] == "no-sidecar" and error["message"] == "Papeer が起動していません。" and result.stderr == ""
         assert discovery.read_instance(root) is None
         assert_lock_is_free(root)
     finally:
@@ -191,3 +195,32 @@ def test_output_to_a_pipe_is_utf8(tmp_path, monkeypatch):
                             capture_output=True)
     assert result.returncode == 3
     assert "Papeer が起動していません。" in result.stderr.decode("utf-8")
+
+
+def test_a_library_session_through_the_program_with_pipes(tmp_path, monkeypatch):
+    """papeer-cli as a script would use it: each command a process, the note text through a pipe, the answer
+    one JSON document on stdout, the exit code as the contract says. The library and the stand-in AI are the
+    harness's; the commands are real processes."""
+    harness = Harness(tmp_path, monkeypatch)
+    try:
+        harness.start()
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        paper = json.loads(run_cli(env, "--json", "add", str(ROOT / "tests" / "fixtures" / "sample.pdf")).stdout)["data"][0]["id"]
+        translated = run_cli(env, "--json", "translate", paper, "--pages", "1")
+        assert translated.returncode == 0 and translated.stderr.strip() and json.loads(translated.stdout)["data"]["registered"] is True
+        made = run_cli(env, "--json", "note", "create", "--title", "メモ", "--owner", paper, "--stdin", stdin="# 日本語の見出し\n本文\n")
+        assert made.returncode == 0, made.stderr
+        note = json.loads(made.stdout)["data"]
+        shown = run_cli(env, "--json", "note", "show", note["id"])
+        assert json.loads(shown.stdout)["data"]["content"] == "# 日本語の見出し\n本文\n"
+        stale = run_cli(env, "--json", "note", "edit", note["id"], "--expect-version", "0" * 8 + "-0000-0000-0000-" + "0" * 12,
+                        "--stdin", stdin="x")
+        assert stale.returncode == 5 and json.loads(stale.stdout)["error"]["code"] == "conflict"
+        deleted = json.loads(run_cli(env, "--json", "delete", paper).stdout)["data"]
+        assert run_cli(env, "--json", "show", paper).returncode == 4
+        assert run_cli(env, "--json", "restore", deleted["deletionId"]).returncode == 0
+        plain = run_cli(env, "ls")
+        assert plain.returncode == 0 and "Adaptive Control" in plain.stdout and paper in plain.stdout
+        assert run_cli(env, "--json", "server", "stop").returncode == 0
+    finally:
+        harness.stop()

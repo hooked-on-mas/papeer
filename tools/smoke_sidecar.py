@@ -192,17 +192,17 @@ def cli_launcher(sidecar_exe: Path) -> Path:
 
 
 def check_cli_status(body: Any) -> None:
-    """`papeer-cli --json status` against the running sidecar of this checkout (a job may still be running)."""
-    instance = body.get("instance") if isinstance(body, dict) else None
-    if not isinstance(body, dict) or body.get("running") is not True or not isinstance(instance, dict):
+    """The data of `papeer-cli --json status` against the running sidecar of this checkout (a job may still be running)."""
+    sidecar = body.get("sidecar") if isinstance(body, dict) else None
+    if not isinstance(body, dict) or not isinstance(sidecar, dict):
         raise SmokeFailure(f"status の結果が不正です: {body!r}")
-    if instance.get("version") != __version__:
-        raise SmokeFailure(f"status の版 {instance.get('version')!r} がソースの版 {__version__} と違います。")
-    pid = instance.get("pid")
-    if not isinstance(pid, int) or pid <= 0 or not isinstance(instance.get("port"), int):
-        raise SmokeFailure(f"status に sidecar の pid・ポートがありません: {instance!r}")
-    if not isinstance(body.get("jobs"), list):
-        raise SmokeFailure(f"status にジョブの一覧がありません: {body!r}")
+    if sidecar.get("version") != __version__:
+        raise SmokeFailure(f"status の版 {sidecar.get('version')!r} がソースの版 {__version__} と違います。")
+    pid = sidecar.get("pid")
+    if not isinstance(pid, int) or pid <= 0 or not isinstance(sidecar.get("port"), int):
+        raise SmokeFailure(f"status に sidecar の pid・ポートがありません: {sidecar!r}")
+    if not isinstance(body.get("libraries"), list) or not isinstance(body.get("jobs"), list):
+        raise SmokeFailure(f"status にライブラリ・ジョブの一覧がありません: {body!r}")
 
 
 def job_outcome(job: Any, job_id: str) -> dict[str, Any] | None:
@@ -537,7 +537,7 @@ class Smoke:
         check_translated_pdf(reply.body)
 
     def run_cli(self, *arguments: str) -> Any:
-        """One papeer-cli command against this sidecar; its --json result. The token is in the environment
+        """One papeer-cli command against this sidecar; the data of its --json result. The token is in the environment
         (PAPEER_TOKEN, as the CLI's documentation advises), not in the arguments."""
         assert self.cli_command is not None
         command = [*self.cli_command, "--json", "--no-spawn", "--url", self.client.base, *arguments]
@@ -550,10 +550,14 @@ class Smoke:
             raise SmokeFailure(f"papeer-cli {' '.join(arguments)} の終了コードが {done.returncode} です: "
                                f"{done.stderr.decode('utf-8', 'replace').strip()[-500:]}")
         try:
-            return json.loads(done.stdout.decode("utf-8"))
+            body = json.loads(done.stdout.decode("utf-8"))
         except ValueError:
             raise SmokeFailure(f"papeer-cli {' '.join(arguments)} の標準出力が JSON ではありません: "
                                f"{done.stdout[:200]!r}") from None
+        if not isinstance(body, dict) or body.get("ok") is not True or "data" not in body:
+            raise SmokeFailure(f"papeer-cli {' '.join(arguments)} の結果が {{ok, data, sync, warnings}} の形ではありません: "
+                               f"{done.stdout[:200]!r}")
+        return body["data"]
 
     def check_cli(self) -> None:
         check_cli_status(self.run_cli("status"))

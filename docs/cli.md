@@ -1,202 +1,101 @@
-# コマンドライン（papeer-cli）
+# papeer-cli の使い方
 
-`papeer-cli` は、Papeer をターミナルやスクリプトから操作するコマンドです。PDF の取り込み、フォルダーの整理、翻訳の開始、ジョブの確認ができます。ライブラリのデータベースやファイルは直接触らず、Papeer 本体と同じバックエンド（sidecar）に HTTP で依頼するため、ジョブの排他やスナップショットの保護はウィンドウで操作したときと同じです。
+Papeer のライブラリ（論文の PDF と、そのノート・要約）をコマンドラインから操作します。AI エージェント（Claude Code など）が、ウィンドウを開かずに論文の取り込み・翻訳・要約・整理・ノート編集をするための道具です。
 
-> 構成の整理（[restructure-cli.md](restructure-cli.md)）の間に使えるコマンドは `status`・`job`・`server stop`・`setup-path` だけです。この文書のほかのコマンドは Stage 3b で作り直すまで動きません。
+- Papeer のウィンドウが開いていれば、そのウィンドウの sidecar につなぎます。閉じていれば、ウィンドウなしの sidecar を自動で起動してつなぎます（何も依頼がなければ約 10 秒で自分で終了します。AI のジョブ中は終了しません）。
+- インストール版は `papeer-cli`（`papeer-cli setup-path` でターミナルから呼べるようになります）。ソースの開発環境は `just cli <コマンド>` で、開発用のデータ（`%LOCALAPPDATA%\PapeerDev`）を使います。**インストール版のデータは、利用者に頼まれた作業以外では変更しないでください。**
+- 場所を変えるには `--home DIR`（環境変数 `PAPEER_HOME` と同じ）。接続先を直接決めるには `--url` と `--token`。
 
-## 入手とインストール
+## エージェント向けの約束
 
-インストーラーで入れた Papeer には、`sidecar` フォルダーの中に `papeer-cli`（Windows は `papeer-cli.exe`）が入っています。`papeer.exe`（アプリ本体）とは別のファイルです。
+- `--json`（または環境変数 `PAPEER_CLI_JSON=1`）を付けると、標準出力は JSON 1 つだけです。使い方の誤りやエラーのときも同じです。
+  - 成功: `{"ok": true, "data": …, "sync": {"state": "none|pending|uploaded", "pending": 0}, "warnings": []}`
+  - 失敗: `{"ok": false, "error": {"code": "…", "message": "…", "hint": "…", "details": {…}}}`（`hint`・`details` は無ければ null）
+- 進捗・警告・案内は標準エラー出力に 1 行ずつ（色なし）です。キーとエラーコードは英語で固定、メッセージは日本語です。`--json` なしの出力は表と素の文字です。
+- `warnings` と `sync` は読み捨てないでください。`sync.state` が `pending` なら、Google ドライブへの送信待ちが残っています。
+- ID: 資料・フォルダー・ライブラリ・注釈・削除記録はすべて UUID で、出力は常に完全な ID です。入力は完全な ID か、読み出し系（`ls` `show` `text` `annotations` `note show` `summary` `search` と `--library`）だけは 8 文字以上の一意な先頭部分でも構いません。書き込み系は完全な ID（フォルダーはパスでも）。
+- `--library ID|題名`: ライブラリが 1 つならそれ、複数なら設定の既定のライブラリ。決まらないときは終了コード 2（`library-required`）で一覧を返します。
+- ページ番号は、ウィンドウで見える文書の位置（1 から）です。`--pages 1-3,7` のように書きます。
+- 同じ指示をやり直しても安全にしてあります: `add` は同じ中身の PDF を追加せず既存の ID を返し、`translate`・`summarize` はライブラリに結果があれば AI を呼びません。`note edit` は版が合うときだけ書きます。
 
-| OS | 場所 |
-| --- | --- |
-| Windows | インストール先の `sidecar\papeer-cli.exe`（`papeer.exe` の隣の `sidecar` フォルダー。ユーザー単位の NSIS インストーラーの既定は `%LOCALAPPDATA%\Papeer\sidecar\`） |
-| macOS | `/Applications/Papeer.app/Contents/Resources/sidecar/papeer-cli` |
-| Linux（.deb） | `/usr/lib/Papeer/sidecar/papeer-cli` |
-
-ソースからは `just cli <コマンド>`（`uv run python -m papeer.cli` と同じ）で実行できます。空白を含むパスは `just` が空白で分けてしまうため、そのときは `uv run python -m papeer.cli add "C:\papers\a b.pdf"` のように直接実行してください。Windows の `just` は失敗の終了コードを 1 にまとめるため、終了コードで分岐するスクリプトも `uv run python -m papeer.cli` を使ってください。
-
-### 名前だけで呼べるようにする
-
-**Windows**：インストールしたフォルダーの `papeer-cli.exe` を一度実行します。
-
-```text
-"<インストール先>\sidecar\papeer-cli.exe" setup-path
-```
-
-そのフォルダーをユーザーの `Path`（`HKCU\Environment`）に追加します。管理者権限は要りません。すでに入っている項目は並び順も書き方もそのまま残し、同じフォルダーを重ねて入れることもありません。新しく開いたターミナルから `papeer-cli` で呼べます（すでに開いているターミナルには反映されません）。
-
-元に戻すには `papeer-cli setup-path --remove` を実行します。追加したフォルダーだけを取り除きます。アンインストールしても PATH の項目は残る（インストーラーは PATH を編集しません）ので、アンインストールの前に `--remove` を実行してください。
-
-**macOS・Linux**：シェルの設定ファイルは書き換えません。`setup-path` が、その場所に合わせたリンクの作り方を表示します。
-
-```sh
-mkdir -p ~/.local/bin && ln -s "/Applications/Papeer.app/Contents/Resources/sidecar/papeer-cli" ~/.local/bin/papeer-cli
-```
-
-`~/.local/bin` が PATH に入っていなければ、`~/.profile` などに `export PATH="$HOME/.local/bin:$PATH"` を足してください。外すときは `rm ~/.local/bin/papeer-cli` です（`setup-path --remove` はこのコマンドを表示します）。
-
-## どこに接続するか
-
-`papeer-cli` は、次の順で接続先を決めます。
-
-1. `--url`（と `--token`）、または環境変数 `PAPEER_CLI_URL`（と `PAPEER_TOKEN`）で指定した sidecar。
-2. このライブラリを開いている Papeer（ウィンドウ）の sidecar。ウィンドウが開いていれば、その sidecar に接続します。ウィンドウには、CLI が始めたジョブの進み具合もそのまま表示されます。
-3. どちらもなければ、ヘッドレス（ウィンドウなし）の sidecar を自動で起動して接続します。`--no-spawn` を付けると起動せず、終了コード 3 で終わります。
-
-- ヘッドレスの sidecar は、何も依頼がなくなって `--idle` の秒数（既定 10 秒）がたつと自分で終了します。続けて実行するコマンドは、同じ sidecar を使い回します。止めたいときは `papeer-cli server stop` です（ウィンドウの sidecar は止めません）。
-- 1 つのライブラリを扱う sidecar は 1 つだけです。ヘッドレスの sidecar が動いている間に Papeer のウィンドウを開くと、ウィンドウが引き継ぎます。ヘッドレス側の実行中のジョブは止まりますが（途中までの訳文とキャッシュは残ります）、CLI は引き継いだ sidecar に同じ依頼を出し直します（最大 2 回。翻訳はキャッシュが効き、取り込みは重複を飛ばすので、やり直しても結果は変わりません。`--no-resume` で出し直さずに失敗として終われます）。
-- ウィンドウでジョブを中止したときは、依頼が中止されたものとして終了コード 1 で終わります。
-- ライブラリの場所は `--data-dir`、なければ環境変数 `PAPEER_DATA_DIR`、なければ標準の場所です（README「データの保存場所」）。別のライブラリを指定すれば、そのライブラリを扱う別の sidecar が使われます。
-
-接続先の情報（ポートとトークン）は、このPCだけのフォルダー（`PapeerSync\instances\`）に、ライブラリごとのファイルとして置かれます。同期やバックアップの対象には入りません。
-
-## コマンド
-
-```text
-papeer-cli [共通のオプション] コマンド [引数]
-```
-
-| コマンド | 内容 |
-| --- | --- |
-| `status` | 接続先（ウィンドウ／ヘッドレス）・版・ライブラリの場所・実行中のジョブ。起動していなければ終了コード 3（sidecar は起動しません） |
-| `add PATH... [-f FOLDER] [-r] [--no-wait]` | PDF の取り込み |
-| `ls [FOLDER] [-q QUERY] [--all]` | 論文の一覧 |
-| `folder list / create / rename / delete / restore` | フォルダーの操作 |
-| `mv PAPER... --to FOLDER` | 論文の移動 |
-| `organize [FOLDER] [--papers ID...] [...]` | AI にフォルダー分けの案を作らせて適用 |
-| `translate PAPER [-p PAGES] [...]` | 翻訳 |
-| `job list / show / cancel` | ジョブの確認・中止 |
-| `server stop` | CLI が起動したヘッドレスの sidecar を停止 |
-| `setup-path [--remove]` | PATH の設定（上の「名前だけで呼べるようにする」） |
-
-論文は ID の先頭 6 文字以上で指定できます（一意に決まらないときは候補を表示して終了コード 1）。ID は `ls` で確認します。フォルダーは `親 / 子` の形で階層を書きます。`""`（空）は未分類です。
-
-### add：取り込み
-
-```text
-papeer-cli add paper.pdf
-papeer-cli add "C:\papers\*.pdf" --folder 試験
-papeer-cli add C:\papers -r -f "強化学習 / 方策勾配"
-```
-
-`*` などのパターンは CLI が展開します（Windows のシェルは展開しません）。フォルダーを渡すときは `-r` が必要で、サブフォルダーまで PDF を探します。`--folder` のフォルダーがなければ作ります。ライブラリにすでにある PDF（同じ内容）は「重複」と表示し、追加しません。既定では取り込みが終わるまで進み具合を表示して待ちます。
-
-### ls：一覧
-
-```text
-papeer-cli ls
-papeer-cli ls "強化学習" -q policy
-papeer-cli ls ""
-```
-
-`FOLDER` を指定するとそのフォルダーに直接入っている論文だけ（`""` で未分類）、`--all` でサブフォルダーの論文も含めます。`-q` はタイトルなどの検索です。
-手書きノートも一覧に並び、「翻訳」の列には「ノート」と出ます。`--json` の各項目には `kind`（`pdf` または `notebook`）、`parent_id`、持っているメモ・資料の数（`attachment_count`）・専用ノートの数（`owned_notebook_count`）・紐づけの数（`link_count`）が入ります。
-
-### folder：フォルダー
-
-```text
-papeer-cli folder list
-papeer-cli folder create "強化学習 / 方策勾配"
-papeer-cli folder rename "強化学習" "RL"
-papeer-cli folder delete "古い分類" --yes
-papeer-cli folder restore <トークン>
-```
-
-削除すると、中の論文は未分類に移り（論文は消えません）、元に戻すための `folder restore` のコマンドを表示します。対話できない環境（パイプ・`--json`）では `--yes` が必要です。フォルダーは仮想的なもので、PDF ファイルが動くことはありません。
-
-### mv：移動
-
-```text
-papeer-cli mv a1b2c3 d4e5f6 --to "制御 / 強化学習"
-```
-
-複数の論文を 1 回の操作としてまとめて移動します（一部だけ失敗することはありません）。移動先がなければ作ります。
-
-### organize：AI でフォルダー分け
-
-```text
-papeer-cli organize "" --instruction "研究分野別に"
-papeer-cli organize "" --dry-run --save proposal.json
-papeer-cli organize --papers a1b2c3 d4e5f6 --yes
-papeer-cli organize "制御" --previous proposal.json --feedback "もっと粗く"
-```
-
-ウィンドウの「AIでフォルダーに分ける」（[docs/archive/organize.md](archive/organize.md)）と同じ機能です。AI が作った案を表にして表示し、`[y/N]` で確認してから適用します。
-
-- `FOLDER` を省略すると未分類を対象にします（`FOLDER` の直下の論文だけ。子フォルダーは含みません）。`--papers` で論文を直接指定すると、フォルダーの代わりにそれらを対象にします。
-- 対象は 300 件までです。
-- `--yes` は確認せずに適用します。`--dry-run` は案を表示するだけです。端末ではなく `--yes` も付けていないときは、案を表示して終了コード 1 で終わります（適用しません）。
-- `--save FILE` は案を JSON で保存します。`--previous FILE --feedback TEXT` で、保存した案を土台に作り直せます。
-- `--model`・`--effort` はこの実行だけのモデルと推論の強さです。
-
-> **AI を呼びます。** 設定している AI 接続を使うため、API 接続では料金がかかり、CLI 接続では利用枠を使います。`--dry-run` でも AI は呼びます（適用しないだけです）。
-
-### translate：翻訳
-
-```text
-papeer-cli translate a1b2c3
-papeer-cli translate a1b2c3 --pages 1-3,5
-papeer-cli translate a1b2c3 --plan
-```
-
-`--plan` は翻訳せず、どのページを AI に送り、どのページは保存済みの訳を再利用するかだけを表示します（AI は呼びません）。指定がなければ全ページが対象です。翻訳は AI を呼びます。完了すると翻訳したページ・使ったモデル・使用量を表示します。
-
-### job：ジョブ
-
-```text
-papeer-cli job list
-papeer-cli job show <ジョブ ID> --wait
-papeer-cli job cancel <ジョブ ID>
-```
-
-起動している sidecar にだけ問い合わせます（なければ終了コード 3。ここでは sidecar を起動しません）。`job show --wait` はジョブが終わるまで待ち、成功以外なら終了コード 1 です。
+| 終了コード | 意味 | エラーコード |
+|---|---|---|
+| 0 | 成功 | |
+| 1 | その他の失敗 | `internal` |
+| 2 | 使い方の誤り・ID があいまい・ライブラリ未指定 | `usage` `ambiguous-id` `library-required` |
+| 3 | sidecar につなげない（`--no-spawn` など） | `no-sidecar` |
+| 4 | 見つからない | `not-found` |
+| 5 | 競合（版が違う・競合が未解決・訳文の置き換えで訳文や書き込みが失われる） | `conflict` `conflict-unresolved` `translation-would-lose` |
+| 7 | AI が未設定・失敗 | `ai-not-configured` `ai-failed` |
+| 8 | Google ドライブのライブラリに書けない（何も保存していない） | `drive-unavailable` `drive-login-required` |
+| 130 | 中断（Ctrl+C） | `interrupted` |
 
 ## 共通のオプション
 
-どのコマンドでも、コマンド名の前後どちらにも書けます。
+`--json` `--library ID|題名` `--home DIR` `--no-spawn`（sidecar を起動しない。なければ終了コード 3） `--idle 秒`（起動した sidecar が何もなければ終了するまで。既定 10） `--url` `--token` `--quiet`（進捗と補足を出さない） `--no-resume`（AI のジョブ中に sidecar が引き継がれても、やり直さず失敗にする）。コマンドの前でも後ろでも指定できます。
 
-| オプション | 内容 |
-| --- | --- |
-| `--json` | 結果を標準出力に JSON で出す（進捗・注意・エラーは標準エラー出力）。確認の質問はしない |
-| `--quiet` | 進捗と補足のメッセージを出さない |
-| `--data-dir DIR` | ライブラリのフォルダー（環境変数 `PAPEER_DATA_DIR`） |
-| `--no-spawn` | ヘッドレスの sidecar を起動しない（終了コード 3） |
-| `--no-resume` | sidecar が終了・引き継ぎされても、同じ依頼を出し直さずに失敗として終わる |
-| `--idle SEC` | 起動したヘッドレスの sidecar が、何もなければ終了するまでの秒数（既定 10） |
-| `--url URL`・`--token TOKEN` | 接続先の sidecar を直接指定する（環境変数 `PAPEER_CLI_URL`・`PAPEER_TOKEN`） |
+## コマンド
 
-`--json` を付けると、標準出力には JSON だけが出ます。スクリプトからは終了コードと標準出力の JSON を使ってください。
+`data` は `--json` のときの中身です。
 
-```sh
-papeer-cli --json ls | jq -r '.[].id'
-```
+| コマンド | 主な引数 | data |
+|---|---|---|
+| `status` | | `{sidecar:{launcher, version, home, pid, port, idleExit}, libraries:[{id, title, storage, items, pendingUploads, conflicts}], jobs}` |
+| `library list` | | `[{id, title, storage: local\|google-drive, default}]` |
+| `ls [FOLDER]` | `--kind pdf\|markdown\|notebook\|attachment` `--all`（下のフォルダーも） `--owner ID`（付属するノート・要約・添付） | `[{id, kind, title, folder:{id,path}, ownerId, tags, read, pageCount, translatedPages, summaryId}]` |
+| `folders` | | `[{id, path, parentId, items}]` |
+| `show ID` | | `ls` の行＋ `bibliography` `children` `links` `annotationCounts` `translatedPageNumbers` |
+| `text ID` | `--pages 1-3` `--side original\|translation` | `{pages:[{page, text}]}`（訳のないページの text は null） |
+| `annotations ID` | `--pages` `--kind sticky\|highlight\|text\|pen\|line\|arrow\|rect\|ellipse` | `[{id, kind, side, page, text, quote, color}]` |
+| `note show ID` | `--export-images DIR` | `{id, title, version, content, images}`（`content` の画像は `papeer://resource/…` のまま。書き出すと `images[].file`） |
+| `summary ID` | `--export-images DIR` | PDF の要約ノートの `note show`（なければ終了コード 4） |
+| `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
+| `add PATH…` | `--folder F`（なければ作る） `--title T`（1 件のとき） `-r`（フォルダーの中の PDF を全部） | `[{path, id, title, status: added\|exists}]` |
+| `translate ID` | `--pages` `--model` `--effort` `--no-wait` `--replace` | `{id, translatedPages, registered}`（`--no-wait` では `jobId` も） |
+| `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
+| `note create` | `--title T` `--owner ID`（資料の付属ノートに） `--folder F` `--file F` または `--stdin` | `{id, version}` |
+| `note edit ID` | `--expect-version V`（必須） `--file F` または `--stdin` | `{id, version}` |
+| `note append ID` | `--file F` または `--stdin` | `{id, version}` |
+| `rename ID 題名` | 資料・フォルダー共通 | `{id, title}` |
+| `mv ID… --to FOLDER` | `/` は一番上 | `{moved:[id]}` |
+| `folder create PATH` | `親/子`。なければ順に作る | `{id, path}` |
+| `folder move ID --to PARENT` | `--dry-run` | `{id, path}` |
+| `folder delete ID` | `--dry-run`（中身は 1 つ上へ移る） | `{id, path, parent, folders, items}` |
+| `delete ID…` | `--dry-run` `--force`（20 件を超えるとき） | `{deletionId, items:[{id, title, kind}]}` |
+| `restore DELETION_ID` | | `{restored:[id]}` |
+| `job list` `job show ID` `job wait ID` `job cancel ID` | | ジョブ（`job_id kind status message done total running paper_id result error`） |
+| `server stop` | ウィンドウなしの sidecar を止める（ウィンドウのものは止めない） | `{running, stopped, pid}` |
+| `setup-path` | `--remove` | |
+| `guide` | | `{guide}`（この文書） |
 
-## 終了コード
+ファイルは、CLI がパスを渡して sidecar が直接読みます（同じ PC の同じ利用者）。`--file` は相対パスでも構いません。`--stdin` は UTF-8 の本文を標準入力から読みます（Windows PowerShell 5.1 のパイプは UTF-8 にならないので、`--file` を使ってください）。画像は `![](fig.png)` のようにローカルのファイルを書くと、ライブラリの画像として取り込まれます（`--file` のあるフォルダー、`--stdin` なら今のフォルダーから）。
 
-| コード | 意味 |
-| --- | --- |
-| 0 | 成功 |
-| 1 | 失敗（ジョブの失敗・中止、対象が見つからない、確認できない環境で適用しなかったなど） |
-| 2 | 使い方の誤り（引数の不足・不正など） |
-| 3 | 接続先がない（`--no-spawn`、`status`・`job` で sidecar が起動していない、ヘッドレスの sidecar を起動できなかった、`--url` に接続できない） |
-| 130 | Ctrl+C による中断 |
+## 翻訳と要約
 
-## 環境変数
+- `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。
+- 30 ページ以上の PDF の要約は、`--pages` か `--full` が要ります（なければ終了コード 2）。`--pages` の番号は文書の位置です。
+- 時間がかかるときは `--no-wait` でジョブ ID を受け取り、`job wait ID` で待ち（失敗なら終了コード 7）、そのあと**同じ `translate`／`summarize` をもう一度**実行してください。できあがった結果を AI を呼ばずに登録します。やり直しても安全です。
+- 今の訳文のページに書き込みがある、または今は訳文のあるページが新しい訳で訳文を失う場合は、登録せず終了コード 5（`translation-would-lose`。`details` に `lostPages` と `annotations`）。置き換えてよいときだけ `--replace` を付けて、同じコマンドをもう一度実行してください（直後なら、アプリの「元に戻す」で戻せます）。
+- 同じ PDF のジョブがすでに動いていると終了コード 5（`details.jobId`）。`job wait` で待ってからやり直します。
+- AI の接続先が使えない（コマンドが見つからない・モデル名がない）と、ジョブを始める前に終了コード 7（`ai-not-configured`）。設定はアプリの設定画面で行います。
+- `--model`・`--effort` はその回だけの指定です。
 
-| 変数 | 用途 |
-| --- | --- |
-| `PAPEER_DATA_DIR` | ライブラリのフォルダー（`--data-dir` が優先） |
-| `PAPEER_CLI_URL` | 接続先の sidecar の URL（`--url` が優先）。`http://127.0.0.1:ポート` の形 |
-| `PAPEER_TOKEN` | `--url` で接続するときの認証トークン |
+## ノートの編集
 
-トークンは、コマンドライン引数（`--token`）よりも環境変数で渡してください。引数はプロセスの一覧から他のプログラムにも見えます。
+- `note show ID` が返す `version` を `note edit --expect-version` に渡します。読んだ後にノートが変わっていれば何も書かず終了コード 5（`details.currentVersions`）。読み直してからやり直してください。
+- ノートに足すだけなら `note append`（末尾に空行を挟んで足します）。ノートの競合がすでにあると終了コード 5（`conflict-unresolved`）。アプリで直してもらってください。
 
-## 注意
+## 削除と復元
 
-- **設定画面で入力しただけの API キーは、ヘッドレスの sidecar では使えません。** 設定ダイアログで入力して保存していないキーは、ウィンドウの sidecar のメモリーにしかありません。CLI でヘッドレスの sidecar を使うときは、設定を保存するか、ウィンドウを開いておいてください（ウィンドウが開いていれば、その sidecar に接続します）。
-- **`--no-wait` とヘッドレスの sidecar**：`add --no-wait`・`translate --no-wait` はジョブを始めてすぐ終わりますが、ヘッドレスの sidecar はそのジョブを終えてから終了します。終了した後に `job show` を実行しても、ジョブは見つかりません（ジョブは sidecar のメモリーにあるため）。結果を知りたいときは、既定の待つ実行を使うか、`ls` などでライブラリを確かめてください。ウィンドウが開いていれば、ジョブはウィンドウに表示されます。
-- `--idle` は、すでに動いている sidecar に接続するときは無視されます（起動するときだけ効きます）。
-- **Ctrl+C**：CLI が始めたジョブ（`add`・`translate`・`organize`）は、Ctrl+C で中止の依頼を出し、終了コード 130 で終わります。`job show --wait` の Ctrl+C は待つのをやめるだけで、ジョブは中止しません。
-- ヘッドレスの sidecar のログは、このPCだけのフォルダーの `logs\sidecar.log`（Windows は `%LOCALAPPDATA%\PapeerSync\logs\`）に書かれます。起動できなかったときは、ここを確認してください。
-- 同じライブラリを開ける Papeer は 1 つだけです。ウィンドウを 2 つ開こうとすると、あとから開いた方が「このライブラリは別の Papeer が使用中です」と表示して終了します。
+- `delete` はすぐ戻せる削除です（`restore DELETION_ID`）。資料に付属するノート・要約・添付も一緒に削除されます。まず `--dry-run` で対象を確かめると確実です。`deletionId` は控えてください。
+- 書き込み系は完全な ID だけを受け付けます。
+
+## してはいけないこと
+
+- **利用者がウィンドウで開いている PDF は翻訳・要約しない。開いているノートは編集しない。** ウィンドウの保存と分岐して、競合が出ます。
+- ローカルのライブラリをウィンドウで開いている間の CLI の変更は、ウィンドウを開き直すまで一覧に出ません。
+- 利用者に頼まれていない削除・改名・移動をしない。`status` に競合（`conflicts`）が出たら、直さず利用者に知らせてください。
+
+## Google ドライブのライブラリ
+
+読み出しは、ウィンドウがなくてもオフラインでもできます。書き込みは、アプリがそのライブラリを開いている間だけできます（開いていないと終了コード 8、何も保存されません）。送信はアプリが行い、`sync.pending` が送信待ちの件数です。

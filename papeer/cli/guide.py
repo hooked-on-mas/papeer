@@ -1,0 +1,107 @@
+"""The guide `papeer-cli guide` prints for AI agents: the same text as docs/cli.md (tests/test_cli.py checks it).
+
+Held as a string so that the installed papeer-cli, which has no docs folder, can print it.
+"""
+
+GUIDE = r"""# papeer-cli の使い方
+
+Papeer のライブラリ（論文の PDF と、そのノート・要約）をコマンドラインから操作します。AI エージェント（Claude Code など）が、ウィンドウを開かずに論文の取り込み・翻訳・要約・整理・ノート編集をするための道具です。
+
+- Papeer のウィンドウが開いていれば、そのウィンドウの sidecar につなぎます。閉じていれば、ウィンドウなしの sidecar を自動で起動してつなぎます（何も依頼がなければ約 10 秒で自分で終了します。AI のジョブ中は終了しません）。
+- インストール版は `papeer-cli`（`papeer-cli setup-path` でターミナルから呼べるようになります）。ソースの開発環境は `just cli <コマンド>` で、開発用のデータ（`%LOCALAPPDATA%\PapeerDev`）を使います。**インストール版のデータは、利用者に頼まれた作業以外では変更しないでください。**
+- 場所を変えるには `--home DIR`（環境変数 `PAPEER_HOME` と同じ）。接続先を直接決めるには `--url` と `--token`。
+
+## エージェント向けの約束
+
+- `--json`（または環境変数 `PAPEER_CLI_JSON=1`）を付けると、標準出力は JSON 1 つだけです。使い方の誤りやエラーのときも同じです。
+  - 成功: `{"ok": true, "data": …, "sync": {"state": "none|pending|uploaded", "pending": 0}, "warnings": []}`
+  - 失敗: `{"ok": false, "error": {"code": "…", "message": "…", "hint": "…", "details": {…}}}`（`hint`・`details` は無ければ null）
+- 進捗・警告・案内は標準エラー出力に 1 行ずつ（色なし）です。キーとエラーコードは英語で固定、メッセージは日本語です。`--json` なしの出力は表と素の文字です。
+- `warnings` と `sync` は読み捨てないでください。`sync.state` が `pending` なら、Google ドライブへの送信待ちが残っています。
+- ID: 資料・フォルダー・ライブラリ・注釈・削除記録はすべて UUID で、出力は常に完全な ID です。入力は完全な ID か、読み出し系（`ls` `show` `text` `annotations` `note show` `summary` `search` と `--library`）だけは 8 文字以上の一意な先頭部分でも構いません。書き込み系は完全な ID（フォルダーはパスでも）。
+- `--library ID|題名`: ライブラリが 1 つならそれ、複数なら設定の既定のライブラリ。決まらないときは終了コード 2（`library-required`）で一覧を返します。
+- ページ番号は、ウィンドウで見える文書の位置（1 から）です。`--pages 1-3,7` のように書きます。
+- 同じ指示をやり直しても安全にしてあります: `add` は同じ中身の PDF を追加せず既存の ID を返し、`translate`・`summarize` はライブラリに結果があれば AI を呼びません。`note edit` は版が合うときだけ書きます。
+
+| 終了コード | 意味 | エラーコード |
+|---|---|---|
+| 0 | 成功 | |
+| 1 | その他の失敗 | `internal` |
+| 2 | 使い方の誤り・ID があいまい・ライブラリ未指定 | `usage` `ambiguous-id` `library-required` |
+| 3 | sidecar につなげない（`--no-spawn` など） | `no-sidecar` |
+| 4 | 見つからない | `not-found` |
+| 5 | 競合（版が違う・競合が未解決・訳文の置き換えで訳文や書き込みが失われる） | `conflict` `conflict-unresolved` `translation-would-lose` |
+| 7 | AI が未設定・失敗 | `ai-not-configured` `ai-failed` |
+| 8 | Google ドライブのライブラリに書けない（何も保存していない） | `drive-unavailable` `drive-login-required` |
+| 130 | 中断（Ctrl+C） | `interrupted` |
+
+## 共通のオプション
+
+`--json` `--library ID|題名` `--home DIR` `--no-spawn`（sidecar を起動しない。なければ終了コード 3） `--idle 秒`（起動した sidecar が何もなければ終了するまで。既定 10） `--url` `--token` `--quiet`（進捗と補足を出さない） `--no-resume`（AI のジョブ中に sidecar が引き継がれても、やり直さず失敗にする）。コマンドの前でも後ろでも指定できます。
+
+## コマンド
+
+`data` は `--json` のときの中身です。
+
+| コマンド | 主な引数 | data |
+|---|---|---|
+| `status` | | `{sidecar:{launcher, version, home, pid, port, idleExit}, libraries:[{id, title, storage, items, pendingUploads, conflicts}], jobs}` |
+| `library list` | | `[{id, title, storage: local\|google-drive, default}]` |
+| `ls [FOLDER]` | `--kind pdf\|markdown\|notebook\|attachment` `--all`（下のフォルダーも） `--owner ID`（付属するノート・要約・添付） | `[{id, kind, title, folder:{id,path}, ownerId, tags, read, pageCount, translatedPages, summaryId}]` |
+| `folders` | | `[{id, path, parentId, items}]` |
+| `show ID` | | `ls` の行＋ `bibliography` `children` `links` `annotationCounts` `translatedPageNumbers` |
+| `text ID` | `--pages 1-3` `--side original\|translation` | `{pages:[{page, text}]}`（訳のないページの text は null） |
+| `annotations ID` | `--pages` `--kind sticky\|highlight\|text\|pen\|line\|arrow\|rect\|ellipse` | `[{id, kind, side, page, text, quote, color}]` |
+| `note show ID` | `--export-images DIR` | `{id, title, version, content, images}`（`content` の画像は `papeer://resource/…` のまま。書き出すと `images[].file`） |
+| `summary ID` | `--export-images DIR` | PDF の要約ノートの `note show`（なければ終了コード 4） |
+| `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
+| `add PATH…` | `--folder F`（なければ作る） `--title T`（1 件のとき） `-r`（フォルダーの中の PDF を全部） | `[{path, id, title, status: added\|exists}]` |
+| `translate ID` | `--pages` `--model` `--effort` `--no-wait` `--replace` | `{id, translatedPages, registered}`（`--no-wait` では `jobId` も） |
+| `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
+| `note create` | `--title T` `--owner ID`（資料の付属ノートに） `--folder F` `--file F` または `--stdin` | `{id, version}` |
+| `note edit ID` | `--expect-version V`（必須） `--file F` または `--stdin` | `{id, version}` |
+| `note append ID` | `--file F` または `--stdin` | `{id, version}` |
+| `rename ID 題名` | 資料・フォルダー共通 | `{id, title}` |
+| `mv ID… --to FOLDER` | `/` は一番上 | `{moved:[id]}` |
+| `folder create PATH` | `親/子`。なければ順に作る | `{id, path}` |
+| `folder move ID --to PARENT` | `--dry-run` | `{id, path}` |
+| `folder delete ID` | `--dry-run`（中身は 1 つ上へ移る） | `{id, path, parent, folders, items}` |
+| `delete ID…` | `--dry-run` `--force`（20 件を超えるとき） | `{deletionId, items:[{id, title, kind}]}` |
+| `restore DELETION_ID` | | `{restored:[id]}` |
+| `job list` `job show ID` `job wait ID` `job cancel ID` | | ジョブ（`job_id kind status message done total running paper_id result error`） |
+| `server stop` | ウィンドウなしの sidecar を止める（ウィンドウのものは止めない） | `{running, stopped, pid}` |
+| `setup-path` | `--remove` | |
+| `guide` | | `{guide}`（この文書） |
+
+ファイルは、CLI がパスを渡して sidecar が直接読みます（同じ PC の同じ利用者）。`--file` は相対パスでも構いません。`--stdin` は UTF-8 の本文を標準入力から読みます（Windows PowerShell 5.1 のパイプは UTF-8 にならないので、`--file` を使ってください）。画像は `![](fig.png)` のようにローカルのファイルを書くと、ライブラリの画像として取り込まれます（`--file` のあるフォルダー、`--stdin` なら今のフォルダーから）。
+
+## 翻訳と要約
+
+- `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。
+- 30 ページ以上の PDF の要約は、`--pages` か `--full` が要ります（なければ終了コード 2）。`--pages` の番号は文書の位置です。
+- 時間がかかるときは `--no-wait` でジョブ ID を受け取り、`job wait ID` で待ち（失敗なら終了コード 7）、そのあと**同じ `translate`／`summarize` をもう一度**実行してください。できあがった結果を AI を呼ばずに登録します。やり直しても安全です。
+- 今の訳文のページに書き込みがある、または今は訳文のあるページが新しい訳で訳文を失う場合は、登録せず終了コード 5（`translation-would-lose`。`details` に `lostPages` と `annotations`）。置き換えてよいときだけ `--replace` を付けて、同じコマンドをもう一度実行してください（直後なら、アプリの「元に戻す」で戻せます）。
+- 同じ PDF のジョブがすでに動いていると終了コード 5（`details.jobId`）。`job wait` で待ってからやり直します。
+- AI の接続先が使えない（コマンドが見つからない・モデル名がない）と、ジョブを始める前に終了コード 7（`ai-not-configured`）。設定はアプリの設定画面で行います。
+- `--model`・`--effort` はその回だけの指定です。
+
+## ノートの編集
+
+- `note show ID` が返す `version` を `note edit --expect-version` に渡します。読んだ後にノートが変わっていれば何も書かず終了コード 5（`details.currentVersions`）。読み直してからやり直してください。
+- ノートに足すだけなら `note append`（末尾に空行を挟んで足します）。ノートの競合がすでにあると終了コード 5（`conflict-unresolved`）。アプリで直してもらってください。
+
+## 削除と復元
+
+- `delete` はすぐ戻せる削除です（`restore DELETION_ID`）。資料に付属するノート・要約・添付も一緒に削除されます。まず `--dry-run` で対象を確かめると確実です。`deletionId` は控えてください。
+- 書き込み系は完全な ID だけを受け付けます。
+
+## してはいけないこと
+
+- **利用者がウィンドウで開いている PDF は翻訳・要約しない。開いているノートは編集しない。** ウィンドウの保存と分岐して、競合が出ます。
+- ローカルのライブラリをウィンドウで開いている間の CLI の変更は、ウィンドウを開き直すまで一覧に出ません。
+- 利用者に頼まれていない削除・改名・移動をしない。`status` に競合（`conflicts`）が出たら、直さず利用者に知らせてください。
+
+## Google ドライブのライブラリ
+
+読み出しは、ウィンドウがなくてもオフラインでもできます。書き込みは、アプリがそのライブラリを開いている間だけできます（開いていないと終了コード 8、何も保存されません）。送信はアプリが行い、`sync.pending` が送信待ちの件数です。
+"""

@@ -141,6 +141,11 @@ class ProviderBackend(ABC):
     def list_efforts(self, model: str = "") -> list[tuple[str, str]]:
         return [("", "既定値")]
 
+    def configuration_problem(self) -> str | None:
+        """Why this connection cannot work as it is set up (the program is not found, no model name), for the
+        CLI to say so before it starts a job; None when nothing is seen to be missing. Sends no request."""
+        return None
+
     def login_status(self) -> bool | None:
         """True when signed in, False when not, None when the connection has no login."""
         return None

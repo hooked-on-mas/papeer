@@ -129,6 +129,19 @@ class ProvidersTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Claude Code CLIが見つかりません"):
                 provider.command()
 
+    def test_a_connection_that_cannot_work_says_why_before_any_request(self):
+        # What the CLI asks before it starts an AI job (exit code 7): no request is sent.
+        api = lambda model, url: OpenAICompatProvider(Settings(  # noqa: E731
+            provider="api", model=model, provider_options={"api": {"base_url": url, "model": model}}))
+        self.assertIsNone(api("m", "http://127.0.0.1:1/v1").configuration_problem())
+        self.assertEqual(api("", "http://127.0.0.1:1/v1").configuration_problem(), "API接続ではモデル名を設定してください。")
+        self.assertIn("HTTPS", api("m", "http://example.com/v1").configuration_problem() or "")
+        provider = ClaudeCodeProvider(Settings(provider="claude"))
+        with patch("shutil.which", return_value=None), nothing_installed_on_posix():
+            self.assertIn("Claude Code CLIが見つかりません", provider.configuration_problem() or "")
+        with patch("shutil.which", return_value="/usr/bin/claude"):
+            self.assertIsNone(provider.configuration_problem())
+
     def test_configured_cli_path_that_names_no_file_is_reported_as_a_setting(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

@@ -36,3 +36,5 @@ class AiSummary(TypedDict):
 class ArticleRequest(BaseModel):
     pages: str | None = None
     full_document: bool = False
+    model: str | None = None  # For this job only; the saved settings otherwise (as TranslateRequest).
+    effort: str | None = None

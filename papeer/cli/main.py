@@ -1,6 +1,7 @@
 """papeer-cli: argument parsing, the connection, and the exit code.
 
-Exit codes: 0 success, 1 failure, 2 wrong usage, 3 no sidecar to talk to, 130 interrupted (Ctrl+C).
+The commands, their --json shapes and the exit codes are those of docs/restructure-cli.md §4 (the user's
+text of them is papeer/cli/guide.py).
 
 `main` takes what a test replaces: `transport` (a papeer.cli.client.Transport used as the connection, so
 nothing is looked up or started), `connector` (to test finding, starting and reconnecting) and `out`.
@@ -8,24 +9,41 @@ nothing is looked up or started), `connector` (to test finding, starting and rec
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import math
+import os
+from pathlib import Path
 import sys
-from typing import Any, NoReturn, Sequence
+from typing import Any, Iterator, NoReturn, Sequence
 
 from papeer.cli import commands
 from papeer.cli.client import CliError, Session, Target, Transport
 from papeer.cli.connect import DEFAULT_IDLE, Connector, Options
 from papeer.cli.output import Output
+from papeer.infra.paths import app_env
 
 PROG = "papeer-cli"
 EXIT_USAGE = 2
-EXIT_INTERRUPTED = 130
+# The variables --home stands in for: PAPEER_HOME, and the ones that would move the library out of it.
+_HOME_VARIABLES = ("PAPEER_HOME", "PAPEER_DATA_DIR", "PAPERDESK_DATA_DIR")
 
 _TRANSLATED_ERRORS = (
     ("the following arguments are required: ", "必須の引数がありません: "),
     ("unrecognized arguments: ", "認識できない引数があります: "),
     ("expected one argument", "値を 1 つ指定してください"),
+    ("expected at least one argument", "値を 1 つ以上指定してください"),
+    ("one of the arguments ", "次のどれかが必要です: "),
+    (" is required", ""),
+    ("not allowed with argument", "一緒に指定できない引数:"),
 )
+
+
+class UsageError(Exception):
+    """What argparse refused: the message, and the usage line of the parser that did."""
+
+    def __init__(self, prog: str, usage: str, message: str) -> None:
+        super().__init__(message)
+        self.prog, self.usage, self.message = prog, usage, message
 
 
 class _Formatter(argparse.HelpFormatter):
@@ -34,7 +52,7 @@ class _Formatter(argparse.HelpFormatter):
 
 
 class _Parser(argparse.ArgumentParser):
-    """argparse with Japanese headings and usage errors that exit with 2 as one line on stderr."""
+    """argparse with Japanese headings, whose usage errors main() reports (as JSON too)."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("formatter_class", _Formatter)
@@ -47,9 +65,7 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         for english, japanese in _TRANSLATED_ERRORS:
             message = message.replace(english, japanese)
-        self.print_usage(sys.stderr)
-        sys.stderr.write(f"{self.prog}: エラー: {message}\n")
-        raise SystemExit(EXIT_USAGE)
+        raise UsageError(self.prog, self.format_usage(), message)
 
 
 def _global_options(parser: argparse.ArgumentParser, *, subcommand: bool) -> None:
@@ -60,16 +76,17 @@ def _global_options(parser: argparse.ArgumentParser, *, subcommand: bool) -> Non
 
     group = parser.add_argument_group("共通のオプション")
     group.add_argument("--json", action="store_true", default=default(False),
-                       help="結果を JSON で標準出力に出します（進捗や注意は標準エラー出力）")
+                       help="結果を JSON 1 つで標準出力に出します（環境変数 PAPEER_CLI_JSON=1 でも同じ）")
+    group.add_argument("--library", metavar="ID|題名", default=default(None), help="対象のライブラリ")
     group.add_argument("--quiet", action="store_true", default=default(False), help="進捗と補足のメッセージを出しません")
-    group.add_argument("--data-dir", metavar="DIR", default=default(None),
-                       help="ライブラリのフォルダー（既定: 環境変数 PAPEER_DATA_DIR、なければ標準の場所）")
+    group.add_argument("--home", metavar="DIR", default=default(None),
+                       help="Papeer のフォルダーを置く場所（環境変数 PAPEER_HOME と同じ）")
     group.add_argument("--no-spawn", action="store_true", default=default(False),
-                       help="Papeer が起動していなくても、ヘッドレスの sidecar を起動しません（終了コード 3）")
+                       help="Papeer が起動していなくても、ウィンドウなしの sidecar を起動しません（終了コード 3）")
     group.add_argument("--no-resume", action="store_true", default=default(False),
-                       help="sidecar が終了・引き継ぎされても、同じ処理をやり直さずに失敗として終わります")
+                       help="sidecar が終了・引き継ぎされても、AI の処理をやり直さずに失敗として終わります")
     group.add_argument("--idle", type=float, metavar="SEC", default=default(DEFAULT_IDLE),
-                       help=f"起動したヘッドレス sidecar が、何もなければ終了するまでの秒数（既定 {DEFAULT_IDLE:g}）")
+                       help=f"起動した sidecar が、何もなければ終了するまでの秒数（既定 {DEFAULT_IDLE:g}）")
     group.add_argument("--url", metavar="URL", default=default(None),
                        help="接続先の sidecar の URL（環境変数 PAPEER_CLI_URL。--token か PAPEER_TOKEN とともに）")
     group.add_argument("--token", metavar="TOKEN", default=default(None), help="接続先の認証トークン（環境変数 PAPEER_TOKEN）")
@@ -78,72 +95,219 @@ def _global_options(parser: argparse.ArgumentParser, *, subcommand: bool) -> Non
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog=PROG,
-        description="Papeer をコマンドラインから操作します。Papeer のウィンドウが開いていればそこへ、"
-                    "なければヘッドレスの sidecar を自動で起動して接続します（何もしなければ自分で終了します）。",
-        epilog="終了コード: 0 成功 / 1 失敗 / 2 使い方の誤り / 3 接続先なし / 130 中断（Ctrl+C）")
+        description="Papeer のライブラリをコマンドラインから操作します。Papeer のウィンドウが開いていればそこへ、"
+                    "なければウィンドウなしの sidecar を自動で起動して接続します（何もしなければ自分で終了します）。",
+        epilog="詳しい使い方は guide。終了コード: 0 成功 / 1 失敗 / 2 使い方の誤り / 3 接続できない / 4 見つからない / "
+               "5 競合 / 7 AI / 8 Google ドライブに書けない / 130 中断")
     _global_options(parser, subcommand=False)
     sub = parser.add_subparsers(dest="command", metavar="コマンド", parser_class=_Parser)
 
     def command(parent: Any, name: str, handler: Any, help_text: str) -> argparse.ArgumentParser:
         child = parent.add_parser(name, help=help_text, description=help_text)
-        child.set_defaults(handler=handler)
+        if handler is not None:
+            child.set_defaults(handler=handler)
         _global_options(child, subcommand=True)
         return child
 
-    command(sub, "status", commands.cmd_status, "接続先（ウィンドウ／ヘッドレス）と実行中のジョブを表示します")
+    def group(name: str, help_text: str) -> Any:
+        return command(sub, name, None, help_text).add_subparsers(
+            dest=f"{name}_command", metavar="操作", required=True, parser_class=_Parser)
 
-    job = command(sub, "job", None, "ジョブを操作します")
-    job_sub = job.add_subparsers(dest="job_command", metavar="操作", required=True, parser_class=_Parser)
-    command(job_sub, "list", commands.cmd_job_list, "実行中のジョブを表示します")
-    show = command(job_sub, "show", commands.cmd_job_show, "ジョブの状態を表示します")
-    show.add_argument("job_id", metavar="ID")
-    show.add_argument("--wait", action="store_true", help="終わるまで待ちます（失敗なら終了コード 1）")
-    cancel = command(job_sub, "cancel", commands.cmd_job_cancel, "ジョブの中止を依頼します")
-    cancel.add_argument("job_id", metavar="ID")
+    def item(child: argparse.ArgumentParser, help_text: str = "資料の ID") -> None:
+        child.add_argument("id", metavar="ID", help=help_text)
 
-    server = command(sub, "server", None, "sidecar を操作します")
-    server_sub = server.add_subparsers(dest="server_command", metavar="操作", required=True, parser_class=_Parser)
-    command(server_sub, "stop", commands.cmd_server_stop,
-            "CLI が起動したヘッドレスの sidecar を停止します（ウィンドウのものは止めません）")
+    def note_text(child: argparse.ArgumentParser) -> None:
+        source = child.add_mutually_exclusive_group(required=True)
+        source.add_argument("--file", metavar="F", help="本文の Markdown ファイル（画像はそのフォルダーから）")
+        source.add_argument("--stdin", action="store_true", help="本文を標準入力から読みます（UTF-8）")
+
+    def dry_run(child: argparse.ArgumentParser) -> None:
+        child.add_argument("--dry-run", action="store_true", help="何も変えずに、対象だけを表示します")
+
+    def ai_options(child: argparse.ArgumentParser) -> None:
+        child.add_argument("--model", metavar="M", help="この回だけ使うモデル")
+        child.add_argument("--effort", metavar="E", help="この回だけ使う推論の強さ")
+        child.add_argument("--no-wait", action="store_true",
+                           help="ジョブ ID を返してすぐ終わります（job wait の後に同じコマンドを実行すると反映します）")
+
+    command(sub, "status", commands.cmd_status, "接続先、ライブラリ、実行中のジョブを表示します")
+    library = group("library", "ライブラリを操作します")
+    command(library, "list", commands.cmd_library_list, "ライブラリの一覧")
+
+    child = command(sub, "ls", commands.cmd_ls, "資料の一覧（指定がなければ一番上のフォルダー）")
+    child.add_argument("folder", metavar="FOLDER", nargs="?", help="フォルダー（パスか ID）")
+    child.add_argument("--kind", metavar="種類", help="pdf / markdown / notebook / attachment")
+    child.add_argument("--all", action="store_true", help="下のフォルダーの資料も表示します")
+    child.add_argument("--owner", metavar="ID", help="この資料に付属するノート・要約・添付")
+
+    command(sub, "folders", commands.cmd_folders, "フォルダーの一覧")
+    item(command(sub, "show", commands.cmd_show, "資料の詳しい情報"))
+
+    child = command(sub, "text", commands.cmd_text, "PDF か手書きノートの本文")
+    item(child)
+    child.add_argument("--pages", metavar="P", help="ページ（例: 1-3,7）")
+    child.add_argument("--side", choices=("original", "translation"), default="original", help="原文か訳文")
+
+    child = command(sub, "annotations", commands.cmd_annotations, "書き込み（付箋・ハイライト・ペンなど）")
+    item(child)
+    child.add_argument("--pages", metavar="P", help="ページ（例: 1-3,7）")
+    child.add_argument("--kind", metavar="種類", help="sticky / highlight / text / pen / line / arrow / rect / ellipse")
+
+    note = group("note", "ノートを読み書きします")
+    child = command(note, "show", commands.cmd_note_show, "ノートの本文と版")
+    item(child, "ノートの ID")
+    child.add_argument("--export-images", metavar="DIR", help="本文の画像をこのフォルダーに書き出します")
+    child = command(note, "create", commands.cmd_note_create, "ノートを作ります")
+    child.add_argument("--title", metavar="題名", required=True)
+    child.add_argument("--owner", metavar="ID", help="この資料の付属ノートにします")
+    child.add_argument("--folder", metavar="F", help="置くフォルダー（パスか ID。指定がなければ一番上）")
+    note_text(child)
+    child = command(note, "edit", commands.cmd_note_edit, "ノートの本文を置き換えます")
+    item(child, "ノートの ID")
+    child.add_argument("--expect-version", metavar="V", required=True, help="note show が返した版")
+    note_text(child)
+    child = command(note, "append", commands.cmd_note_append, "ノートの末尾に書き足します")
+    item(child, "ノートの ID")
+    note_text(child)
+
+    child = command(sub, "summary", commands.cmd_summary, "PDF の要約ノート")
+    item(child)
+    child.add_argument("--export-images", metavar="DIR", help="本文の画像をこのフォルダーに書き出します")
+
+    child = command(sub, "search", commands.cmd_search, "資料を探します")
+    child.add_argument("query", metavar="QUERY", nargs="+", help="探す語（すべて含むもの）")
+    child.add_argument("--fulltext", action="store_true", help="PDF の本文も探します")
+    child.add_argument("--kind", metavar="種類", help="pdf / markdown / notebook / attachment")
+    child.add_argument("--limit", type=int, metavar="N", help="結果の件数の上限")
+
+    child = command(sub, "add", commands.cmd_add, "PDF を追加します（同じ中身があれば追加しません）")
+    child.add_argument("paths", metavar="PATH", nargs="+", help="PDF（-r ならフォルダーも）")
+    child.add_argument("--folder", metavar="F", help="追加先のフォルダー（なければ作ります）")
+    child.add_argument("--title", metavar="T", help="題名（追加する PDF が 1 件のとき）")
+    child.add_argument("-r", "--recursive", action="store_true", help="フォルダーの中の PDF をすべて追加します")
+
+    child = command(sub, "translate", commands.cmd_translate, "PDF を翻訳してライブラリに反映します")
+    item(child)
+    child.add_argument("--pages", metavar="P", help="ページ（例: 1-3,7。指定がなければ全ページ）")
+    ai_options(child)
+    child.add_argument("--replace", action="store_true", help="今の訳文や訳文への書き込みがなくなる場合も置き換えます")
+
+    child = command(sub, "summarize", commands.cmd_summarize, "PDF の要約ノートを作ります")
+    item(child)
+    scope = child.add_mutually_exclusive_group()
+    scope.add_argument("--pages", metavar="P", help="対象のページ（30 ページ以上の PDF は --pages か --full が必要）")
+    scope.add_argument("--full", action="store_true", help="全ページを対象にします")
+    ai_options(child)
+
+    child = command(sub, "rename", commands.cmd_rename, "資料かフォルダーの名前を変えます")
+    item(child, "資料かフォルダーの ID")
+    child.add_argument("title", metavar="題名")
+    child = command(sub, "mv", commands.cmd_move, "資料を別のフォルダーへ移します")
+    child.add_argument("ids", metavar="ID", nargs="+")
+    child.add_argument("--to", metavar="FOLDER", required=True, help="移動先（パスか ID。/ は一番上）")
+
+    folder = group("folder", "フォルダーを操作します")
+    child = command(folder, "create", commands.cmd_folder_create, "フォルダーを作ります")
+    child.add_argument("path", metavar="PATH", help="親/子 の形。なければ順に作ります")
+    child = command(folder, "move", commands.cmd_folder_move, "フォルダーを移します")
+    item(child, "フォルダーの ID かパス")
+    child.add_argument("--to", metavar="PARENT", required=True, help="移動先の親（パスか ID。/ は一番上）")
+    dry_run(child)
+    child = command(folder, "delete", commands.cmd_folder_delete, "フォルダーを削除します（中身は 1 つ上へ移ります）")
+    item(child, "フォルダーの ID かパス")
+    dry_run(child)
+
+    child = command(sub, "delete", commands.cmd_delete, "資料を削除します（付属ノート・要約・添付も。restore で戻せます）")
+    child.add_argument("ids", metavar="ID", nargs="+")
+    dry_run(child)
+    child.add_argument("--force", action="store_true", help="20 件を超える削除を行います")
+    child = command(sub, "restore", commands.cmd_restore, "削除した資料を戻します")
+    child.add_argument("deletion_id", metavar="DELETION_ID")
+
+    job = group("job", "AI のジョブを操作します")
+    command(job, "list", commands.cmd_job_list, "実行中のジョブを表示します")
+    for name, handler, help_text in (("show", commands.cmd_job_show, "ジョブの状態を表示します"),
+                                     ("wait", commands.cmd_job_wait, "ジョブが終わるまで待ちます"),
+                                     ("cancel", commands.cmd_job_cancel, "ジョブの中止を依頼します")):
+        command(job, name, handler, help_text).add_argument("job_id", metavar="ID")
+
+    server = group("server", "sidecar を操作します")
+    command(server, "stop", commands.cmd_server_stop,
+            "CLI が起動した sidecar を停止します（ウィンドウのものは止めません）")
 
     setup = command(sub, "setup-path", commands.cmd_setup_path,
                     "インストールした papeer-cli をターミナルから呼べるようにします（Windows: ユーザーの PATH に追加）")
     setup.add_argument("--remove", action="store_true", help="追加した PATH を削除します（macOS・Linux では削除用のコマンドを表示）")
+    command(sub, "guide", commands.cmd_guide, "AI エージェント向けの使い方を表示します")
     return parser
+
+
+@contextmanager
+def _home(directory: str | None) -> Iterator[None]:
+    """--home DIR: everything of Papeer is in DIR for this run, also for a sidecar it starts."""
+    if directory is None:
+        yield
+        return
+    saved = {name: os.environ.pop(name, None) for name in _HOME_VARIABLES}
+    os.environ["PAPEER_HOME"] = str(Path(directory).expanduser().absolute())
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            os.environ.pop(name, None)
+            if value is not None:
+                os.environ[name] = value
 
 
 def main(argv: Sequence[str] | None = None, *, transport: Transport | None = None, out: Output | None = None,
          connector: Connector | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     out = out or Output.for_process()
+    wants_json = app_env("CLI_JSON") == "1"
+    out.json_mode = wants_json or "--json" in argv  # Before parsing: a usage error is reported as JSON too.
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
-    except SystemExit as stop:
-        return stop.code if isinstance(stop.code, int) else (0 if stop.code is None else EXIT_USAGE)
+    except UsageError as error:
+        if out.json_mode:
+            out.error(error.message, "usage")
+        else:
+            out.stderr.write(f"{error.usage}{error.prog}: エラー: {error.message}\n")
+        return EXIT_USAGE
+    except SystemExit as stop:  # --help.
+        return stop.code if isinstance(stop.code, int) else 0
+    out.json_mode = wants_json or bool(args.json)
+    out.quiet = bool(args.quiet)
     if getattr(args, "handler", None) is None:
-        parser.print_help(sys.stderr)
+        if out.json_mode:
+            out.error("コマンドを指定してください。", "usage")
+        else:
+            parser.print_help(out.stderr)
         return EXIT_USAGE
     if not math.isfinite(args.idle) or args.idle <= 0:
-        sys.stderr.write(f"{PROG}: エラー: --idle には 0 より大きい有限の秒数を指定してください\n")
+        out.error("--idle には 0 より大きい有限の秒数を指定してください。", "usage")
         return EXIT_USAGE
-    out.json_mode = bool(args.json)
-    out.quiet = bool(args.quiet)
+    with _home(args.home):
+        return _run(args, out, transport, connector)
+
+
+def _run(args: argparse.Namespace, out: Output, transport: Transport | None, connector: Connector | None) -> int:
     session = None
     if transport is not None:
         session = Session(transport, Target(base_url="injected"))
     elif connector is None:
-        options = Options(url=args.url, token=args.token, data_dir=args.data_dir, no_spawn=args.no_spawn, idle=args.idle)
+        options = Options(url=args.url, token=args.token, no_spawn=args.no_spawn, idle=args.idle)
         connector = Connector(options, notify=out.info)
     ctx = commands.Context(out, args, connector=connector, session=session)
     try:
         return int(args.handler(ctx))
     except KeyboardInterrupt:
         out.finish_progress()
-        out.error("中止しました。")
-        return EXIT_INTERRUPTED
+        out.error("中止しました。", "interrupted")
+        return 130
     except CliError as error:
-        out.error(error.message, error.code)
+        out.error(error.message, error.code, hint=error.hint, details=error.details)
         return error.exit_code
     except Exception as error:  # noqa: BLE001 - the last resort of a command line: one line, exit 1.
-        out.error(f"予期しないエラーが発生しました（{type(error).__name__}: {error}）。")
+        out.error(f"予期しないエラーが発生しました（{type(error).__name__}: {error}）。", "internal")
         return 1

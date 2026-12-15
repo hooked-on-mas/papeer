@@ -165,7 +165,8 @@ class OpenAICompatProvider(ProviderBackend):
                     for image in images]
         return self._chat(instruction, content, schema)
 
-    def _chat(self, instruction: str, data: str | list[dict], schema: dict | None) -> str:
+    def _target(self) -> tuple[str, str]:
+        """(model, chat endpoint) as set up; ValueError when the model name or the URL is not usable."""
         model = self.settings.model.strip()
         if not model:
             raise ValueError("API接続ではモデル名を設定してください。")
@@ -177,7 +178,17 @@ class OpenAICompatProvider(ProviderBackend):
             raise ValueError("API URLはHTTPS、ローカルモデルはlocalhostのHTTPを指定してください。")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("API URLに認証情報・クエリ・フラグメントは指定できません。")
-        endpoint = base if base.endswith("/chat/completions") else base + "/chat/completions"
+        return model, base if base.endswith("/chat/completions") else base + "/chat/completions"
+
+    def configuration_problem(self) -> str | None:
+        try:
+            self._target()
+        except ValueError as error:
+            return str(error)
+        return None
+
+    def _chat(self, instruction: str, data: str | list[dict], schema: dict | None) -> str:
+        model, endpoint = self._target()
         headers = {"Content-Type": "application/json"}
         if self.settings.api_key:
             headers["Authorization"] = "Bearer " + self.settings.api_key

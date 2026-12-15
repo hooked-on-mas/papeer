@@ -791,6 +791,13 @@ class CliBackend:
         return find_cli(self.options.get("cli_path", ""), self.executable, self.windows_candidates,
                         self.npm_entry, self.missing_message, self.tool_name, self.posix_candidates)
 
+    def configuration_problem(self) -> str | None:
+        try:
+            self.command()
+        except (OSError, RuntimeError) as error:
+            return str(error)
+        return None
+
     def run_status(self, timeout: float) -> subprocess.CompletedProcess:
         command = self.command()
         return subprocess.run(command + list(self.status_args), capture_output=True, text=True,

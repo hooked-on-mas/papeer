@@ -1,23 +1,35 @@
-"""The commands: each builds its requests, runs the job if there is one, and prints the result.
+"""The commands: each builds its request, runs the job if there is one, and prints the result.
 
-Every command is HTTP to the sidecar (papeer/cli/__init__.py). A command returns the exit code (0 for
-success); a failure it wants to report is a CliError, which main() prints as one line.
+Every command is HTTP to the sidecar (papeer/cli/__init__.py): one request of /api/commands/* each (docs/
+restructure-cli.md §4.3), and for translate and summarize also the AI job (/api/ai/sources/...). A command
+returns the exit code (0 for success); a failure it wants to report is a CliError, which main() prints.
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import glob
 import json
-from typing import Any
+import os
+from pathlib import Path
+from typing import Any, Callable
 import urllib.parse
 
 from papeer.cli import setup_path
 from papeer.cli.client import ApiError, CliError, Session, Target
 from papeer.cli.connect import EXIT_NO_SIDECAR, Connector
-from papeer.cli.jobs import run_job
-from papeer.cli.output import Output, table
+from papeer.cli.guide import GUIDE
+from papeer.cli.jobs import JobInfo, run_job
+from papeer.cli.output import Output, page_ranges, table
 
+COMMANDS = "/api/commands/"
+# One request does a whole command (a folder of PDFs, a search through every PDF): no short limit.
+COMMAND_TIMEOUT = 1800.0
 LAUNCHER_LABELS = {"app": "Papeer のウィンドウ", "dev": "開発用の sidecar", "cli": "ヘッドレス（CLI が起動）"}
+STORAGE_LABELS = {"local": "このPC", "google-drive": "Google ドライブ"}
 JOB_STATUS_LABELS = {"running": "実行中", "succeeded": "成功", "failed": "失敗", "cancelled": "中止"}
+IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+                    "image/svg+xml": ".svg", "image/bmp": ".bmp", "image/avif": ".avif"}
 
 
 class Context:
@@ -38,48 +50,420 @@ class Context:
             self._session = self.connector.connect(spawn=spawn)
         return self._session
 
+    def call(self, route: str, body: dict[str, Any] | None = None, *, library: bool = True,
+             idempotent: bool = True) -> dict[str, Any]:
+        """POST /api/commands/<route> (with --library); the answer {data, sync, warnings}."""
+        payload = dict(body or {})
+        if library:
+            payload["library"] = self.args.library
+        return self.session().post(COMMANDS + route, payload, timeout=COMMAND_TIMEOUT, idempotent=idempotent)
 
-# --- status ---
+    def done(self, answer: dict[str, Any], text: str | Callable[[], str], warnings: list[str] | None = None) -> int:
+        """Print the result of a command that `call` answered; the exit code."""
+        self.out.emit(answer["data"], text, sync=answer.get("sync"),
+                      warnings=[*(warnings or []), *answer.get("warnings", [])])
+        return 0
+
+
+def _label(storage: str) -> str:
+    return STORAGE_LABELS.get(storage, storage)
+
+
+# --- status, libraries ---
 
 def cmd_status(ctx: Context) -> int:
-    out = ctx.out
+    answer = ctx.call("status", library=False)
+    info = ctx.session().get("/api/instance")
+    data = answer["data"]
+    info = info if isinstance(info, dict) else {}
+    data["sidecar"] = {**data["sidecar"], "pid": info.get("pid"), "port": info.get("port"),
+                       "idleExit": info.get("idle_exit")}
+    sidecar, libraries, jobs = data["sidecar"], data["libraries"], data["jobs"]
+    warnings = [f"「{row['title']}」に競合が {row['conflicts']} 件あります。アプリで直してください。"
+                for row in libraries if row.get("conflicts")]
+
+    def text() -> str:
+        label = LAUNCHER_LABELS.get(str(sidecar.get("launcher")), str(sidecar.get("launcher") or "不明"))
+        lines = [f"接続先: {label}  ポート {sidecar['port']}  pid {sidecar['pid']}  版 {sidecar['version']}"]
+        if sidecar.get("idleExit"):
+            lines.append(f"        何も依頼がなければ {sidecar['idleExit']:g} 秒で終了します。")
+        lines.append(f"保存場所: {sidecar.get('home') or '標準の場所'}")
+        if libraries:
+            lines.append("ライブラリ:")
+            rows = [[row["id"], _label(row["storage"]), *("-" if row[key] is None else str(row[key])
+                                                           for key in ("items", "pendingUploads", "conflicts")), row["title"]]
+                    for row in libraries]
+            lines.append(_indent(table(rows, ["ID", "保存先", "資料", "未送信", "競合", "題名"])))
+        else:
+            lines.append("ライブラリ: まだありません（アプリで作成してください）。")
+        if jobs:
+            lines.append(f"実行中のジョブ: {len(jobs)} 件")
+            lines.append(_indent(jobs_table(jobs)))
+        else:
+            lines.append("実行中のジョブ: なし")
+        return "\n".join(lines)
+
+    return ctx.done(answer, text, warnings)
+
+
+def _indent(text: str, prefix: str = "  ") -> str:
+    return "\n".join(prefix + line for line in text.splitlines())
+
+
+def cmd_library_list(ctx: Context) -> int:
+    answer = ctx.call("library/list", library=False)
+    rows = [[row["id"], _label(row["storage"]), "既定" if row["default"] else "", row["title"]] for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["ID", "保存先", "", "題名"]) if rows else "ライブラリがありません。")
+
+
+# --- reading ---
+
+def _items_text(rows: list[dict[str, Any]], with_folder: bool) -> str:
+    if not rows:
+        return "資料がありません。"
+    headers = ["ID", "種類", "ページ", "訳", "要約", "既読", *(["フォルダー"] if with_folder else []), "題名"]
+    body = [[row["id"], row["kind"], "" if row["pageCount"] is None else str(row["pageCount"]),
+             "" if row["translatedPages"] is None else str(row["translatedPages"]),
+             "あり" if row["summaryId"] else "", "既読" if row["read"] else "",
+             *([row["folder"]["path"] or "/"] if with_folder else []), row["title"]] for row in rows]
+    return table(body, headers)
+
+
+def cmd_ls(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("ls", {"folder": args.folder, "kind": args.kind, "all": args.all, "owner": args.owner})
+    return ctx.done(answer, _items_text(answer["data"], with_folder=args.all or args.owner is not None))
+
+
+def cmd_folders(ctx: Context) -> int:
+    answer = ctx.call("folders")
+    rows = [[row["id"], str(row["items"]), row["path"]] for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["ID", "資料", "パス"]) if rows else "フォルダーがありません。")
+
+
+def _show_text(data: dict[str, Any]) -> str:
+    folder = data["folder"]
+    lines = [f"題名: {data['title']}", f"ID: {data['id']}", f"種類: {data['kind']}",
+             f"フォルダー: {folder['path'] or '（一番上）'}" + (f"  {folder['id']}" if folder["id"] else "")]
+    if data["ownerId"]:
+        lines.append(f"付属先: {data['ownerId']}")
+    lines.append(f"タグ: {', '.join(data['tags']) or 'なし'}")
+    lines.append("既読: " + ("はい" if data["read"] else "いいえ"))
+    if data["pageCount"] is not None:
+        translated = data["translatedPageNumbers"]
+        lines.append(f"ページ: {data['pageCount']}" + (f"  訳文あり: p.{page_ranges(translated)}" if translated else ""))
+    if data["summaryId"]:
+        lines.append(f"要約: {data['summaryId']}")
+    bibliography = {key: value for key, value in data["bibliography"].items() if value}
+    if bibliography:
+        lines.append("書誌: " + "  ".join(f"{key}={value}" for key, value in bibliography.items()))
+    if data["annotationCounts"]:
+        lines.append("書き込み: " + "  ".join(f"{key} {count}" for key, count in data["annotationCounts"].items()))
+    for child in data["children"]:
+        lines.append(f"付属: {child['id']}  {child['kind']}{'（要約）' if child['summary'] else ''}  {child['title']}")
+    for link in data["links"]:
+        lines.append(f"リンク: {link['id']}  {link['kind']}  {link['title']}")
+    return "\n".join(lines)
+
+
+def cmd_show(ctx: Context) -> int:
+    answer = ctx.call("show", {"id": ctx.args.id})
+    return ctx.done(answer, lambda: _show_text(answer["data"]))
+
+
+def cmd_text(ctx: Context) -> int:
+    answer = ctx.call("text", {"id": ctx.args.id, "pages": ctx.args.pages, "side": ctx.args.side})
+    blocks = [f"--- p.{row['page']} ---\n" + ("（訳文なし）" if row["text"] is None else row["text"].rstrip("\n"))
+              for row in answer["data"]["pages"]]
+    return ctx.done(answer, "\n\n".join(blocks))
+
+
+def cmd_annotations(ctx: Context) -> int:
+    answer = ctx.call("annotations", {"id": ctx.args.id, "pages": ctx.args.pages, "kind": ctx.args.kind})
+    rows = [[row["id"], row["kind"], "訳" if row["side"] == "translation" else "原", "" if row["page"] is None else str(row["page"]),
+             row["color"] or "", row["quote"] or "", row["text"] or ""] for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["ID", "種類", "面", "p", "色", "引用", "本文"]) if rows else "書き込みがありません。")
+
+
+def _export_images(directory: Path, images: list[dict[str, Any]]) -> None:
+    """Write the images' bytes into `directory` and replace them in `images` by the file's path."""
     try:
-        session = ctx.session(spawn=False)
-    except CliError as error:
-        if error.exit_code != EXIT_NO_SIDECAR:
+        directory.mkdir(parents=True, exist_ok=True)
+        for image in images:
+            data = image.pop("dataBase64", None)
+            if data is None:
+                continue  # Not on this PC: the sidecar said so in the warnings.
+            path = directory.absolute() / (image["resourceId"] + IMAGE_EXTENSIONS.get(image.get("mediaType") or "", ".bin"))
+            path.write_bytes(base64.b64decode(data))
+            image["file"] = str(path)
+    except OSError as error:
+        raise CliError(f"画像を書き出せません: {directory}（{error.strerror or error}）", code="usage") from None
+
+
+def _note_text(data: dict[str, Any]) -> str:
+    lines = [f"題名: {data['title']}", f"ID: {data['id']}", f"版: {data['version']}"]
+    if data["content"] is None:
+        lines.append(f"手書きノート: {data['pageCount']} ページ")
+        if data["annotationCounts"]:
+            lines.append("書き込み: " + "  ".join(f"{key} {count}" for key, count in data["annotationCounts"].items()))
+        return "\n".join(lines)
+    for image in data["images"]:
+        lines.append(f"画像: {image['uri']}" + (f"  {image['file']}" if image.get("file") else ""))
+    return "\n".join([*lines, "", data["content"].rstrip("\n")])
+
+
+def _read_note(ctx: Context, route: str) -> int:
+    export = ctx.args.export_images
+    answer = ctx.call(route, {"id": ctx.args.id, "imageData": export is not None})
+    if export is not None:
+        _export_images(Path(export), answer["data"].get("images", []))
+    return ctx.done(answer, lambda: _note_text(answer["data"]))
+
+
+def cmd_note_show(ctx: Context) -> int:
+    return _read_note(ctx, "note/show")
+
+
+def cmd_summary(ctx: Context) -> int:
+    return _read_note(ctx, "summary")
+
+
+def cmd_search(ctx: Context) -> int:
+    args = ctx.args
+    body = {"query": " ".join(args.query), "fulltext": args.fulltext, "kind": args.kind}
+    if args.limit is not None:
+        body["limit"] = args.limit
+    answer = ctx.call("search", body)
+    rows = [[row["id"], row["where"], "" if row["page"] is None else str(row["page"]), row["title"], row["snippet"]]
+            for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["ID", "場所", "p", "題名", "抜粋"]) if rows else "見つかりませんでした。")
+
+
+# --- writing ---
+
+def _pdf_files(values: list[str], recursive: bool) -> list[str]:
+    """The PDFs the arguments name, as absolute paths: files, patterns (cmd and PowerShell do not expand
+    them), and with -r the PDFs below a folder. A file that does not exist is left for the sidecar to report."""
+    found: list[Path] = []
+    for value in values:
+        path = Path(value).expanduser()
+        if not path.exists() and any(char in value for char in "*?["):
+            matches = sorted(glob.glob(str(path), recursive=True))
+            if not matches:
+                raise CliError(f"一致するファイルがありません: {value}", code="not-found")
+            found += [Path(match) for match in matches]
+        else:
+            found.append(path)
+    pdfs: list[Path] = []
+    for path in found:
+        if not path.is_dir():
+            pdfs.append(path)
+        elif not recursive:
+            raise CliError(f"フォルダーです: {path}", code="usage", hint="中の PDF をすべて追加するには -r を付けてください。")
+        else:
+            inside = sorted(child for child in path.rglob("*") if child.suffix.lower() == ".pdf" and child.is_file())
+            if not inside:
+                raise CliError(f"PDF がありません: {path}", code="not-found")
+            pdfs += inside
+    return list(dict.fromkeys(os.path.abspath(path) for path in pdfs))
+
+
+def cmd_add(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("add", {"paths": _pdf_files(args.paths, args.recursive), "folder": args.folder, "title": args.title})
+    rows = [[{"added": "追加", "exists": "既存"}.get(row["status"], row["status"]), row["id"], row["title"], row["path"]]
+            for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["状態", "ID", "題名", "ファイル"]))
+
+
+def _note_input(ctx: Context) -> dict[str, Any]:
+    """--file (the sidecar reads it) or --stdin (read here; its relative images are from the folder we are in)."""
+    if ctx.args.file is not None:
+        return {"file": os.path.abspath(os.path.expanduser(ctx.args.file))}
+    try:
+        return {"content": ctx.out.read_input(), "baseDir": os.getcwd()}
+    except UnicodeDecodeError:
+        raise CliError("標準入力は UTF-8 のテキストにしてください。", code="usage") from None
+
+
+def cmd_note_create(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("note/create", {"title": args.title, "owner": args.owner, "folder": args.folder, **_note_input(ctx)},
+                      idempotent=False)
+    return ctx.done(answer, f"作成しました: {answer['data']['id']}  版 {answer['data']['version']}")
+
+
+def cmd_note_edit(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("note/edit", {"id": args.id, "expectVersion": args.expect_version, **_note_input(ctx)},
+                      idempotent=False)
+    return ctx.done(answer, f"更新しました: {answer['data']['id']}  版 {answer['data']['version']}")
+
+
+def cmd_note_append(ctx: Context) -> int:
+    answer = ctx.call("note/append", {"id": ctx.args.id, **_note_input(ctx)}, idempotent=False)
+    return ctx.done(answer, f"書き足しました: {answer['data']['id']}  版 {answer['data']['version']}")
+
+
+def cmd_rename(ctx: Context) -> int:
+    answer = ctx.call("rename", {"id": ctx.args.id, "title": ctx.args.title})
+    return ctx.done(answer, f"改名しました: {answer['data']['title']}  {answer['data']['id']}")
+
+
+def cmd_move(ctx: Context) -> int:
+    answer = ctx.call("mv", {"ids": ctx.args.ids, "to": ctx.args.to})
+    moved = answer["data"]["moved"]
+    return ctx.done(answer, f"移動しました: {len(moved)} 件" if moved else "移動する資料はありません（すでにそこにあります）。")
+
+
+def cmd_folder_create(ctx: Context) -> int:
+    answer = ctx.call("folder/create", {"path": ctx.args.path})
+    return ctx.done(answer, f"フォルダー: {answer['data']['path']}  {answer['data']['id']}")
+
+
+def cmd_folder_move(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("folder/move", {"id": args.id, "parent": args.to, "dryRun": args.dry_run})
+    return ctx.done(answer, ("移動すると: " if args.dry_run else "移動しました: ") + answer["data"]["path"]
+                    + ("（何も変えていません）" if args.dry_run else ""))
+
+
+def cmd_folder_delete(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("folder/delete", {"id": args.id, "dryRun": args.dry_run}, idempotent=args.dry_run)
+    data = answer["data"]
+    lines = [("削除すると: " if args.dry_run else "削除しました: ") + data["path"] + ("（何も変えていません）" if args.dry_run else ""),
+             f"中身は {data['parent']['path'] or '一番上'} へ移ります: フォルダー {len(data['folders'])} 件、資料 {len(data['items'])} 件"]
+    return ctx.done(answer, "\n".join(lines))
+
+
+def _deleted_text(data: dict[str, Any], dry_run: bool) -> str:
+    rows = [[item["id"], item["kind"], item["title"]] for item in data["items"]]
+    head = ("削除の対象（何も削除していません）:" if dry_run else
+            f"削除しました: {len(rows)} 件。戻すには restore {data['deletionId']}")
+    return head + "\n" + table(rows, ["ID", "種類", "題名"])
+
+
+def cmd_delete(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call("delete", {"ids": args.ids, "dryRun": args.dry_run, "force": args.force}, idempotent=args.dry_run)
+    return ctx.done(answer, _deleted_text(answer["data"], args.dry_run))
+
+
+def cmd_restore(ctx: Context) -> int:
+    answer = ctx.call("restore", {"deletionId": ctx.args.deletion_id}, idempotent=False)
+    return ctx.done(answer, f"戻しました: {len(answer['data']['restored'])} 件")
+
+
+# --- translate, summarize ---
+
+def _prepare(ctx: Context, kind: str, **body: Any) -> dict[str, Any]:
+    """prepare-source: what the command has to do (nothing, register what the AI work holds, or run the job)."""
+    args = ctx.args
+    answer = ctx.call("ai/prepare-source", {"id": args.id, "kind": kind, "model": args.model, "effort": args.effort, **body})
+    return answer["data"]
+
+
+def _start_job(session: Session, sha256: str, kind: str, body: dict[str, Any]) -> str:
+    try:
+        return str(session.post(f"/api/ai/sources/{sha256}/{kind}", body, timeout=COMMAND_TIMEOUT)["job_id"])
+    except ApiError as error:
+        if error.status != 409:
             raise
-        out.emit({"running": False}, "Papeer は起動していません。")
-        return EXIT_NO_SIDECAR
-    info = session.get("/api/instance")
-    jobs = session.get("/api/jobs")
-    data = {"running": True, "instance": info, "jobs": jobs}
-    lines = []
-    launcher = str(info.get("launcher", "")) if isinstance(info, dict) else ""
-    label = LAUNCHER_LABELS.get(launcher, launcher or "不明")
-    lines.append(f"接続先: {label}  ポート {info.get('port')}  pid {info.get('pid')}  版 {info.get('version')}")
-    if info.get("idle_exit"):
-        lines.append(f"        何も依頼がなければ {info['idle_exit']:g} 秒で終了します。")
-    lines.append(f"ライブラリ: {info.get('data_dir')}")
-    if jobs:
-        lines.append(f"実行中のジョブ: {len(jobs)} 件")
-        lines.append(jobs_table(jobs, indent="  "))
-    else:
-        lines.append("実行中のジョブ: なし")
-    out.emit(data, "\n".join(lines))
-    return 0
+        running = [job for job in session.get("/api/jobs") if job.get("paper_id") == sha256[:32]]
+        raise CliError("この PDF の AI ジョブがすでに実行中です。", code="conflict",
+                       hint="job wait で終わるのを待ってから、もう一度実行してください。",
+                       details={"jobId": running[0]["job_id"]} if running else None) from None
 
 
-def jobs_table(jobs: list[dict[str, Any]], indent: str = "") -> str:
+def _run_ai_job(ctx: Context, sha256: str, kind: str, body: dict[str, Any]) -> JobInfo:
+    """Start the job and wait for it (Ctrl+C cancels it); a job that did not succeed is an `ai-failed` exit."""
+    job = run_job(ctx.session(), lambda session: _start_job(session, sha256, kind, body), out=ctx.out,
+                  reconnects=0 if ctx.args.no_resume else 2)
+    if not job.succeeded:
+        cancelled = job.status == "cancelled"
+        raise CliError(job.error or ("AI のジョブが中止されました。" if cancelled else "AI のジョブが失敗しました。"),
+                       code="internal" if cancelled else "ai-failed", details={"jobId": job.job_id})
+    return job
+
+
+def _translation_warnings(result: Any) -> list[str]:
+    """What the job did not translate (its report: skipped_pages, page_errors, skipped_block_pages)."""
+    if not isinstance(result, dict):
+        return []
+    warnings = []
+    skipped = result.get("skipped_pages") or []
+    errors = result.get("page_errors") or {}
+    if not result.get("translated_pages"):
+        reason = next(iter(errors.values()), "")
+        raise CliError("翻訳できたページがありません。" + (f"（{reason}）" if reason else ""), code="ai-failed",
+                       details={"skippedPages": skipped})
+    if skipped:
+        reason = next(iter(errors.values()), "")
+        warnings.append(f"PDF の p.{page_ranges(skipped)} は翻訳できず、原文のままです。" + (f"（{reason}）" if reason else ""))
+    if result.get("skipped_block_pages"):
+        warnings.append(f"PDF の p.{page_ranges(result['skipped_block_pages'])} に、翻訳できず原文のままの段落があります。")
+    return warnings
+
+
+def cmd_translate(ctx: Context) -> int:
+    args = ctx.args
+    prepared = _prepare(ctx, "translate", pages=args.pages, replace=args.replace)
+    notes: list[str] = []
+    if prepared["action"] == "none":
+        result = {"id": prepared["id"], "translatedPages": prepared["translatedPages"], "registered": False}
+        ctx.out.emit(result, f"訳文はすでにあります（{prepared['translatedPages']} ページ）。--replace で翻訳し直せます。")
+        return 0
+    if prepared["action"] == "generate":
+        body = {"pages": prepared["pages"], "model": args.model, "effort": args.effort}
+        if args.no_wait:
+            job_id = _start_job(ctx.session(), prepared["sha256"], "translate", body)
+            ctx.out.emit({"id": prepared["id"], "jobId": job_id, "translatedPages": prepared["translatedPages"],
+                          "registered": False},
+                         f"翻訳を始めました（ジョブ {job_id}）。終わったら、同じコマンドをもう一度実行すると反映します。")
+            return 0
+        notes = _translation_warnings(_run_ai_job(ctx, prepared["sha256"], "translate", body).result)
+    elif args.model or args.effort:
+        notes = ["翻訳済みの結果を反映しました（--model・--effort は使っていません）。"]
+    answer = ctx.call("ai/register-translation", {"id": prepared["id"], "replace": args.replace}, idempotent=True)
+    data = answer["data"]
+    return ctx.done(answer, f"訳文を反映しました（{data['translatedPages']} ページ）。" if data["registered"]
+                    else f"訳文はすでに反映されています（{data['translatedPages']} ページ）。", notes)
+
+
+def cmd_summarize(ctx: Context) -> int:
+    args = ctx.args
+    prepared = _prepare(ctx, "summary", pages=args.pages)
+    notes: list[str] = []
+    if prepared["action"] == "none":
+        ctx.out.emit({"id": prepared["id"], "noteId": prepared["noteId"], "status": "exists"},
+                     f"要約はすでにあります（ノート {prepared['noteId']}）。")
+        return 0
+    if prepared["action"] == "generate":
+        body = {"pages": prepared["pages"], "full_document": args.full, "model": args.model, "effort": args.effort}
+        if args.no_wait:
+            job_id = _start_job(ctx.session(), prepared["sha256"], "summary", body)
+            ctx.out.emit({"id": prepared["id"], "noteId": None, "jobId": job_id, "status": "started"},
+                         f"要約を始めました（ジョブ {job_id}）。終わったら、同じコマンドをもう一度実行すると反映します。")
+            return 0
+        _run_ai_job(ctx, prepared["sha256"], "summary", body)
+    elif args.pages or args.full or args.model or args.effort:
+        notes = ["生成済みの要約を反映しました（ページ・モデルの指定は使っていません）。"]
+    answer = ctx.call("ai/save-summary", {"id": prepared["id"]})
+    data = answer["data"]
+    return ctx.done(answer, ("要約を作りました" if data["status"] == "created" else "要約はすでにあります") + f"（ノート {data['noteId']}）。", notes)
+
+
+# --- jobs ---
+
+def jobs_table(jobs: list[dict[str, Any]]) -> str:
     rows = []
     for job in jobs:
         progress = f"{job['done']}/{job['total']}" if job.get("done") is not None and job.get("total") else ""
-        rows.append([str(job.get("job_id", ""))[:8], str(job.get("kind", "")), str(job.get("paper_id") or "")[:8],
+        rows.append([str(job.get("job_id", "")), str(job.get("kind", "")), str(job.get("paper_id") or "")[:8],
                      progress, str(job.get("message", ""))])
-    text = table(rows, ["ジョブ", "種類", "論文", "進捗", "内容"])
-    return "\n".join(indent + line for line in text.splitlines())
+    return table(rows, ["ジョブ", "種類", "論文", "進捗", "内容"])
 
-
-# --- job ---
 
 def job_text(job: dict[str, Any]) -> str:
     status = str(job.get("status", ""))
@@ -107,29 +491,37 @@ def cmd_job_list(ctx: Context) -> int:
 def find_job(session: Session, spec: str) -> dict[str, Any]:
     """The job `spec` names: its ID, or the start of a running job's ID."""
     try:
-        data = session.get("/api/jobs/" + urllib.parse.quote(spec, safe=""))
+        return session.get("/api/jobs/" + urllib.parse.quote(spec, safe=""))
     except ApiError as error:
         if error.status != 404:
             raise
         running = [job for job in session.get("/api/jobs") if str(job.get("job_id", "")).startswith(spec)]
         if len(running) != 1:
-            raise CliError("ジョブが見つかりません: " + spec) from None
+            raise CliError("ジョブが見つかりません: " + spec, code="not-found") from None
         return running[0]
-    return data
 
 
 def cmd_job_show(ctx: Context) -> int:
+    job = find_job(ctx.session(spawn=False), ctx.args.job_id)
+    ctx.out.emit(job, job_text(job))
+    return 0
+
+
+def cmd_job_wait(ctx: Context) -> int:
+    """Wait for a job somebody else started (Ctrl+C stops the waiting, never the job); exit 0 when it succeeded.
+    For a translation or summary job, run the same translate or summarize command after it to register."""
     session = ctx.session(spawn=False)
     job = find_job(session, ctx.args.job_id)
-    if ctx.args.wait and job.get("running"):
-        # Somebody else's job: Ctrl+C stops the waiting, never the job.
-        info = run_job(session, lambda _session: str(job["job_id"]), out=ctx.out, reconnects=0,
-                       cancel_on_interrupt=False)
-        job = info.raw
+    if job.get("running"):
+        job = run_job(session, lambda _session: str(job["job_id"]), out=ctx.out, reconnects=0,
+                      cancel_on_interrupt=False).raw
+    if job.get("status") != "succeeded":
+        ctx.out.text(job_text(job))
+        cancelled = job.get("status") == "cancelled"
+        raise CliError(str(job.get("error") or ("ジョブが中止されました。" if cancelled else "ジョブが失敗しました。")),
+                       code="internal" if cancelled else "ai-failed", details={"job": job})
     ctx.out.emit(job, job_text(job))
-    # With --wait the exit code is the job's outcome (also for one that had ended already); without it, that
-    # the question was answered.
-    return 1 if ctx.args.wait and job.get("status") != "succeeded" else 0
+    return 0
 
 
 def cmd_job_cancel(ctx: Context) -> int:
@@ -140,7 +532,7 @@ def cmd_job_cancel(ctx: Context) -> int:
     return 0
 
 
-# --- server ---
+# --- server, setup-path, guide ---
 
 STOP_WAIT = 15.0
 STOP_TIMEOUT = 40.0  # /shutdown answers once the jobs have stopped (up to 20 s) and the requests finished.
@@ -168,8 +560,11 @@ def cmd_server_stop(ctx: Context) -> int:
     return 0 if gone else 1
 
 
-# --- setup-path ---
-
 def cmd_setup_path(ctx: Context) -> int:
     """Needs no sidecar: it edits the user's PATH (Windows) or says how to link the exe (macOS, Linux)."""
     return setup_path.run(ctx.out, remove=bool(ctx.args.remove), executable=setup_path.installed_executable())
+
+
+def cmd_guide(ctx: Context) -> int:
+    ctx.out.emit({"guide": GUIDE}, GUIDE.rstrip("\n"))
+    return 0

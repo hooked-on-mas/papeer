@@ -1,7 +1,12 @@
-"""The command line client (papeer/cli): its commands against the real sidecar app in process, the job loop
-(progress, Ctrl+C, reconnecting), finding and starting a sidecar (with a fake process), and what it imports.
+"""The command line client (papeer/cli).
 
-Real processes are in tests/test_cli_spawn.py.
+Two kinds of tests. The commands against a real headless sidecar (tests/_cli_harness.py: a temporary
+PAPEER_HOME, the stand-in AI of tools/e2e_stub_ai.py, the sidecar started by the CLI itself) cover what the
+design promises: the documented JSON shapes and exit codes of a whole session. The rest runs the CLI
+against a fake transport and fake processes: the request each command builds, the job loop (progress,
+Ctrl+C, reconnecting), the error codes, finding and starting a sidecar, and what the CLI imports.
+
+Real processes with the CLI as a program are in tests/test_cli_spawn.py.
 """
 from __future__ import annotations
 
@@ -9,31 +14,260 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from typing import Any
 
+import pymupdf
 import pytest
 
+from _cli_harness import Harness
 from papeer.cli import jobs
 from papeer.cli.client import CliError, ConnectionLost, Reply, Session, Target
 from papeer.cli.connect import Connector, Options
+from papeer.cli.guide import GUIDE
 from papeer.cli.jobs import Interrupted, run_job
 from papeer.cli.main import main
 from papeer.cli.output import Output, display_width, page_ranges, table
 from papeer.infra import instance as discovery
 
 ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_PDF = ROOT / "tests" / "fixtures" / "sample.pdf"
+SHA = "ab" * 32
+ZERO = "00000000-0000-0000-0000-000000000000"
 
 
-# --- Helpers ---
+# --- A real headless sidecar ---
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch):
+    harness = Harness(tmp_path, monkeypatch)
+    try:
+        yield harness.start()
+    finally:
+        harness.stop()
+
+
+def pdf_of(path: Path, *pages: str) -> Path:
+    with pymupdf.open() as document:
+        for text in pages:
+            document.new_page().insert_text((72, 90), text, fontsize=20)
+        document.save(path)
+    return path
+
+
+def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
+    """The completion condition of the design (§6 Stage 3b): every step with its JSON shape and exit code."""
+    shutil.copy(SAMPLE_PDF, tmp_path / "sample.pdf")
+    added = cli.run("add", str(tmp_path / "sample.pdf"), "--folder", "ML/Inbox")
+    assert added.code == 0
+    body = added.json
+    assert set(body) == {"ok", "data", "sync", "warnings"} and body["ok"] is True
+    assert body["sync"] == {"state": "none", "pending": 0} and body["warnings"] == []
+    (row,) = body["data"]
+    paper = row["id"]
+    assert row["status"] == "added" and row["title"] == "Adaptive Control — Sample Paper"
+    assert Path(row["path"]) == tmp_path / "sample.pdf"
+    # The same file again is not added twice.
+    assert cli.ok("add", str(tmp_path / "sample.pdf"))[0] == {**row, "status": "exists"}
+
+    (listed,) = cli.ok("ls", "ML/Inbox")
+    assert listed == {"id": paper, "kind": "pdf", "title": row["title"], "folder": {"id": listed["folder"]["id"], "path": "ML/Inbox"},
+                      "ownerId": None, "tags": [], "read": False, "pageCount": 2, "translatedPages": 0, "summaryId": None}
+    assert [folder["path"] for folder in cli.ok("folders")] == ["ML", "ML/Inbox"]
+    assert cli.ok("show", paper)["translatedPageNumbers"] == []
+
+    text = cli.ok("text", paper, "--pages", "1")
+    assert [page["page"] for page in text["pages"]] == [1] and "adaptive controller" in text["pages"][0]["text"]
+    assert cli.ok("text", paper, "--pages", "1", "--side", "translation")["pages"] == [{"page": 1, "text": None}]
+    (hit,) = [hit for hit in cli.ok("search", "Adaptive") if hit["where"] == "title"]
+    assert hit["id"] == paper
+
+    # translate: the stand-in AI; progress goes to stderr and stdout stays one JSON document.
+    translated = cli.run("translate", paper, "--pages", "1")
+    assert translated.code == 0 and translated.stderr.strip()
+    assert translated.data == {"id": paper, "translatedPages": 1, "registered": True}
+    assert "スモークテスト" in cli.ok("text", paper, "--pages", "1", "--side", "translation")["pages"][0]["text"]
+    # Again: nothing to do (and no AI call), until --replace.
+    assert cli.ok("translate", paper, "--pages", "1") == {"id": paper, "translatedPages": 1, "registered": False}
+    assert cli.ok("translate", paper)["translatedPages"] == 2
+
+    summarized = cli.ok("summarize", paper)
+    assert summarized["status"] == "created" and summarized["id"] == paper
+    note = summarized["noteId"]
+    assert cli.ok("summarize", paper) == {"id": paper, "noteId": note, "status": "exists"}
+    assert cli.ok("show", paper)["summaryId"] == note
+    assert cli.ok("summary", paper)["id"] == note
+
+    # Notes: create, read, edit with the version read, append; a stale version is a conflict.
+    created = cli.ok("note", "create", "--title", "メモ", "--owner", paper, "--stdin", stdin="# 見出し\n本文\n")
+    assert set(created) == {"id", "version"}
+    shown = cli.ok("note", "show", created["id"])
+    assert (shown["title"], shown["version"], shown["content"]) == ("メモ", created["version"], "# 見出し\n本文\n")
+    edited = cli.ok("note", "edit", created["id"], "--expect-version", created["version"], "--stdin", stdin="# 見出し\n書き換え\n")
+    assert edited["version"] != created["version"]
+    stale = cli.run("note", "edit", created["id"], "--expect-version", created["version"], "--stdin", stdin="x")
+    assert stale.code == 5 and stale.error["code"] == "conflict" and "note show" in stale.error["hint"]
+    assert edited["version"] in stale.error["details"]["currentVersions"]
+    appended = cli.ok("note", "append", created["id"], "--stdin", stdin="追記です\n")
+    assert appended["version"] != edited["version"]
+    content = cli.ok("note", "show", created["id"])["content"]
+    assert content.startswith("# 見出し\n書き換え\n") and content.rstrip().endswith("追記です")
+
+    assert cli.ok("rename", paper, "新しい題名") == {"id": paper, "title": "新しい題名"}
+    assert cli.run("mv", paper, "--to", "ML/Done").code == 4  # A folder to move to has to exist (add --folder makes one).
+    assert cli.ok("folder", "create", "ML/Done")["path"] == "ML/Done"
+    assert cli.ok("mv", paper, "--to", "ML/Done") == {"moved": [paper]}
+    assert cli.ok("mv", paper, "--to", "ML/Done") == {"moved": []}  # Already there.
+    assert [row["id"] for row in cli.ok("ls", "ML/Done")] == [paper]
+    assert cli.ok("ls", "ML/Inbox") == []
+
+    dry = cli.ok("delete", paper, "--dry-run")
+    assert dry["deletionId"] is None and {item["id"] for item in dry["items"]} >= {paper, note, created["id"]}
+    assert cli.ok("show", paper)["title"] == "新しい題名"  # Nothing was deleted.
+    deleted = cli.ok("delete", paper)
+    assert deleted["deletionId"] and {item["id"] for item in deleted["items"]} == {item["id"] for item in dry["items"]}
+    gone = cli.run("show", paper)
+    assert gone.code == 4 and gone.error["code"] == "not-found"
+    restored = cli.ok("restore", deleted["deletionId"])
+    assert set(restored["restored"]) == {item["id"] for item in dry["items"]}
+    assert cli.ok("show", paper)["title"] == "新しい題名"
+    assert cli.ok("show", paper)["translatedPages"] == 2
+    assert cli.ok("note", "show", created["id"])["version"] == appended["version"]
+
+
+def test_a_translation_started_with_no_wait_is_registered_by_running_the_command_again(cli, tmp_path):
+    shutil.copy(SAMPLE_PDF, tmp_path / "sample.pdf")
+    paper = cli.ok("add", str(tmp_path / "sample.pdf"))[0]["id"]
+    started = cli.ok("translate", paper, "--pages", "1", "--no-wait")
+    assert started["registered"] is False and started["translatedPages"] == 0
+    job_id = started["jobId"]
+    assert cli.ok("show", paper)["translatedPageNumbers"] == []  # Not registered by itself.
+    waited = cli.ok("job", "wait", job_id)
+    assert waited["job_id"] == job_id and waited["status"] == "succeeded" and waited["result"]["translated_pages"] == [1]
+    assert cli.ok("job", "show", job_id)["status"] == "succeeded"
+    assert cli.ok("job", "list") == []
+    assert cli.ok("translate", paper, "--pages", "1") == {"id": paper, "translatedPages": 1, "registered": True}
+    assert cli.ok("show", paper)["translatedPageNumbers"] == [1]
+    # The same for a summary.
+    summary = cli.ok("summarize", paper, "--no-wait")
+    assert summary["status"] == "started" and summary["noteId"] is None
+    assert cli.run("job", "wait", summary["jobId"]).code == 0
+    assert cli.ok("summarize", paper)["status"] == "created"
+
+
+def test_failures_have_the_code_and_exit_code_of_the_contract(cli, tmp_path, monkeypatch):
+    sample = tmp_path / "sample.pdf"
+    shutil.copy(SAMPLE_PDF, sample)
+    paper = cli.ok("add", str(sample))[0]["id"]
+    long = cli.ok("add", str(pdf_of(tmp_path / "long.pdf", *[f"page {number}" for number in range(31)])), "--title", "長い")[0]["id"]
+
+    missing = cli.run("show", "ffffffff")
+    assert missing.code == 4 and missing.error["code"] == "not-found"
+    assert cli.run("--library", "ない", "ls").code == 4
+    # Usage errors, also as JSON.
+    unknown = cli.run("nosuchcommand")
+    assert unknown.code == 2 and unknown.error["code"] == "usage"
+    assert cli.run("note", "create", "--title", "x").code == 2  # Needs --file or --stdin.
+    assert cli.run("job", "show").error["message"] == "必須の引数がありません: ID"
+    scope = cli.run("summarize", long)
+    assert scope.code == 2 and scope.error["code"] == "usage" and "--pages" in scope.error["hint"]
+    # A usage error without --json: on stderr, nothing on stdout.
+    plain = cli.run("nosuchcommand", json_mode=False)
+    assert plain.code == 2 and plain.stdout == "" and "papeer-cli: エラー" in plain.stderr
+    # PAPEER_CLI_JSON=1 asks for JSON like --json does.
+    monkeypatch.setenv("PAPEER_CLI_JSON", "1")
+    assert cli.run("show", "ffffffff", json_mode=False).error["code"] == "not-found"
+    assert cli.run("nosuchcommand", json_mode=False).error["code"] == "usage"
+    monkeypatch.delenv("PAPEER_CLI_JSON")
+    # The text form of a failure: code, hint and details on stderr; nothing on stdout.
+    stale = cli.run("note", "edit", cli.ok("note", "create", "--title", "n", "--stdin", stdin="a")["id"],
+                    "--expect-version", ZERO, "--stdin", stdin="b", json_mode=False)
+    assert stale.code == 5 and stale.stdout == ""
+    assert stale.stderr.splitlines()[0].endswith("（code: conflict）")
+    assert any(line.startswith("ヒント: ") for line in stale.stderr.splitlines())
+    assert any(line.startswith("詳細: ") and "currentVersions" in line for line in stale.stderr.splitlines())
+
+    # The AI is not set up: exit 7 before anything is started, and nothing is left running.
+    cli.call("PUT", "/api/settings", {"provider": "api", "model": "", "provider_options": {"api": {"base_url": "", "model": ""}}})
+    for command in ("translate", "summarize"):
+        refused = cli.run(command, paper)
+        assert refused.code == 7 and refused.error["code"] == "ai-not-configured" and refused.error["hint"]
+    assert cli.ok("job", "list") == []
+    assert cli.ok("show", paper)["translatedPages"] == 0
+
+
+def test_folders_and_deleting_are_safe_to_ask_about_first(cli, tmp_path):
+    paper = cli.ok("add", str(SAMPLE_PDF))[0]["id"]
+    folder = cli.ok("folder", "create", "A/B")
+    assert folder["path"] == "A/B"
+    assert cli.ok("folder", "create", "A/B")["id"] == folder["id"]  # Already there.
+    assert cli.ok("mv", paper, "--to", "A/B") == {"moved": [paper]}
+    preview = cli.ok("folder", "move", folder["id"], "--to", "/", "--dry-run")
+    assert preview["path"] == "B" and cli.ok("folders")[-1]["path"] == "A/B"  # Nothing moved.
+    plan = cli.ok("folder", "delete", folder["id"], "--dry-run")
+    assert plan["path"] == "A/B" and plan["parent"]["path"] == "A" and [item["id"] for item in plan["items"]] == [paper]
+    assert cli.ok("show", paper)["folder"]["path"] == "A/B"
+    done = cli.ok("folder", "delete", folder["id"])
+    assert done["path"] == "A/B" and cli.ok("show", paper)["folder"]["path"] == "A"  # Its papers move up.
+    assert [row["path"] for row in cli.ok("folders")] == ["A"]
+    # More than 20 papers at once need --force; a dry run says what would happen either way.
+    many = [str(pdf_of(tmp_path / f"p{number}.pdf", f"paper {number}")) for number in range(21)]
+    ids = [row["id"] for row in cli.ok("add", *many)]
+    refused = cli.run("delete", *ids)
+    assert refused.code == 2 and refused.error["code"] == "usage" and "--force" in refused.error["hint"]
+    assert len(refused.error["details"]["items"]) == 21
+    assert len(cli.ok("delete", *ids, "--dry-run")["items"]) == 21
+    assert len(cli.ok("ls")) == 21  # Nothing was deleted by the refused or the dry run (the first paper is in A).
+    forced = cli.ok("delete", *ids, "--force")
+    assert len(forced["items"]) == 21 and cli.ok("ls") == []
+    assert len(cli.ok("restore", forced["deletionId"])["restored"]) == 21 and len(cli.ok("ls")) == 21
+
+
+def test_status_the_stopping_of_a_headless_sidecar_and_no_spawn(cli):
+    status = cli.ok("status")
+    assert status["sidecar"]["launcher"] == "cli" and status["sidecar"]["idleExit"] == 120.0
+    assert status["sidecar"]["pid"] > 0 and status["sidecar"]["port"] > 0
+    (library,) = status["libraries"]
+    assert library["id"] == cli.library and library["items"] == 0 and library["conflicts"] == 0
+    assert status["jobs"] == []
+    assert cli.ok("library", "list") == [{"id": cli.library, "title": "テスト用", "storage": "local", "default": True}]
+
+    plain = cli.run("status", json_mode=False)
+    assert plain.code == 0 and "ヘッドレス" in plain.stdout and "テスト用" in plain.stdout
+    stopped = cli.ok("server", "stop")
+    assert stopped["stopped"] is True and stopped["pid"] == status["sidecar"]["pid"]
+    assert cli.ok("server", "stop") == {"running": False, "stopped": False}
+    for command in (("ls",), ("status",), ("job", "list")):
+        refused = cli.run("--no-spawn", *command)
+        assert refused.code == 3 and refused.error["code"] == "no-sidecar"
+    # Without --no-spawn the next command starts another one.
+    assert cli.ok("library", "list")[0]["id"] == cli.library
+
+
+def test_home_puts_papeer_in_another_folder_for_the_run(cli, tmp_path, monkeypatch):
+    before = os.environ["PAPEER_HOME"]
+    assert cli.run("--home", before, "status").data["sidecar"]["home"] == before
+    assert os.environ["PAPEER_HOME"] == before
+    other = tmp_path / "elsewhere"
+    nobody = cli.run("--home", str(other), "--no-spawn", "status")
+    assert nobody.code == 3 and os.environ["PAPEER_HOME"] == before and not other.exists()
+
+
+# --- Commands against a fake transport ---
 
 def ok(data: Any) -> Reply:
     return Reply(200, json.dumps(data).encode())
 
 
-def fail(status: int, detail: str, code: str | None = None) -> Reply:
-    return Reply(status, json.dumps({"detail": detail, **({"code": code} if code else {})}).encode())
+def answer(data: Any, warnings: list[str] | None = None, sync: dict | None = None) -> Reply:
+    """What a /api/commands route answers."""
+    return ok({"data": data, "sync": sync or {"state": "none", "pending": 0}, "warnings": warnings or []})
+
+
+def fail(status: int, detail: str, code: str | None = None, **extra: Any) -> Reply:
+    return Reply(status, json.dumps({"detail": detail, **({"code": code} if code else {}), **extra}).encode())
 
 
 def job_state(status: str = "running", message: str = "", done: int | None = None, total: int | None = None,
@@ -73,11 +307,279 @@ class FakeTransport:
         return [call["body"] for call in self.calls if (call["method"], call["path"]) == (method, path)]
 
 
-def run(argv, transport=None, *, tty: bool = False, stdin: str = "", interactive: bool | None = None,
-        connector=None) -> tuple[int, str, str]:
-    out = Output(io.StringIO(), io.StringIO(), io.StringIO(stdin), progress_tty=tty, interactive=interactive)
+def run(argv, transport=None, *, tty: bool = False, stdin: str | bytes = "", connector=None) -> tuple[int, str, str]:
+    stdout, stderr = io.StringIO(), io.StringIO()
+    source = io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8") if isinstance(stdin, str) else stdin), encoding="utf-8")
+    out = Output(stdout, stderr, source, progress_tty=tty)
     code = main(argv, transport=transport, out=out, connector=connector)
-    return code, out.stdout.getvalue(), out.stderr.getvalue()  # type: ignore[attr-defined]
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def envelope(stdout: str) -> dict:
+    return json.loads(stdout)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.001)
+    monkeypatch.setattr(jobs, "GONE_GRACE", 0.01)
+
+
+def test_the_library_is_sent_with_every_command_that_has_one():
+    transport = FakeTransport({("POST", "/api/commands/ls"): answer([]), ("POST", "/api/commands/library/list"): answer([])})
+    assert run(["--library", "論文", "ls"], transport)[0] == 0
+    assert run(["ls", "--library", "論文"], transport)[0] == 0
+    assert run(["ls"], transport)[0] == 0
+    assert [body["library"] for body in transport.bodies("POST", "/api/commands/ls")] == ["論文", "論文", None]
+    assert run(["--library", "論文", "library", "list"], transport)[0] == 0
+    assert "library" not in transport.bodies("POST", "/api/commands/library/list")[0]
+
+
+def test_json_is_the_envelope_with_the_sidecars_sync_state_and_warnings():
+    transport = FakeTransport({("POST", "/api/commands/ls"): answer([], warnings=["注意"], sync={"state": "pending", "pending": 2})})
+    code, stdout, stderr = run(["--json", "ls"], transport)
+    assert code == 0 and stderr == ""
+    assert envelope(stdout) == {"ok": True, "data": [], "sync": {"state": "pending", "pending": 2}, "warnings": ["注意"]}
+    # Without --json the warning and the unsent state are notes on stderr.
+    code, stdout, stderr = run(["ls"], transport)
+    assert code == 0 and stdout == "資料がありません。\n"
+    assert "警告: 注意" in stderr and "送信待ちが 2 件" in stderr
+    assert run(["--quiet", "ls"], transport)[2] == ""
+
+
+def test_add_expands_folders_and_patterns_into_absolute_paths(tmp_path, monkeypatch):
+    (tmp_path / "sub").mkdir()
+    for name in ("a.pdf", "b.PDF", "sub/c.pdf", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.chdir(tmp_path)
+    transport = FakeTransport({("POST", "/api/commands/add"): answer([])})
+    assert run(["add", "-r", ".", "--folder", "ML", "--title", "題"], transport)[0] == 0
+    body = transport.bodies("POST", "/api/commands/add")[0]
+    assert body["paths"] == [str(tmp_path / name) for name in ("a.pdf", "b.PDF", "sub/c.pdf")]
+    assert body["folder"] == "ML" and body["title"] == "題"
+    assert run(["add", "a*.pdf"], transport)[0] == 0
+    assert transport.bodies("POST", "/api/commands/add")[1]["paths"] == [str(tmp_path / "a.pdf")]
+    folder = run(["add", "--json", "sub"], transport)
+    assert folder[0] == 2 and "-r" in envelope(folder[1])["error"]["hint"]
+    nothing = run(["add", "--json", "*.zip"], transport)
+    assert nothing[0] == 4 and envelope(nothing[1])["error"]["code"] == "not-found"
+    # A name that is not there is the sidecar's to report (it has the path rules); one request.
+    assert run(["add", "missing.pdf"], transport)[0] == 0
+    assert transport.bodies("POST", "/api/commands/add")[-1]["paths"] == [str(tmp_path / "missing.pdf")]
+
+
+def test_note_text_comes_from_a_file_or_from_standard_input(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    transport = FakeTransport({("POST", "/api/commands/note/create"): answer({"id": "n", "version": "v"}),
+                               ("POST", "/api/commands/note/edit"): answer({"id": "n", "version": "v2"})})
+    assert run(["note", "create", "--title", "t", "--file", "memo.md", "--folder", "F"], transport)[0] == 0
+    body = transport.bodies("POST", "/api/commands/note/create")[0]
+    assert body["file"] == str(tmp_path / "memo.md") and "content" not in body and body["folder"] == "F"
+    # Standard input is UTF-8 (a byte order mark is dropped), and its relative images are from where we are.
+    assert run(["note", "edit", "n", "--expect-version", "v", "--stdin"], transport, stdin=b"\xef\xbb\xbf# \xe8\xa6\x8b\xe5\x87\xba\xe3\x81\x97")[0] == 0
+    body = transport.bodies("POST", "/api/commands/note/edit")[0]
+    assert body["content"] == "# 見出し" and body["baseDir"] == str(tmp_path) and body["expectVersion"] == "v"
+    code, stdout, _ = run(["--json", "note", "edit", "n", "--expect-version", "v", "--stdin"], transport, stdin=b"\xff\xfe\x00bad")
+    assert code == 2 and envelope(stdout)["error"]["code"] == "usage"
+
+
+def test_an_unsure_write_is_not_sent_again_but_a_read_is(quick):
+    # note append reached a sidecar that died: it may have been done, so the answer says to look.
+    connector = FakeConnector()
+    old = FakeTransport({("POST", "/api/commands/note/append"): gone(connector, ConnectionLost("reset"))})
+    connector.transports = [old, FakeTransport({("POST", "/api/commands/note/append"): answer({"id": "n", "version": "v"})})]
+    code, stdout, _ = run(["--json", "note", "append", "n", "--stdin"], connector=connector, stdin="x")
+    error = envelope(stdout)["error"]
+    assert code == 3 and error["code"] == "no-sidecar" and "実行された可能性" in error["hint"] and connector.connects == 1
+    # A connection that was refused never arrived: sent again on the sidecar that serves now.
+    connector = FakeConnector()
+    old = FakeTransport({("POST", "/api/commands/note/append"): gone(connector, ConnectionLost("refused", sent=False))})
+    connector.transports = [old, FakeTransport({("POST", "/api/commands/note/append"): answer({"id": "n", "version": "v"})})]
+    assert run(["note", "append", "n", "--stdin"], connector=connector, stdin="x")[0] == 0 and connector.connects == 2
+    # A sidecar that is leaving says so (503): nothing was done, for any request.
+    connector = FakeConnector()
+    closing = FakeTransport({("POST", "/api/commands/restore"): fail(503, "終了処理に入っています", "sidecar_closing")})
+    connector.transports = [closing, FakeTransport({("POST", "/api/commands/restore"): answer({"restored": ["a"]})})]
+    assert run(["restore", "d1"], connector=connector)[0] == 0 and connector.connects == 2
+    # A read goes to the new sidecar after the old one is gone.
+    connector = FakeConnector()
+    old = FakeTransport({("POST", "/api/commands/ls"): gone(connector, ConnectionLost("reset"))})
+    connector.transports = [old, FakeTransport({("POST", "/api/commands/ls"): answer([])})]
+    assert run(["ls"], connector=connector)[0] == 0 and connector.connects == 2
+    # A dry run is a read; a real delete is not.
+    for flag, expected in (("--dry-run", 0), ("--force", 3)):
+        connector = FakeConnector()
+        old = FakeTransport({("POST", "/api/commands/delete"): gone(connector, ConnectionLost("reset"))})
+        connector.transports = [old, FakeTransport({("POST", "/api/commands/delete"): answer({"deletionId": None, "items": []})})]
+        assert run(["delete", "a", flag], connector=connector)[0] == expected, flag
+
+
+def prepared(action: str, **changes: Any) -> dict:
+    return {"id": "P", "sha256": SHA, "action": action, "pages": "1", "translatedPages": 0, "noteId": None, **changes}
+
+
+def test_translate_prepares_runs_the_job_and_registers(quick):
+    result = {"translated_pages": [1], "skipped_pages": [2], "page_errors": {"2": "読めません"}, "skipped_block_pages": [1]}
+    transport = FakeTransport({
+        ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate")),
+        ("POST", f"/api/ai/sources/{SHA}/translate"): {"job_id": "j1"},
+        ("GET", "/api/jobs/j1"): job_state("succeeded", result=result),
+        ("POST", "/api/commands/ai/register-translation"): answer({"id": "P", "translatedPages": 1, "registered": True}),
+    })
+    code, stdout, _ = run(["--json", "translate", "P", "--pages", "2", "--model", "m", "--effort", "high", "--replace"], transport)
+    assert code == 0
+    body = envelope(stdout)
+    assert body["data"] == {"id": "P", "translatedPages": 1, "registered": True}
+    assert len(body["warnings"]) == 2 and "p.2" in body["warnings"][0] and "読めません" in body["warnings"][0]
+    assert transport.bodies("POST", "/api/commands/ai/prepare-source") == [
+        {"id": "P", "kind": "translate", "model": "m", "effort": "high", "pages": "2", "replace": True, "library": None}]
+    assert transport.bodies("POST", f"/api/ai/sources/{SHA}/translate") == [{"pages": "1", "model": "m", "effort": "high"}]
+    assert transport.bodies("POST", "/api/commands/ai/register-translation") == [{"id": "P", "replace": True, "library": None}]
+
+
+def test_translate_does_only_what_prepare_source_says(quick):
+    register = answer({"id": "P", "translatedPages": 1, "registered": True})
+    transport = FakeTransport({("POST", "/api/commands/ai/prepare-source"): answer(prepared("register")),
+                               ("POST", "/api/commands/ai/register-translation"): register})
+    assert run(["translate", "P"], transport)[0] == 0 and not any("/api/ai/" in path for path in transport.paths())
+    transport = FakeTransport({("POST", "/api/commands/ai/prepare-source"): answer(prepared("none", translatedPages=3))})
+    code, stdout, _ = run(["--json", "translate", "P"], transport)
+    assert code == 0 and envelope(stdout)["data"] == {"id": "P", "translatedPages": 3, "registered": False}
+    assert transport.paths() == ["/api/commands/ai/prepare-source"]
+
+
+def test_translate_that_leaves_no_page_translated_is_an_ai_failure(quick):
+    transport = FakeTransport({
+        ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate")),
+        ("POST", f"/api/ai/sources/{SHA}/translate"): {"job_id": "j1"},
+        ("GET", "/api/jobs/j1"): job_state("succeeded", result={"translated_pages": [], "skipped_pages": [1], "page_errors": {"1": "だめ"}}),
+    })
+    code, stdout, _ = run(["--json", "translate", "P"], transport)
+    assert code == 7 and envelope(stdout)["error"]["code"] == "ai-failed"
+    assert "/api/commands/ai/register-translation" not in transport.paths()
+    # A job that failed, and one that was cancelled in the window.
+    for status, expected, error_code in (("failed", 7, "ai-failed"), ("cancelled", 1, "internal")):
+        transport.routes[("GET", "/api/jobs/j1")] = job_state(status, error="止まりました")
+        code, stdout, _ = run(["--json", "--no-resume", "translate", "P"], transport)
+        error = envelope(stdout)["error"]
+        assert (code, error["code"], error["details"]) == (expected, error_code, {"jobId": "j1"}), status
+
+
+def test_a_job_already_running_for_the_pdf_is_a_conflict_that_names_it():
+    transport = FakeTransport({
+        ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate")),
+        ("POST", f"/api/ai/sources/{SHA}/translate"): fail(409, "実行中です"),
+        ("GET", "/api/jobs"): [{"job_id": "other", "paper_id": "x" * 32}, {"job_id": "mine", "paper_id": SHA[:32]}],
+    })
+    code, stdout, _ = run(["--json", "translate", "P", "--no-wait"], transport)
+    error = envelope(stdout)["error"]
+    assert code == 5 and error["code"] == "conflict" and error["details"] == {"jobId": "mine"} and "job wait" in error["hint"]
+
+
+def test_no_wait_starts_the_job_and_registers_nothing():
+    transport = FakeTransport({
+        ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate")),
+        ("POST", f"/api/ai/sources/{SHA}/translate"): {"job_id": "j1"},
+        ("POST", f"/api/ai/sources/{SHA}/summary"): {"job_id": "j2"},
+    })
+    code, stdout, _ = run(["--json", "translate", "P", "--no-wait"], transport)
+    assert code == 0 and envelope(stdout)["data"] == {"id": "P", "jobId": "j1", "translatedPages": 0, "registered": False}
+    code, stdout, _ = run(["--json", "summarize", "P", "--full", "--no-wait"], transport)
+    assert code == 0 and envelope(stdout)["data"] == {"id": "P", "noteId": None, "jobId": "j2", "status": "started"}
+    assert transport.bodies("POST", f"/api/ai/sources/{SHA}/summary") == [
+        {"pages": "1", "full_document": True, "model": None, "effort": None}]
+    assert not any("register" in path or "save-summary" in path for path in transport.paths())
+
+
+def test_summarize_saves_the_note_after_the_job(quick):
+    transport = FakeTransport({
+        ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate", pages=None)),
+        ("POST", f"/api/ai/sources/{SHA}/summary"): {"job_id": "j1"},
+        ("GET", "/api/jobs/j1"): job_state("succeeded", kind="summary"),
+        ("POST", "/api/commands/ai/save-summary"): answer({"id": "P", "noteId": "N", "status": "created"}),
+    })
+    code, stdout, _ = run(["--json", "summarize", "P"], transport)
+    assert code == 0 and envelope(stdout)["data"] == {"id": "P", "noteId": "N", "status": "created"}
+    assert transport.bodies("POST", "/api/commands/ai/save-summary") == [{"id": "P", "library": None}]
+
+
+def test_the_sidecars_errors_become_the_codes_and_exit_codes_of_the_contract():
+    cases = [
+        (fail(409, "x", "translation-would-lose", hint="--replace を付けてください", details={"lostPages": 1}), 5, "translation-would-lose"),
+        (fail(409, "x", "conflict-unresolved"), 5, "conflict-unresolved"),
+        (fail(409, "x"), 5, "conflict"),
+        (fail(400, "x", "ai-not-configured"), 7, "ai-not-configured"),
+        (fail(503, "x", "drive-unavailable"), 8, "drive-unavailable"),
+        (fail(400, "x", "drive-login-required"), 8, "drive-login-required"),
+        (fail(400, "x", "ambiguous-id", details={"candidates": ["a", "b"]}), 2, "ambiguous-id"),
+        (fail(400, "x", "library-required"), 2, "library-required"),
+        (fail(400, "x", "summary_scope_required"), 2, "usage"),
+        (fail(404, "x"), 4, "not-found"),
+        (fail(401, "x"), 3, "no-sidecar"),
+        (fail(403, "x"), 1, "internal"),
+        (fail(500, "x"), 1, "internal"),
+        (Reply(422, json.dumps({"detail": [{"loc": ["body", "moves"], "msg": "短すぎます", "type": "x"}]}).encode()), 2, "usage"),
+        (Reply(502, b"<html>bad gateway</html>"), 1, "internal"),
+    ]
+    for reply, exit_code, code in cases:
+        code_seen, stdout, stderr = run(["--json", "job", "list"], FakeTransport({("GET", "/api/jobs"): reply}))
+        error = envelope(stdout)["error"]
+        assert (code_seen, error["code"]) == (exit_code, code), reply.body
+        assert set(error) == {"code", "message", "hint", "details"} and stderr == ""
+    seen = envelope(run(["--json", "job", "list"], FakeTransport({("GET", "/api/jobs"): cases[0][0]}))[1])["error"]
+    assert seen["hint"] == "--replace を付けてください" and seen["details"] == {"lostPages": 1}
+    assert "moves: 短すぎます" in envelope(run(["--json", "job", "list"], FakeTransport({("GET", "/api/jobs"): cases[13][0]}))[1])["error"]["message"]
+
+
+def test_a_failure_without_json_is_a_few_lines_on_stderr():
+    transport = FakeTransport({("GET", "/api/jobs"): fail(409, "待ってください。", "conflict", hint="あとで。", details={"a": 1})})
+    code, stdout, stderr = run(["job", "list"], transport)
+    assert (code, stdout) == (5, "")
+    assert stderr == "エラー: 待ってください。（code: conflict）\nヒント: あとで。\n詳細: {\"a\": 1}\n"
+
+
+def test_usage_errors_exit_2(capsys):
+    assert main(["job", "show"]) == 2
+    assert "必須の引数がありません: ID" in capsys.readouterr().err
+    assert main(["nosuchcommand"]) == 2
+    assert main([]) == 2
+    assert main(["--help"]) == 0
+    assert main(["note", "create", "--title", "t", "--file", "a", "--stdin"]) == 2
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
+def test_idle_must_be_a_finite_positive_number(capsys, value):
+    assert main(["--idle", value, "status"]) == 2
+    assert "--idle" in capsys.readouterr().err
+
+
+def test_global_options_work_before_and_after_the_command():
+    transport = FakeTransport({("GET", "/api/jobs"): []})
+    assert envelope(run(["--json", "job", "list"], transport)[1])["data"] == []
+    assert envelope(run(["job", "list", "--json"], transport)[1])["data"] == []
+
+
+def test_the_guide_is_the_documentation_and_the_guide_command_prints_it():
+    assert GUIDE == (ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
+    code, stdout, _ = run(["guide"], FakeTransport())
+    assert code == 0 and stdout.strip() == GUIDE.strip()
+    assert envelope(run(["--json", "guide"], FakeTransport())[1])["data"] == {"guide": GUIDE}
+
+
+def test_home_is_set_for_the_run_and_given_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PAPERDESK_DATA_DIR", str(tmp_path / "data"))
+    before = os.environ["PAPEER_HOME"]
+    seen: list[dict[str, str | None]] = []
+
+    def route(body, query):
+        seen.append({name: os.environ.get(name) for name in ("PAPEER_HOME", "PAPEER_DATA_DIR", "PAPERDESK_DATA_DIR")})
+        return []
+
+    home = tmp_path / "h"
+    assert run(["--home", str(home), "job", "list"], FakeTransport({("GET", "/api/jobs"): route}))[0] == 0
+    assert seen == [{"PAPEER_HOME": str(home), "PAPEER_DATA_DIR": None, "PAPERDESK_DATA_DIR": None}]
+    assert os.environ["PAPEER_HOME"] == before and os.environ["PAPEER_DATA_DIR"] == str(tmp_path / "data")
 
 
 # --- job and status ---
@@ -90,55 +592,67 @@ def test_job_list_show_and_cancel():
         ("POST", "/api/jobs/j1/cancel"): {"status": "cancelling"},
     })
     code, stdout, _ = run(["job", "list"], transport)
-    assert code == 0 and "translate" in stdout and "3/10" in stdout
+    assert code == 0 and "translate" in stdout and "3/10" in stdout and "j1" in stdout
     code, stdout, _ = run(["job", "show", "j1", "--json"], transport)
-    assert code == 0 and json.loads(stdout)["job_id"] == "j1"
-    assert run(["job", "cancel", "j1"], transport)[0] == 0
+    assert code == 0 and envelope(stdout)["data"]["job_id"] == "j1"
+    code, stdout, _ = run(["job", "cancel", "j1", "--json"], transport)
+    assert code == 0 and envelope(stdout)["data"] == {"job_id": "j1", "status": "cancelling"}
     assert transport.bodies("POST", "/api/jobs/j1/cancel") == [{}]
+    # The start of a running job's ID is enough.
+    transport.routes[("GET", "/api/jobs/j")] = fail(404, "ない")
+    assert run(["job", "show", "j", "--json"], transport)[0] == 0
+    transport.routes[("GET", "/api/jobs")] = [job_state(job_id="j1"), job_state(job_id="j2")]
+    assert run(["job", "show", "j", "--json"], transport)[0] == 4  # Two start with it.
 
 
-def test_job_show_wait_follows_the_job_and_exits_1_when_it_failed():
+def test_job_wait_follows_the_job_and_exits_7_when_it_failed(quick):
     transport = FakeTransport({
         ("GET", "/api/jobs/j1"): Seq([job_state("running", "x", 1, 2), job_state("running", "x", 1, 2),
                                       job_state("failed", error="だめでした")]),
     })
-    code, stdout, _ = run(["job", "show", "j1", "--wait"], transport)
-    assert code == 1 and "だめでした" in stdout
+    code, stdout, stderr = run(["job", "wait", "j1"], transport)
+    assert code == 7 and "状態: 失敗" in stdout and "だめでした" in stderr
+    transport = FakeTransport({("GET", "/api/jobs/j1"): Seq([job_state("running"), job_state("failed", error="だめでした")])})
+    code, stdout, _ = run(["--json", "job", "wait", "j1"], transport)
+    error = envelope(stdout)["error"]  # One document: the failure, with the job in its details.
+    assert code == 7 and error["code"] == "ai-failed" and error["details"]["job"]["status"] == "failed"
 
 
-def test_job_show_wait_exits_1_unless_the_job_succeeded_even_when_it_had_ended_already():
-    for status, error, expected in (("failed", "だめでした", 1), ("cancelled", "中止しました。", 1), ("succeeded", None, 0)):
+def test_job_wait_exit_code_follows_the_outcome_even_when_it_had_ended_already():
+    for status, error, expected in (("failed", "だめでした", 7), ("cancelled", "中止しました。", 1), ("succeeded", None, 0)):
         transport = FakeTransport({("GET", "/api/jobs/j1"): job_state(status, error=error)})
-        assert run(["job", "show", "j1", "--wait"], transport)[0] == expected, status
-        # Without --wait the exit code only says the question was answered.
+        assert run(["job", "wait", "j1"], transport)[0] == expected, status
+        # `job show` only says the question was answered.
         assert run(["job", "show", "j1"], transport)[0] == 0
 
 
-def test_ctrl_c_while_waiting_for_somebody_elses_job_does_not_cancel_it():
+def test_json_output_is_only_the_document_and_quiet_silences_progress(quick):
+    def routes():
+        # find_job asks first, then the wait polls.
+        return {("GET", "/api/jobs/j1"): Seq([job_state("running"), job_state("running", "翻訳中 1/1", 1, 1),
+                                              job_state("succeeded", result="終わりました")])}
+
+    code, stdout, stderr = run(["job", "wait", "j1", "--json"], FakeTransport(routes()))
+    assert code == 0
+    assert envelope(stdout)["data"]["result"] == "終わりました"  # The whole of stdout is one JSON document.
+    assert "翻訳中 1/1" in stderr
+    code, stdout, stderr = run(["job", "wait", "j1", "--json", "--quiet"], FakeTransport(routes()))
+    assert code == 0 and envelope(stdout)["data"]["status"] == "succeeded" and stderr == ""
+
+
+def test_ctrl_c_while_waiting_for_somebody_elses_job_does_not_cancel_it(quick):
     # The first request (find_job) finds it running; the next one (the first poll) is interrupted.
     transport = FakeTransport({
         ("GET", "/api/jobs/j1"): Seq([job_state("running", "処理中", 1, 5), KeyboardInterrupt()]),
         ("POST", "/api/jobs/j1/cancel"): {"status": "cancelling"},
     })
-    code, _, stderr = run(["job", "show", "j1", "--wait"], transport)
-    assert code == 130 and "ジョブはそのまま続きます" in stderr
+    code, stdout, _ = run(["--json", "job", "wait", "j1"], transport)
+    assert code == 130 and envelope(stdout)["error"]["code"] == "interrupted"
+    assert "ジョブはそのまま続きます" in envelope(stdout)["error"]["message"]
     assert transport.bodies("POST", "/api/jobs/j1/cancel") == []
 
 
-def test_run_job_without_cancel_on_interrupt_only_stops_waiting():
-    transport = FakeTransport({("GET", "/api/jobs/j1"): job_state("running", "処理中"),
-                               ("POST", "/api/jobs/j1/cancel"): {"status": "cancelling"}})
-
-    def interrupt(_seconds):
-        raise KeyboardInterrupt
-
-    with pytest.raises(Interrupted) as raised:
-        run_job(make_session(transport), lambda session: "j1", out=Output(io.StringIO(), io.StringIO()),
-                sleep=interrupt, cancel_on_interrupt=False)
-    assert raised.value.exit_code == 130 and transport.bodies("POST", "/api/jobs/j1/cancel") == []
-
-
-@pytest.mark.parametrize("command", [["job", "list"], ["job", "show", "j1"], ["job", "cancel", "j1"]])
+@pytest.mark.parametrize("command", [["job", "list"], ["job", "show", "j1"], ["job", "wait", "j1"], ["job", "cancel", "j1"]])
 def test_job_commands_do_not_start_a_sidecar(tmp_path, monkeypatch, command):
     monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
 
@@ -149,24 +663,35 @@ def test_job_commands_do_not_start_a_sidecar(tmp_path, monkeypatch, command):
     assert code == 3 and "Papeer が起動していません。" in stderr
 
 
-def test_status_reports_the_connection_and_jobs():
+def test_status_merges_the_sidecars_own_account_of_itself():
     transport = FakeTransport({
-        ("GET", "/api/instance"): {"pid": 42, "launcher": "cli", "data_dir": "D:/lib", "port": 5000,
-                                   "version": "0.2.0", "idle_exit": 10.0},
-        ("GET", "/api/jobs"): [],
+        ("POST", "/api/commands/status"): answer({
+            "sidecar": {"launcher": "cli", "version": "0.2.0", "home": "D:/lib"},
+            "libraries": [{"id": "L", "title": "論文", "storage": "local", "items": 3, "pendingUploads": 0, "conflicts": 2}],
+            "jobs": []}),
+        ("GET", "/api/instance"): {"pid": 42, "launcher": "cli", "data_dir": "D:/lib", "port": 5000, "version": "0.2.0", "idle_exit": 10.0},
     })
-    code, stdout, _ = run(["status"], transport)
+    code, stdout, stderr = run(["status"], transport)
     assert code == 0 and "ヘッドレス" in stdout and "5000" in stdout and "pid 42" in stdout and "なし" in stdout
+    assert "競合が 2 件" in stderr
+    data = envelope(run(["--json", "status"], transport)[1])["data"]
+    assert data["sidecar"] == {"launcher": "cli", "version": "0.2.0", "home": "D:/lib", "pid": 42, "port": 5000, "idleExit": 10.0}
+    assert envelope(run(["--json", "status"], transport)[1])["warnings"] == [stderr.strip().removeprefix("警告: ")]
 
 
-def test_status_does_not_start_a_sidecar(tmp_path, monkeypatch):
+def test_status_starts_a_sidecar_like_any_read_unless_told_not_to(tmp_path, monkeypatch):
     monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
+    started = []
 
-    def boom(*args, **kwargs):
-        raise AssertionError("a sidecar was started")
+    def popen(*args, **kwargs):
+        started.append(args)
+        raise OSError("not here")
 
-    code, stdout, _ = run(["status", "--json"], connector=Connector(Options(), popen=boom))
-    assert code == 3 and json.loads(stdout) == {"running": False}
+    code, stdout, _ = run(["status", "--json"], connector=Connector(Options(), popen=popen))
+    assert code == 3 and started and envelope(stdout)["error"]["code"] == "no-sidecar"
+    started.clear()
+    code, stdout, _ = run(["status", "--json", "--no-spawn"], connector=Connector(Options(no_spawn=True), popen=popen))
+    assert code == 3 and not started and envelope(stdout)["error"]["code"] == "no-sidecar"
 
 
 # --- run_job ---
@@ -182,37 +707,28 @@ def submit_j1(session: Session) -> str:
 def test_progress_is_one_redrawn_line_on_a_terminal():
     states = Seq([job_state("running", "処理中", 5, 10), job_state("running", "処理中", 10, 10), job_state("succeeded")])
     transport = FakeTransport({("POST", "/api/x"): {"job_id": "j1"}, ("GET", "/api/jobs/j1"): states})
-    out = Output(io.StringIO(), io.StringIO(), progress_tty=True)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    out = Output(stdout, stderr, progress_tty=True)
     done = run_job(make_session(transport), submit_j1, out=out, sleep=lambda _s: None)
     assert done.succeeded
-    stderr = out.stderr.getvalue()  # type: ignore[attr-defined]
-    assert "[#####-----] 5/10 処理中" in stderr and "[##########] 10/10 処理中" in stderr
-    assert stderr.count("\n") == 0 and stderr.endswith("\r")  # Redrawn in place, cleared at the end.
-    assert out.stdout.getvalue() == ""  # type: ignore[attr-defined]
+    assert "[#####-----] 5/10 処理中" in stderr.getvalue() and "[##########] 10/10 処理中" in stderr.getvalue()
+    assert stderr.getvalue().count("\n") == 0 and stderr.getvalue().endswith("\r")  # Redrawn in place, cleared at the end.
+    assert stdout.getvalue() == ""
 
 
 def test_progress_without_a_terminal_is_a_line_per_change_on_stderr():
     states = Seq([job_state("running", "a"), job_state("running", "a"), job_state("running", "b"), job_state("succeeded")])
     transport = FakeTransport({("POST", "/api/x"): {"job_id": "j1"}, ("GET", "/api/jobs/j1"): states})
-    out = Output(io.StringIO(), io.StringIO())
-    run_job(make_session(transport), submit_j1, out=out, sleep=lambda _s: None)
-    assert out.stderr.getvalue() == "a\nb\n"  # type: ignore[attr-defined]
-
-
-def test_json_output_is_only_the_document_and_quiet_silences_progress(monkeypatch):
-    monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.001)
-
-    def routes():
-        # find_job asks first, then the wait polls.
-        return {("GET", "/api/jobs/j1"): Seq([job_state("running"), job_state("running", "翻訳中 1/1", 1, 1),
-                                              job_state("succeeded", result="終わりました")])}
-
-    code, stdout, stderr = run(["job", "show", "j1", "--wait", "--json"], FakeTransport(routes()))
-    assert code == 0
-    assert json.loads(stdout)["result"] == "終わりました"  # The whole of stdout is one JSON document.
-    assert "翻訳中 1/1" in stderr
-    code, stdout, stderr = run(["job", "show", "j1", "--wait", "--json", "--quiet"], FakeTransport(routes()))
-    assert code == 0 and json.loads(stdout)["status"] == "succeeded" and stderr == ""
+    stderr = io.StringIO()
+    run_job(make_session(transport), submit_j1, out=Output(io.StringIO(), stderr), sleep=lambda _s: None)
+    assert stderr.getvalue() == "a\nb\n"
+    # With --json even a terminal gets lines, not a redrawn bar.
+    stderr = io.StringIO()
+    transport = FakeTransport({("POST", "/api/x"): {"job_id": "j1"},
+                               ("GET", "/api/jobs/j1"): Seq([job_state("running", "a", 1, 2), job_state("succeeded")])})
+    run_job(make_session(transport), submit_j1, out=Output(io.StringIO(), stderr, json_mode=True, progress_tty=True),
+            sleep=lambda _s: None)
+    assert stderr.getvalue() == "a\n"
 
 
 def test_ctrl_c_cancels_the_job_and_exits_130():
@@ -228,12 +744,25 @@ def test_ctrl_c_cancels_the_job_and_exits_130():
         if next(interrupts, False):
             raise KeyboardInterrupt
 
-    out = Output(io.StringIO(), io.StringIO())
+    stderr = io.StringIO()
     with pytest.raises(Interrupted) as raised:
-        run_job(make_session(transport), submit_j1, out=out, sleep=sleep)
-    assert raised.value.exit_code == 130
+        run_job(make_session(transport), submit_j1, out=Output(io.StringIO(), stderr), sleep=sleep)
+    assert raised.value.exit_code == 130 and raised.value.code == "interrupted"
     assert transport.bodies("POST", "/api/jobs/j1/cancel") == [{}]
-    assert "中止しています…（もう一度 Ctrl+C で強制終了）" in out.stderr.getvalue()  # type: ignore[attr-defined]
+    assert "中止しています…（もう一度 Ctrl+C で強制終了）" in stderr.getvalue()
+
+
+def test_run_job_without_cancel_on_interrupt_only_stops_waiting():
+    transport = FakeTransport({("GET", "/api/jobs/j1"): job_state("running", "処理中"),
+                               ("POST", "/api/jobs/j1/cancel"): {"status": "cancelling"}})
+
+    def interrupt(_seconds):
+        raise KeyboardInterrupt
+
+    with pytest.raises(Interrupted) as raised:
+        run_job(make_session(transport), lambda session: "j1", out=Output(io.StringIO(), io.StringIO()),
+                sleep=interrupt, cancel_on_interrupt=False)
+    assert raised.value.exit_code == 130 and transport.bodies("POST", "/api/jobs/j1/cancel") == []
 
 
 def test_a_second_ctrl_c_exits_at_once():
@@ -305,17 +834,11 @@ def job_ok(job_id: str) -> dict:
             ("GET", f"/api/jobs/{job_id}"): job_state("succeeded", job_id=job_id)}
 
 
-@pytest.fixture
-def quick(monkeypatch):
-    monkeypatch.setattr(jobs, "POLL_INTERVAL", 0.001)
-    monkeypatch.setattr(jobs, "GONE_GRACE", 0.01)
-
-
 def follow(connector: FakeConnector, **options) -> tuple[Any, str]:
     """run_job on the connector's first sidecar; the finished job and what went to stderr."""
-    out = Output(io.StringIO(), io.StringIO())
-    job = run_job(connector.connect(), submit_j1, out=out, **options)
-    return job, out.stderr.getvalue()  # type: ignore[attr-defined]
+    stderr = io.StringIO()
+    job = run_job(connector.connect(), submit_j1, out=Output(io.StringIO(), stderr), **options)
+    return job, stderr.getvalue()
 
 
 def test_a_dropped_connection_to_a_gone_sidecar_starts_the_work_again_on_the_next(quick):
@@ -410,57 +933,19 @@ def test_a_request_is_sent_again_on_the_new_sidecar_once_the_old_is_gone_or_clos
     assert connector.connects == 1
 
 
-# --- Exit codes and messages ---
-
-@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
-def test_idle_must_be_a_finite_positive_number(capsys, value):
-    assert main(["--idle", value, "status"]) == 2
-    assert "--idle" in capsys.readouterr().err
-
-
-def test_usage_errors_exit_2(capsys):
-    assert main(["job", "show"]) == 2
-    assert "必須の引数がありません: ID" in capsys.readouterr().err
-    assert main(["nosuchcommand"]) == 2
-    assert main([]) == 2
-    assert main(["--help"]) == 0
-
-
-def test_no_sidecar_with_no_spawn_is_exit_3(tmp_path, monkeypatch):
-    monkeypatch.setenv("PAPEER_DATA_DIR", str(tmp_path / "empty"))
-    code, stdout, stderr = run(["--no-spawn", "job", "list"], connector=Connector(Options(no_spawn=True)))
-    assert (code, stdout) == (3, "") and "Papeer が起動していません。" in stderr
-
-
-def test_api_errors_print_one_line_with_the_code():
-    transport = FakeTransport({("GET", "/api/jobs"): fail(409, "同期・バックアップ・復元が終わるまでお待ちください。", "library_busy")})
-    code, stdout, stderr = run(["job", "list"], transport)
-    assert code == 1 and stdout == ""
-    assert stderr == "エラー: 同期・バックアップ・復元が終わるまでお待ちください。（code: library_busy）\n"
-
-
-def test_a_422_is_described():
-    body = json.dumps({"detail": [{"loc": ["body", "moves"], "msg": "List should have at least 1 item", "type": "x"}]})
-    transport = FakeTransport({("GET", "/api/jobs"): Reply(422, body.encode())})
-    code, _, stderr = run(["job", "list"], transport)
-    assert code == 1 and "moves: List should have at least 1 item" in stderr
-
-
-def test_global_options_work_before_and_after_the_command():
-    transport = FakeTransport({("GET", "/api/jobs"): []})
-    assert run(["--json", "job", "list"], transport)[1].strip() == "[]"
-    assert run(["job", "list", "--json"], transport)[1].strip() == "[]"
-
-
 # --- Connector ---
 
-def lib_root(tmp_path: Path) -> Path:
-    return (tmp_path / "lib").resolve()
+@pytest.fixture
+def root(tmp_path, monkeypatch) -> Path:
+    """The library's folder for the Connector tests (PAPEER_DATA_DIR, which a Connector resolves)."""
+    folder = (tmp_path / "lib").resolve()
+    monkeypatch.setenv("PAPEER_DATA_DIR", str(folder))
+    return folder
 
 
-def write_file(root: Path, *, token: str = "tok", port: int = 4242, launcher: str = "app", pid: int | None = None) -> None:
-    discovery.write_instance(root, discovery.InstanceInfo(
-        pid=os.getpid() if pid is None else pid, port=port, token=token, launcher=launcher, data_dir=str(root),
+def write_file(folder: Path, *, token: str = "tok", port: int = 4242, launcher: str = "app", pid: int | None = None) -> None:
+    discovery.write_instance(folder, discovery.InstanceInfo(
+        pid=os.getpid() if pid is None else pid, port=port, token=token, launcher=launcher, data_dir=str(folder),
         version="0.2.0", started_at=0.0))
 
 
@@ -471,23 +956,22 @@ def factory_for(answers: dict[int, Any]):
 
         class Transport:
             def request(self, method, path, *, body=None, query=None, timeout=30.0):
-                answer = answers.get(port)
-                if answer is None:
+                answer_ = answers.get(port)
+                if answer_ is None:
                     raise ConnectionLost("refused")
-                return answer if isinstance(answer, Reply) else ok(answer)
+                return answer_ if isinstance(answer_, Reply) else ok(answer_)
 
         return Transport()
     return make
 
 
-def instance_answer(root: Path, **changes) -> dict:
-    return {"pid": os.getpid(), "launcher": "app", "data_dir": str(root), "port": 4242, "version": "0.2.0",
+def instance_answer(folder: Path, **changes) -> dict:
+    return {"pid": os.getpid(), "launcher": "app", "data_dir": str(folder), "port": 4242, "version": "0.2.0",
             "idle_exit": None, **changes}
 
 
-def test_discovery_accepts_only_a_file_the_sidecar_bears_out(tmp_path):
-    root = lib_root(tmp_path)
-    options = Options(data_dir=str(root), no_spawn=True)
+def test_discovery_accepts_only_a_file_the_sidecar_bears_out(root, tmp_path):
+    options = Options(no_spawn=True)
     assert Connector(options).find() is None  # No file.
     write_file(root)
     cases = [
@@ -498,9 +982,9 @@ def test_discovery_accepts_only_a_file_the_sidecar_bears_out(tmp_path):
         (fail(503, "終了処理に入っています", "sidecar_closing"), False),
         (instance_answer(root), True),
     ]
-    for answer, usable in cases:
-        found = Connector(options, transport_factory=factory_for({4242: answer})).find()
-        assert (found is not None) is usable, answer
+    for answer_, usable in cases:
+        found = Connector(options, transport_factory=factory_for({4242: answer_})).find()
+        assert (found is not None) is usable, answer_
     found = Connector(options, transport_factory=factory_for({4242: instance_answer(root)})).find()
     assert found is not None
     assert (found.pid, found.port, found.launcher, found.token, found.version) == (os.getpid(), 4242, "app", "tok", "0.2.0")
@@ -515,7 +999,7 @@ def test_discovery_accepts_only_a_file_the_sidecar_bears_out(tmp_path):
     assert Connector(options, transport_factory=spy).find() is None and asked == []
 
 
-def test_explicit_url_and_token_are_used_as_given(tmp_path, monkeypatch):
+def test_explicit_url_and_token_are_used_as_given(monkeypatch):
     seen = []
 
     def make(base_url, token):
@@ -524,7 +1008,7 @@ def test_explicit_url_and_token_are_used_as_given(tmp_path, monkeypatch):
                                                          "version": "v", "idle_exit": None}})
 
     monkeypatch.setenv("PAPEER_TOKEN", "from-env")
-    session = Connector(Options(url="http://127.0.0.1:8000/", data_dir=str(tmp_path)), transport_factory=make).connect()
+    session = Connector(Options(url="http://127.0.0.1:8000/"), transport_factory=make).connect()
     assert seen == [("http://127.0.0.1:8000", "from-env")] and session.target.launcher == "dev"
     session = Connector(Options(url="http://h:1", token="given"), transport_factory=make).connect()
     assert seen[-1] == ("http://h:1", "given")
@@ -537,7 +1021,7 @@ def test_explicit_url_and_token_are_used_as_given(tmp_path, monkeypatch):
 
     with pytest.raises(CliError) as raised:
         Connector(Options(url="http://127.0.0.1:1"), transport_factory=refused).connect()
-    assert raised.value.exit_code == 3
+    assert raised.value.exit_code == 3 and raised.value.code == "no-sidecar"
 
 
 class FakeProcess:
@@ -555,8 +1039,8 @@ class FakeProcess:
 class Spawner:
     """A popen that records what it was given and plays the sidecar: writes the discovery file with the token it got."""
 
-    def __init__(self, root: Path, *, behave: str = "listen", codes: list[int | None] | None = None) -> None:
-        self.root = root
+    def __init__(self, folder: Path, *, behave: str = "listen", codes: list[int | None] | None = None) -> None:
+        self.folder = folder
         self.behave = behave
         self.calls: list[dict[str, Any]] = []
         self.process = FakeProcess(codes if codes is not None else [None])
@@ -564,17 +1048,16 @@ class Spawner:
     def __call__(self, command, **kwargs):
         self.calls.append({"command": command, **kwargs})
         if self.behave == "listen":
-            write_file(self.root, token=kwargs["env"]["PAPEER_TOKEN"], launcher="cli")
+            write_file(self.folder, token=kwargs["env"]["PAPEER_TOKEN"], launcher="cli")
         return self.process
 
 
-def test_a_headless_sidecar_is_started_with_its_token_and_found_by_it(tmp_path, monkeypatch):
-    root = lib_root(tmp_path)
+def test_a_headless_sidecar_is_started_with_its_token_and_found_by_it(root, monkeypatch):
     monkeypatch.setenv("PAPEER_WATCH_STDIN", "1")
     monkeypatch.setenv("PAPEER_PORT", "9999")
     spawner = Spawner(root)
     notes: list[str] = []
-    connector = Connector(Options(data_dir=str(root), idle=7), transport_factory=factory_for({4242: instance_answer(root, launcher="cli")}),
+    connector = Connector(Options(idle=7), transport_factory=factory_for({4242: instance_answer(root, launcher="cli")}),
                           popen=spawner, sleep=lambda _s: None, notify=notes.append)
     session = connector.connect()
     assert session.target.spawned and session.target.launcher == "cli" and session.target.port == 4242
@@ -582,15 +1065,15 @@ def test_a_headless_sidecar_is_started_with_its_token_and_found_by_it(tmp_path, 
     env = call["env"]
     assert call["command"][-2:] == ["-m", "sidecar"] and call["cwd"] == str(ROOT)
     assert (env["PAPEER_PORT"], env["PAPEER_LAUNCHER"], env["PAPEER_IDLE_EXIT"], env["PAPEER_DATA_DIR"]) == ("0", "cli", "7", str(root))
+    assert env["PAPEER_HOME"] == os.environ["PAPEER_HOME"]  # The child finds this run's device folder and locks.
     assert len(env["PAPEER_TOKEN"]) == 64 and "PAPEER_WATCH_STDIN" not in env
     assert (call["stdin"], call["stdout"], call["stderr"]) == (subprocess.DEVNULL,) * 3
     assert ("creationflags" in call) is (os.name == "nt") and ("start_new_session" in call) is (os.name != "nt")
     assert notes == ["ヘッドレスの Papeer を起動しています…"]
 
 
-def test_a_file_with_another_token_is_not_taken_for_the_started_sidecar(tmp_path):
+def test_a_file_with_another_token_is_not_taken_for_the_started_sidecar(root):
     # A stale file of a dead sidecar, and a spawn that never listens: the wait ends in the timeout.
-    root = lib_root(tmp_path)
     clock = [0.0]
 
     def sleep(seconds):
@@ -598,7 +1081,7 @@ def test_a_file_with_another_token_is_not_taken_for_the_started_sidecar(tmp_path
 
     spawner = Spawner(root, behave="silent")
     write_file(root, token="someone-else")
-    connector = Connector(Options(data_dir=str(root)), transport_factory=factory_for({4242: None}), popen=spawner,
+    connector = Connector(Options(), transport_factory=factory_for({4242: None}), popen=spawner,
                           clock=lambda: clock[0], sleep=sleep)
     with pytest.raises(CliError) as raised:
         connector.connect()
@@ -606,26 +1089,20 @@ def test_a_file_with_another_token_is_not_taken_for_the_started_sidecar(tmp_path
     assert spawner.process.killed
 
 
-def test_a_child_that_lost_the_library_goes_back_to_discovery(tmp_path):
-    root = lib_root(tmp_path)
+def test_a_child_that_lost_the_library_goes_back_to_discovery(root):
     spawner = Spawner(root, behave="silent", codes=[4])
-    slept = []
 
-    def sleep(seconds):
-        slept.append(seconds)
+    def sleep(_seconds):
         write_file(root, token="the-window", launcher="app")  # The window's sidecar finishes starting.
 
-    connector = Connector(Options(data_dir=str(root)), transport_factory=factory_for({4242: instance_answer(root)}),
-                          popen=spawner, sleep=sleep)
+    connector = Connector(Options(), transport_factory=factory_for({4242: instance_answer(root)}), popen=spawner, sleep=sleep)
     session = connector.connect()
     assert len(spawner.calls) == 1 and not session.target.spawned and session.target.launcher == "app"
 
 
-def test_a_child_that_fails_for_another_reason_is_an_error_naming_the_log(tmp_path):
-    root = lib_root(tmp_path)
+def test_a_child_that_fails_for_another_reason_is_an_error_naming_the_log(root):
     spawner = Spawner(root, behave="silent", codes=[1])
-    connector = Connector(Options(data_dir=str(root)), transport_factory=factory_for({}), popen=spawner,
-                          sleep=lambda _s: None)
+    connector = Connector(Options(), transport_factory=factory_for({}), popen=spawner, sleep=lambda _s: None)
     with pytest.raises(CliError) as raised:
         connector.connect()
     assert raised.value.exit_code == 3 and "終了コード 1" in raised.value.message and "sidecar.log" in raised.value.message
@@ -636,34 +1113,42 @@ def test_the_child_always_gets_the_absolute_library_folder(tmp_path, monkeypatch
     # the repository (or the exe's folder), where the same text would be another library.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PAPEER_DATA_DIR", "rel/lib")
-    root = (tmp_path / "rel" / "lib").resolve()
-    spawner = Spawner(root)
-    connector = Connector(Options(), transport_factory=factory_for({4242: instance_answer(root, launcher="cli")}),
+    folder = (tmp_path / "rel" / "lib").resolve()
+    spawner = Spawner(folder)
+    connector = Connector(Options(), transport_factory=factory_for({4242: instance_answer(folder, launcher="cli")}),
                           popen=spawner, sleep=lambda _s: None)
     assert connector.connect().target.spawned
     (call,) = spawner.calls
-    assert call["env"]["PAPEER_DATA_DIR"] == str(root) and Path(call["env"]["PAPEER_DATA_DIR"]).is_absolute()
+    assert call["env"]["PAPEER_DATA_DIR"] == str(folder) and Path(call["env"]["PAPEER_DATA_DIR"]).is_absolute()
     assert call["cwd"] != str(tmp_path)
 
 
-def test_no_spawn_never_starts_a_process(tmp_path):
-    root = lib_root(tmp_path)
+def test_no_spawn_never_starts_a_process(root):
     spawner = Spawner(root)
-    connector = Connector(Options(data_dir=str(root), no_spawn=True), transport_factory=factory_for({}), popen=spawner)
+    connector = Connector(Options(no_spawn=True), transport_factory=factory_for({}), popen=spawner)
     with pytest.raises(CliError) as raised:
         connector.connect()
     assert raised.value.exit_code == 3 and raised.value.message == "Papeer が起動していません。" and spawner.calls == []
+    assert "--no-spawn" in (raised.value.hint or "")
+    # A command that never starts one has nothing to suggest.
+    with pytest.raises(CliError) as raised:
+        connector.connect(spawn=False)
+    assert raised.value.hint is None
 
 
 # --- server stop ---
 
 def test_server_stop_refuses_a_window_and_stops_a_cli_sidecar():
     window = FakeTransport({("GET", "/api/instance"): {"pid": 1, "launcher": "app", "data_dir": "d", "port": 1, "version": "v"}})
-    session = Session(window, Target(base_url="x", launcher="app"))
-    out = Output(io.StringIO(), io.StringIO())
-    code = main(["server", "stop"], transport=window, out=out)
-    assert code == 1 and "ウィンドウを閉じてください" in out.stderr.getvalue()  # type: ignore[attr-defined]
-    assert session and not any(c["path"] == "/shutdown" for c in window.calls)
+
+    class WindowConnector(FakeConnector):
+        def connect(self, patience=0.0, spawn=True):
+            assert spawn is False
+            return Session(window, Target(base_url="x", pid=1, launcher="app"), self)
+
+    code, stdout, _ = run(["--json", "server", "stop"], connector=WindowConnector())
+    assert code == 1 and "ウィンドウを閉じてください" in envelope(stdout)["error"]["message"]
+    assert not any(c["path"] == "/shutdown" for c in window.calls)
     cli = FakeTransport({
         ("GET", "/api/instance"): {"pid": 1, "launcher": "cli", "data_dir": "d", "port": 1, "version": "v"},
         ("POST", "/shutdown"): {"status": "shutting down"},
@@ -678,7 +1163,7 @@ def test_server_stop_refuses_a_window_and_stops_a_cli_sidecar():
             return True
 
     code, stdout, _ = run(["server", "stop", "--json"], connector=StopConnector())
-    assert code == 0 and json.loads(stdout)["stopped"] is True and "/shutdown" in cli.paths("POST")
+    assert code == 0 and envelope(stdout)["data"] == {"running": True, "stopped": True, "pid": 1} and "/shutdown" in cli.paths("POST")
 
 
 # --- Output ---
@@ -689,6 +1174,7 @@ def test_table_aligns_wide_characters_and_page_ranges_compact():
     # The second column starts at the same column on every line: 6 (the widest cell) + the 2-column gap.
     assert [display_width(line[:-1]) for line in lines] == [8, 8, 8]
     assert page_ranges([5, 1, 2, 3, 3, 9]) == "1-3,5,9" and page_ranges([]) == ""
+    assert table([["a\nb", "c"]]) == "a b  c"  # A line break in a cell would break the row.
 
 
 def test_a_pipe_is_written_in_utf8_even_when_the_console_code_page_is_not(monkeypatch):
@@ -704,10 +1190,17 @@ def test_a_pipe_is_written_in_utf8_even_when_the_console_code_page_is_not(monkey
     assert err_bytes.getvalue() == "エラー: 失敗\n".encode("utf-8")
 
 
+def test_standard_input_is_read_as_utf8_whatever_the_console_code_page_is():
+    stdin = io.TextIOWrapper(io.BytesIO("\ufeff論文①\n".encode("utf-8")), encoding="cp932")
+    assert Output(io.StringIO(), io.StringIO(), stdin).read_input() == "論文①\n"
+    with pytest.raises(UnicodeDecodeError):
+        Output(io.StringIO(), io.StringIO(), io.TextIOWrapper(io.BytesIO(b"\xff\xfe"), encoding="utf-8")).read_input()
+
+
 # --- What the CLI imports ---
 
 def test_importing_the_cli_does_not_load_the_apps_heavy_packages():
-    code = ("import sys, papeer.cli.main, papeer.cli.connect, papeer.cli.jobs\n"
+    code = ("import sys, papeer.cli.main, papeer.cli.commands, papeer.cli.connect, papeer.cli.jobs, papeer.cli.guide\n"
             "heavy = ('fastapi', 'uvicorn', 'starlette', 'pydantic', 'fitz', 'pymupdf', 'PIL', 'fontTools', "
             "'pypdfium2', 'sidecar', 'httpx', 'anyio', 'winrt')\n"
             "print(sorted(m for m in sys.modules if m.split('.')[0] in heavy))\n"

@@ -38,10 +38,11 @@ class FakeStore:
 
 
 def run(store: FakeStore, *, remove: bool = False, platform: str = "win32", executable: Path | None = EXE):
-    out = Output(io.StringIO(), io.StringIO(), io.StringIO(), interactive=False)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    out = Output(stdout, stderr, io.StringIO())
     code = setup_path.run(out, remove=remove, executable=executable, platform=platform,
                           store_factory=lambda: store, environ=ENVIRON)
-    return code, out.stdout.getvalue(), out.stderr.getvalue()  # type: ignore[attr-defined]
+    return code, stdout.getvalue(), stderr.getvalue()
 
 
 # --- Adding ---
@@ -146,18 +147,25 @@ def test_remove_when_it_is_not_there_changes_nothing():
 
 def test_json_result():
     store = FakeStore(PathValue("C:\\Tools", REG_EXPAND_SZ))
-    out = Output(io.StringIO(), io.StringIO(), io.StringIO(), json_mode=True)
+    stdout = io.StringIO()
+    out = Output(stdout, io.StringIO(), io.StringIO(), json_mode=True)
     setup_path.run(out, remove=False, executable=EXE, platform="win32", store_factory=lambda: store, environ=ENVIRON)
-    data = json.loads(out.stdout.getvalue())  # type: ignore[attr-defined]
-    assert data == {"platform": "windows", "action": "add", "directory": FOLDER, "changed": True, "notified": True}
+    body = json.loads(stdout.getvalue())  # The envelope of the CLI's contract; the result is its data.
+    assert body["ok"] is True and body["warnings"] == [] and body["sync"] == {"state": "none", "pending": 0}
+    assert body["data"] == {"platform": "windows", "action": "add", "directory": FOLDER, "changed": True, "notified": True}
 
 
 def test_a_source_checkout_is_refused_with_exit_2():
     store = FakeStore(PathValue("C:\\Tools", REG_EXPAND_SZ))
     code, stdout, stderr = run(store, executable=None)
     assert code == 2 and stdout == ""
-    assert "ソースから実行" in stderr and "/usr/lib/Papeer/sidecar/papeer-cli" in stderr
+    assert "ソースから実行" in stderr and "/usr/lib/Papeer/sidecar/papeer-cli" in stderr and "（code: usage）" in stderr
     assert store.writes == []
+    # With --json the refusal is the error envelope on stdout.
+    stdout = io.StringIO()
+    out = Output(stdout, io.StringIO(), io.StringIO(), json_mode=True)
+    assert setup_path.run(out, remove=False, executable=None, platform="win32", store_factory=lambda: store, environ=ENVIRON) == 2
+    assert json.loads(stdout.getvalue())["error"]["code"] == "usage"
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])

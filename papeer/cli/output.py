@@ -1,15 +1,16 @@
-"""What the CLI prints: results on stdout, everything else (progress, notes, errors, prompts) on stderr.
+"""What the CLI prints: results on stdout, everything else (progress, notes, errors) on stderr.
 
-With --json stdout holds one JSON document and nothing else, so a script can read it whatever else
-happens. Progress is a single line redrawn in place on a terminal, and a line per change of message
-otherwise (a log file, a pipe).
+With --json (or PAPEER_CLI_JSON=1) stdout holds one JSON document and nothing else, also for a failure
+(docs/restructure-cli.md §4.4), so a script can read it whatever else happens. Without it, stdout holds
+tables and plain text. Progress is a single line redrawn in place on a terminal, and a line per change of
+message otherwise (a log file, a pipe, --json).
 """
 from __future__ import annotations
 
 import json
 import shutil
 import sys
-from typing import IO, Any, Callable, Sequence
+from typing import IO, Any, Callable, Mapping, Sequence
 import unicodedata
 
 BAR_WIDTH = 10
@@ -39,9 +40,10 @@ def pad(text: str, width: int) -> str:
 
 
 def table(rows: Sequence[Sequence[str]], headers: Sequence[str] | None = None, gap: str = "  ") -> str:
-    """Rows as aligned columns (the last one is left unpadded); `headers` as a first row."""
+    """Rows as aligned columns (the last one is left unpadded); `headers` as a first row. A line break
+    inside a cell is written as a space."""
     lines = [list(map(str, headers))] if headers else []
-    lines += [[str(cell) for cell in row] for row in rows]
+    lines += [[" ".join(str(cell).split("\n")) for cell in row] for row in rows]
     if not lines:
         return ""
     count = max(len(line) for line in lines)
@@ -65,17 +67,21 @@ def page_ranges(pages: Sequence[int]) -> str:
     return ",".join(parts)
 
 
+def _brief(details: Mapping[str, Any], limit: int = 300) -> str:
+    """The details of an error as one line of JSON, cut at `limit` characters."""
+    text = json.dumps(details, ensure_ascii=False)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 class Output:
     def __init__(self, stdout: IO[str] | None = None, stderr: IO[str] | None = None, stdin: IO[str] | None = None, *,
-                 json_mode: bool = False, quiet: bool = False,
-                 progress_tty: bool | None = None, interactive: bool | None = None) -> None:
+                 json_mode: bool = False, quiet: bool = False, progress_tty: bool | None = None) -> None:
         self.stdout = stdout if stdout is not None else sys.stdout
         self.stderr = stderr if stderr is not None else sys.stderr
         self.stdin = stdin if stdin is not None else sys.stdin
         self.json_mode = json_mode
         self.quiet = quiet
         self._progress_tty = progress_tty
-        self._interactive = interactive
         self._line_width = 0  # Columns of the progress line now drawn (0: none).
         self._last_message: str | None = None
 
@@ -91,37 +97,38 @@ class Output:
                     pass
         return cls()
 
-    # --- Properties of the streams ---
-
     @property
     def progress_is_tty(self) -> bool:
+        if self.json_mode:
+            return False  # A line each, without redrawing: whoever reads JSON reads stderr as lines.
         return self._progress_tty if self._progress_tty is not None else _isatty(self.stderr)
 
-    @property
-    def stdout_is_tty(self) -> bool:
-        return _isatty(self.stdout)
+    # --- Input ---
 
-    @property
-    def can_prompt(self) -> bool:
-        """Whether a question can be asked: a person at a terminal, and stdout not taken by JSON."""
-        if self.json_mode:
-            return False
-        if self._interactive is not None:
-            return self._interactive
-        return _isatty(self.stdin) and _isatty(self.stderr)
+    def read_input(self) -> str:
+        """All of standard input as UTF-8 text (a pipe on Windows would otherwise be read as the ANSI code
+        page); UnicodeDecodeError when it is not."""
+        buffer = getattr(self.stdin, "buffer", None)
+        if buffer is None:
+            return self.stdin.read()
+        return buffer.read().decode("utf-8-sig")
 
     # --- Results ---
 
-    def emit(self, data: Any, text: str | Callable[[], str] = "") -> None:
-        """The command's result: `data` as JSON with --json, otherwise `text`."""
+    def emit(self, data: Any, text: str | Callable[[], str] = "", *, sync: Mapping[str, Any] | None = None,
+             warnings: Sequence[str] = ()) -> None:
+        """The command's result: with --json the envelope {ok, data, sync, warnings}, otherwise `text` (with
+        the warnings, and what a Drive library still has to upload, on stderr)."""
         self.finish_progress()
         if self.json_mode:
-            self.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        else:
-            body = text() if callable(text) else text
-            if body:
-                self.stdout.write(body + "\n")
-        self.stdout.flush()
+            self._document({"ok": True, "data": data, "sync": dict(sync or {"state": "none", "pending": 0}),
+                            "warnings": list(warnings)})
+            return
+        for warning in warnings:
+            self.warn(warning)
+        if sync and sync.get("state") == "pending":
+            self.info(f"Google ドライブへの送信待ちが {sync.get('pending')} 件あります。")
+        self.text(text() if callable(text) else text)
 
     def text(self, body: str) -> None:
         """Human text on stdout (never with --json)."""
@@ -131,7 +138,11 @@ class Output:
         self.stdout.write(body + "\n")
         self.stdout.flush()
 
-    # --- Notes, warnings, errors, questions (stderr) ---
+    def _document(self, value: Any) -> None:
+        self.stdout.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+        self.stdout.flush()
+
+    # --- Notes, warnings, errors (stderr) ---
 
     def info(self, message: str) -> None:
         if self.quiet:
@@ -144,23 +155,23 @@ class Output:
         """A warning: shown unless --quiet."""
         self.info("警告: " + message)
 
-    def error(self, message: str, code: str | None = None) -> None:
+    def error(self, message: str, code: str | None = None, *, hint: str | None = None,
+              details: Mapping[str, Any] | None = None) -> None:
+        """The failure of the command: with --json the envelope {ok, error} on stdout, otherwise on stderr."""
         self.finish_progress()
+        if self.json_mode:
+            self._document({"ok": False, "error": {"code": code or "internal", "message": message, "hint": hint,
+                                                   "details": details}})
+            return
+        first, separator, rest = message.partition("\n")
         suffix = f"（code: {code}）" if code else ""
-        self.stderr.write(f"エラー: {message}{suffix}\n")
+        lines = [f"エラー: {first}{suffix}{separator}{rest}"]
+        if hint:
+            lines.append(f"ヒント: {hint}")
+        if details:
+            lines.append(f"詳細: {_brief(details)}")
+        self.stderr.write("\n".join(lines) + "\n")
         self.stderr.flush()
-
-    def ask(self, question: str) -> str:
-        self.finish_progress()
-        self.stderr.write(question)
-        self.stderr.flush()
-        try:
-            return self.stdin.readline().strip()
-        except (OSError, ValueError):
-            return ""
-
-    def confirm(self, question: str) -> bool:
-        return self.ask(question).lower() in ("y", "yes")
 
     # --- Progress ---
 

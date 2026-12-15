@@ -215,7 +215,7 @@ def run(out: Output, *, remove: bool, executable: Path | None, platform: str | N
         environ: Mapping[str, str] | None = None) -> int:
     """`setup-path` for the papeer-cli at `executable` (None: not an installed build)."""
     if executable is None:
-        out.error(_source_message())
+        out.error(_source_message(), "usage")
         return EXIT_USAGE
     if (platform or sys.platform) == "win32":
         return _windows(out, executable.parent, remove, store_factory(), os.environ if environ is None else environ)

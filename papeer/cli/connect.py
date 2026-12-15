@@ -1,6 +1,6 @@
 """Finding the sidecar to talk to, or starting a headless one.
 
-The order (README of the CLI, plan stage 4b):
+The order:
 
 1. `--url` (and `--token`), or PAPEER_CLI_URL (and PAPEER_TOKEN): taken as given.
 2. The discovery file of the library (papeer.infra.instance), checked with the sidecar itself: GET
@@ -51,7 +51,6 @@ DROPPED_VARIABLES = ("PAPEER_WATCH_STDIN", "PAPERDESK_WATCH_STDIN", "PAPEER_DEV_
 class Options:
     url: str | None = None
     token: str | None = None
-    data_dir: str | None = None
     no_spawn: bool = False
     idle: float = DEFAULT_IDLE
 
@@ -119,9 +118,7 @@ class Connector:
 
     @property
     def root(self) -> Path:
-        """The library's folder: --data-dir, else PAPEER_DATA_DIR, else the platform's place."""
-        if self.options.data_dir:
-            return Path(self.options.data_dir).expanduser().resolve()
+        """The library's folder: PAPEER_DATA_DIR, else in PAPEER_HOME (--home), else the platform's place."""
         return data_directory()
 
     # --- Checking a claim ---
@@ -183,7 +180,8 @@ class Connector:
             target = self._wait_for_sidecar(patience)
         if target is None:
             if self.options.no_spawn or not spawn:
-                raise CliError("Papeer が起動していません。", EXIT_NO_SIDECAR)
+                raise CliError("Papeer が起動していません。", EXIT_NO_SIDECAR,
+                               hint="--no-spawn を外すと、ウィンドウなしで起動して実行します。" if spawn else None)
             target = self._start()
         return self._session(target)
 
