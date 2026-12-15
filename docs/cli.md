@@ -2,7 +2,7 @@
 
 Papeer のライブラリ（論文の PDF と、そのノート・要約）をコマンドラインから操作します。AI エージェント（Claude Code など）が、ウィンドウを開かずに論文の取り込み・翻訳・要約・整理・ノート編集をするための道具です。
 
-- Papeer のウィンドウが開いていれば、そのウィンドウの sidecar につなぎます。閉じていれば、ウィンドウなしの sidecar を自動で起動してつなぎます（何も依頼がなければ約 10 秒で自分で終了します。AI のジョブ中は終了しません）。
+- Papeer のウィンドウが開いていれば、そのウィンドウの sidecar につなぎます。閉じていれば、ウィンドウなしの sidecar を自動で起動してつなぎます（何も依頼がなければ約 10 秒で自分で終了します。AI のジョブや Google ドライブの送信中は終了しません）。
 - インストール版は `papeer-cli`（`papeer-cli setup-path` でターミナルから呼べるようになります）。ソースの開発環境は `just cli <コマンド>` で、開発用のデータ（`%LOCALAPPDATA%\PapeerDev`）を使います。**インストール版のデータは、利用者に頼まれた作業以外では変更しないでください。**
 - 場所を変えるには `--home DIR`（環境変数 `PAPEER_HOME` と同じ）。接続先を直接決めるには `--url` と `--token`。
 
@@ -12,7 +12,7 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
   - 成功: `{"ok": true, "data": …, "sync": {"state": "none|pending|uploaded", "pending": 0}, "warnings": []}`
   - 失敗: `{"ok": false, "error": {"code": "…", "message": "…", "hint": "…", "details": {…}}}`（`hint`・`details` は無ければ null）
 - 進捗・警告・案内は標準エラー出力に 1 行ずつ（色なし）です。キーとエラーコードは英語で固定、メッセージは日本語です。`--json` なしの出力は表と素の文字です。
-- `warnings` と `sync` は読み捨てないでください。`sync.state` が `pending` なら、Google ドライブへの送信待ちが残っています。
+- `warnings` と `sync` は読み捨てないでください。`sync.state` が `pending` なら、Google ドライブへの送信待ちが残っています（終了コード 6 は、保存したのに送信が終わらなかったとき）。
 - ID: 資料・フォルダー・ライブラリ・注釈・削除記録はすべて UUID で、出力は常に完全な ID です。入力は完全な ID か、読み出し系（`ls` `show` `text` `annotations` `note show` `summary` `search` と `--library`）だけは 8 文字以上の一意な先頭部分でも構いません。書き込み系は完全な ID（フォルダーはパスでも）。
 - `--library ID|題名`: ライブラリが 1 つならそれ、複数なら設定の既定のライブラリ。決まらないときは終了コード 2（`library-required`）で一覧を返します。
 - ページ番号は、ウィンドウで見える文書の位置（1 から）です。`--pages 1-3,7` のように書きます。
@@ -26,8 +26,9 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | 3 | sidecar につなげない（`--no-spawn` など） | `no-sidecar` |
 | 4 | 見つからない | `not-found` |
 | 5 | 競合（版が違う・競合が未解決・訳文の置き換えで訳文や書き込みが失われる） | `conflict` `conflict-unresolved` `translation-would-lose` |
+| 6 | 保存したが、Google ドライブへの送信（同期）が終わらなかった。結果は `ok: true`（保存は済んでいる） | `sync-incomplete` |
 | 7 | AI が未設定・失敗 | `ai-not-configured` `ai-failed` |
-| 8 | Google ドライブのライブラリに書けない（何も保存していない） | `drive-unavailable` `drive-login-required` |
+| 8 | Google ドライブにつなげない・ライブラリに書けない（書き込みなら何も保存していない） | `drive-unavailable` `drive-login-required` |
 | 130 | 中断（Ctrl+C） | `interrupted` |
 
 ## 共通のオプション
@@ -63,10 +64,13 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | `folder delete ID` | `--dry-run`（中身は 1 つ上へ移る） | `{id, path, parent, folders, items}` |
 | `delete ID…` | `--dry-run` `--force`（20 件を超えるとき） | `{deletionId, items:[{id, title, kind}]}` |
 | `restore DELETION_ID` | | `{restored:[id]}` |
+| `sync` | `--timeout 秒`（既定 600） `--pull-only`（受け取るだけで送らない） | `{libraries:[{id, title, pulled, uploaded, pending, complete}]}` |
 | `job list` `job show ID` `job wait ID` `job cancel ID` | | ジョブ（`job_id kind status message done total running paper_id result error`） |
 | `server stop` | ウィンドウなしの sidecar を止める（ウィンドウのものは止めない） | `{running, stopped, pid}` |
 | `setup-path` | `--remove` | |
 | `guide` | | `{guide}`（この文書） |
+
+書き込みのコマンド（`add` `translate` `summarize` `note create` `note edit` `note append` `rename` `mv` `folder create` `folder move` `folder delete` `delete` `restore`）は `--sync` を受け付けます（下の「Google ドライブのライブラリ」）。
 
 ファイルは、CLI がパスを渡して sidecar が直接読みます（同じ PC の同じ利用者）。`--file` は相対パスでも構いません。`--stdin` は UTF-8 の本文を標準入力から読みます（Windows PowerShell 5.1 のパイプは UTF-8 にならないので、`--file` を使ってください）。画像は `![](fig.png)` のようにローカルのファイルを書くと、ライブラリの画像として取り込まれます（`--file` のあるフォルダー、`--stdin` なら今のフォルダーから）。
 
@@ -98,4 +102,10 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 
 ## Google ドライブのライブラリ
 
-読み出しは、ウィンドウがなくてもオフラインでもできます。書き込みは、アプリがそのライブラリを開いている間だけできます（開いていないと終了コード 8、何も保存されません）。送信はアプリが行い、`sync.pending` が送信待ちの件数です。
+読み出しは、ウィンドウがなくてもオフラインでもできます（手元に受け取ってある分を読みます）。
+
+- 書き込みは、ウィンドウがそのライブラリを開いていればウィンドウの接続を借り、開いていなければ（CLI が起動したウィンドウなしの sidecar が）保存済みの Google ログインで自分でつなぎます。ログインがない・期限切れ・オフラインのときは何も保存せず終了コード 8（`drive-login-required` `drive-unavailable`。`hint` に直し方）。ウィンドウが開いている間は、ウィンドウが開いていない別の Google ドライブのライブラリには書けません（つなぎ直すとウィンドウの接続を切ってしまうため。同じく終了コード 8）。
+- 書く前に必ず、他の端末の変更を一度受け取ります。これで、別の端末が変えたあとに書いても履歴が枝分かれしません。受け取れない・大きなライブラリで受け取りが終わらないときは、何も書かず終了コード 8。`sync --pull-only` で受け取ってから、やり直してください。
+- 書いたあとの送信は、ウィンドウなしの sidecar ではバックグラウンドのジョブ（最長 10 分。動いている間は sidecar は終了しません）が行い、ウィンドウがあればウィンドウが数秒ごとに送ります。`sync.pending` が送信待ちの件数で、`sync.state` が `uploaded` なら送信済みです。
+- 送信が終わるまで待つには、書き込みのコマンドに `--sync`（最長 600 秒）を付けます。終わらなければ終了コード 6（`sync-incomplete`）で、結果は `ok: true`（保存はされています）。`warnings` に残りの件数が出ます。同じコマンドをもう一度実行すると続きから送ります。
+- `sync` は、Google ドライブのライブラリ全部（`--library` で 1 つだけ）を、受け取ってから送る形で終わるまで同期します（待つのは `--timeout` 秒、既定 600）。`--pull-only` は受け取るだけで、何も送りません。終わらなければ終了コード 6。ウィンドウが別のライブラリを開いているなどで接続できないライブラリは、警告を付けて飛ばします（どれも同期できなければ終了コード 8）。この PC のライブラリは対象外です。

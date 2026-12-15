@@ -503,6 +503,157 @@ def test_summarize_saves_the_note_after_the_job(quick):
     assert transport.bodies("POST", "/api/commands/ai/save-summary") == [{"id": "P", "library": None}]
 
 
+# --- sync, --sync, --pull-only ---
+
+DRIVE = {"id": "L1", "title": "開発-Drive", "storage": "google-drive", "default": False}
+DRIVE_2 = {"id": "L2", "title": "開発-二つ目", "storage": "google-drive", "default": False}
+LOCAL = {"id": "L0", "title": "ローカル", "storage": "local", "default": True}
+
+
+def synced(complete: bool = True, **changes: Any) -> dict:
+    """What a finished sync job (job_types.SyncResult) holds."""
+    return {"library": "L1", "passes": 2, "read": 3, "applied": 3, "uploaded": 5, "pending": 0, "more": False,
+            "complete": complete, "timedOut": False, "stopped": False, **changes}
+
+
+def sync_routes(libraries: list[dict], *jobs: dict, started: Any = None) -> FakeTransport:
+    """The library list, the sync route (job j1, j2, ... for the libraries asked for in turn) and those jobs."""
+    ids = iter(f"j{n}" for n in range(1, 10))
+    routes: dict = {("POST", "/api/commands/library/list"): answer(libraries)}
+    routes[("POST", "/api/commands/sync")] = started or (lambda body, query: answer(
+        {"id": body["library"], "title": next(row["title"] for row in libraries if row["id"] == body["library"]),
+         "jobId": next(ids), "joined": False}))
+    for number, job in enumerate(jobs, 1):
+        routes[("GET", f"/api/jobs/j{number}")] = job
+    return FakeTransport(routes)
+
+
+def test_sync_runs_the_job_of_every_google_drive_library_and_reports_what_it_did(quick):
+    transport = sync_routes([LOCAL, DRIVE, DRIVE_2],
+                            job_state("succeeded", kind="sync", result=synced()),
+                            job_state("succeeded", kind="sync", result=synced(library="L2", read=0, uploaded=0, pending=2)))
+    code, stdout, _ = run(["--json", "sync"], transport)
+    body = envelope(stdout)
+    assert code == 0 and body["ok"] is True
+    assert body["data"] == {"libraries": [
+        {"id": "L1", "title": "開発-Drive", "pulled": 3, "uploaded": 5, "pending": 0, "complete": True},
+        {"id": "L2", "title": "開発-二つ目", "pulled": 0, "uploaded": 0, "pending": 2, "complete": True}]}
+    assert body["sync"] == {"state": "pending", "pending": 2}
+    asked = transport.bodies("POST", "/api/commands/sync")
+    assert [(row["library"], row["pullOnly"]) for row in asked] == [("L1", False), ("L2", False)]
+    assert 590 < asked[0]["timeout"] <= 600  # --timeout 600 is the default
+    text = run(["sync"], sync_routes([DRIVE], job_state("succeeded", kind="sync", result=synced())))
+    assert text[0] == 0 and "開発-Drive" in text[1] and "完了" in text[1]
+
+
+def test_sync_with_a_library_and_pull_only_asks_for_just_that(quick):
+    transport = sync_routes([LOCAL, DRIVE], job_state("succeeded", kind="sync", result=synced(uploaded=0, pending=4)))
+    code, stdout, _ = run(["--json", "sync", "--library", "L1", "--pull-only", "--timeout", "30"], transport)
+    assert code == 0 and envelope(stdout)["data"]["libraries"][0]["uploaded"] == 0
+    asked = transport.bodies("POST", "/api/commands/sync")
+    assert [(row["library"], row["pullOnly"]) for row in asked] == [("L1", True)] and 25 < asked[0]["timeout"] <= 30
+    assert "/api/commands/library/list" not in transport.paths("POST")  # a library was named: no list
+    assert envelope(stdout)["sync"] == {"state": "pending", "pending": 4}  # nothing was sent: still waiting
+    assert run(["--json", "sync", "--timeout", "0"], transport)[0] == 2
+    assert run(["--json", "sync", "--timeout", "nan"], transport)[0] == 2
+
+
+def test_sync_with_no_drive_library_or_a_local_one_has_nothing_to_do():
+    transport = sync_routes([LOCAL])
+    code, stdout, _ = run(["--json", "sync"], transport)
+    body = envelope(stdout)
+    assert code == 0 and body["data"] == {"libraries": []} and "ライブラリがありません" in body["warnings"][0]
+    named = FakeTransport({("POST", "/api/commands/sync"): answer(
+        {"id": "L0", "title": "ローカル", "jobId": None, "joined": False}, warnings=["x"])})
+    code, stdout, _ = run(["--json", "sync", "--library", "L0"], named)
+    body = envelope(stdout)
+    assert code == 0 and body["data"] == {"libraries": []} and "この PC のライブラリ" in body["warnings"][0]
+
+
+def test_a_sync_that_joined_a_shorter_job_goes_on_for_the_time_that_is_left(quick):
+    # The background send of a headless sidecar (10 minutes at most) was joined and ended at its limit.
+    transport = sync_routes([DRIVE],
+                            job_state("succeeded", kind="sync", result=synced(False, timedOut=True, more=True, read=2, uploaded=1, pending=3)),
+                            job_state("succeeded", kind="sync", result=synced(read=1, uploaded=4, pending=0)))
+    code, stdout, _ = run(["--json", "sync", "--library", "L1"], transport)
+    assert code == 0 and envelope(stdout)["data"]["libraries"] == [
+        {"id": "L1", "title": "開発-Drive", "pulled": 3, "uploaded": 5, "pending": 0, "complete": True}]
+    assert len(transport.bodies("POST", "/api/commands/sync")) == 2
+
+
+def test_a_sync_that_does_not_get_to_the_end_is_exit_code_6_with_the_result_ok(quick, monkeypatch):
+    from papeer.cli import commands
+    ticks = iter(range(0, 100000, 400))  # every look at the clock is 400 s later: the 600 s are over at the second
+    monkeypatch.setattr(commands.time, "monotonic", lambda: float(next(ticks)))
+    transport = sync_routes([DRIVE], job_state("succeeded", kind="sync", result=synced(False, timedOut=True, more=True, pending=7, uploaded=2)))
+    code, stdout, stderr = run(["--json", "sync", "--library", "L1"], transport)
+    body = envelope(stdout)
+    assert code == 6 and body["ok"] is True
+    assert body["data"]["libraries"][0]["complete"] is False and body["data"]["libraries"][0]["pending"] == 7
+    assert body["sync"] == {"state": "pending", "pending": 7} and "送信が終わっていません" in body["warnings"][0]
+    assert "7 件" in body["warnings"][0] and "sync" in body["warnings"][0]
+    # A receive that did not finish says so (nothing was to be sent).
+    pulled = run(["--json", "sync", "--library", "L1", "--pull-only"], sync_routes([DRIVE], job_state(
+        "succeeded", kind="sync", result=synced(False, timedOut=True, more=True, pending=0))))
+    assert pulled[0] == 6 and "受信が終わっていません" in envelope(pulled[1])["warnings"][0]
+    # A job that failed on the way (the network went) or was stopped is the same: saved, not sent.
+    failed = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], job_state("failed", kind="sync", error="通信できませんでした")))
+    assert failed[0] == 6 and envelope(failed[1])["ok"] is True and "通信できませんでした" in envelope(failed[1])["warnings"][0]
+    stopped = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], job_state(
+        "succeeded", kind="sync", result=synced(False, stopped=True, pending=1))))
+    assert stopped[0] == 6 and "止められました" in envelope(stopped[1])["warnings"][0]
+
+
+def test_a_sync_the_sidecar_refuses_is_exit_code_8_and_one_library_does_not_stop_the_others(quick):
+    refusal = fail(409, "ログインが必要です。", "drive-login-required", hint="アプリで接続してください。")
+    code, stdout, _ = run(["--json", "sync", "--library", "L1"], sync_routes([DRIVE], started=refusal))
+    assert code == 8 and envelope(stdout)["error"]["code"] == "drive-login-required"
+    # Without --library: the library the window has not opened is skipped, the other is synced.
+    jobs = {"L1": fail(409, "ほかのライブラリを開いています。", "drive-unavailable"), "L2": None}
+    transport = sync_routes([DRIVE, DRIVE_2], job_state("succeeded", kind="sync", result=synced(library="L2")),
+                            started=lambda body, query: jobs[body["library"]] or answer(
+                                {"id": "L2", "title": "開発-二つ目", "jobId": "j1", "joined": False}))
+    code, stdout, _ = run(["--json", "sync"], transport)
+    body = envelope(stdout)
+    assert code == 0 and [row["id"] for row in body["data"]["libraries"]] == ["L2"] and "L1" in body["warnings"][0]
+    both = {"L1": refusal, "L2": refusal}
+    code, stdout, _ = run(["--json", "sync"], sync_routes([DRIVE, DRIVE_2], started=lambda body, query: both[body["library"]]))
+    assert code == 8 and envelope(stdout)["ok"] is False
+
+
+def test_sync_flag_waits_for_the_library_a_write_went_to_and_a_failure_to_send_is_exit_code_6(quick):
+    pending = {"state": "pending", "pending": 2, "library": "L1"}
+    routes = {("POST", "/api/commands/add"): answer([{"path": "a.pdf", "id": "P", "title": "t", "status": "added"}], sync=pending),
+              ("POST", "/api/commands/sync"): answer({"id": "L1", "title": "開発-Drive", "jobId": "j1", "joined": True}),
+              ("GET", "/api/jobs/j1"): job_state("succeeded", kind="sync", result=synced(uploaded=3, pending=0))}
+    transport = FakeTransport(dict(routes))
+    code, stdout, _ = run(["--json", "add", "--sync", "a.pdf"], transport)
+    body = envelope(stdout)
+    assert code == 0 and body["sync"] == {"state": "uploaded", "pending": 0} and body["data"][0]["id"] == "P"
+    assert transport.bodies("POST", "/api/commands/sync")[0]["library"] == "L1"  # the library the write went to
+    # Without the flag the sidecar sends in the background: no wait, and the write's own state is printed as it is.
+    transport = FakeTransport(dict(routes))
+    code, stdout, _ = run(["--json", "add", "a.pdf"], transport)
+    assert code == 0 and envelope(stdout)["sync"] == {"state": "pending", "pending": 2} and "/api/commands/sync" not in transport.paths("POST")
+    # What is not sent in the time is exit code 6; the write is saved and its result is ok.
+    transport = FakeTransport({**routes, ("GET", "/api/jobs/j1"): job_state("succeeded", kind="sync", result=synced(False, stopped=True, pending=2))})
+    code, stdout, stderr = run(["--json", "add", "--sync", "a.pdf"], transport)
+    body = envelope(stdout)
+    assert code == 6 and body["ok"] is True and body["data"][0]["id"] == "P" and body["sync"] == {"state": "pending", "pending": 2}
+    # The sidecar cannot reach Drive for the sending (the network went between the write and the wait).
+    transport = FakeTransport({**routes, ("POST", "/api/commands/sync"): fail(409, "ネットワークがありません。", "drive-unavailable")})
+    code, stdout, _ = run(["--json", "add", "--sync", "a.pdf"], transport)
+    body = envelope(stdout)
+    assert code == 6 and body["ok"] is True and body["sync"]["state"] == "pending" and "ネットワークがありません" in body["warnings"][0]
+    # A library of this PC has nothing to send: the flag does nothing.
+    local = FakeTransport({("POST", "/api/commands/add"): answer([])})
+    assert run(["add", "--sync", "a.pdf"], local)[0] == 0 and local.paths("POST") == ["/api/commands/add"]
+    # The other commands that write take it too.
+    for argv in (["rename", "P", "t"], ["mv", "P", "--to", "F"], ["folder", "create", "A"], ["delete", "P"], ["restore", "D"],
+                 ["note", "append", "N", "--stdin"]):
+        assert run([*argv, "--sync"], FakeTransport({}), stdin="x")[0] != 2, argv
+
+
 def test_the_sidecars_errors_become_the_codes_and_exit_codes_of_the_contract():
     cases = [
         (fail(409, "x", "translation-would-lose", hint="--replace を付けてください", details={"lostPages": 1}), 5, "translation-would-lose"),

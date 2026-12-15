@@ -98,15 +98,20 @@ def build_parser() -> argparse.ArgumentParser:
         description="Papeer のライブラリをコマンドラインから操作します。Papeer のウィンドウが開いていればそこへ、"
                     "なければウィンドウなしの sidecar を自動で起動して接続します（何もしなければ自分で終了します）。",
         epilog="詳しい使い方は guide。終了コード: 0 成功 / 1 失敗 / 2 使い方の誤り / 3 接続できない / 4 見つからない / "
-               "5 競合 / 7 AI / 8 Google ドライブに書けない / 130 中断")
+               "5 競合 / 6 保存したが送信が終わらない / 7 AI / 8 Google ドライブに書けない / 130 中断")
     _global_options(parser, subcommand=False)
     sub = parser.add_subparsers(dest="command", metavar="コマンド", parser_class=_Parser)
 
-    def command(parent: Any, name: str, handler: Any, help_text: str) -> argparse.ArgumentParser:
+    def command(parent: Any, name: str, handler: Any, help_text: str, *, writes: bool = False) -> argparse.ArgumentParser:
+        """`writes`: the command saves to the library, so it takes --sync (wait until it is sent to Google ドライブ)."""
         child = parent.add_parser(name, help=help_text, description=help_text)
         if handler is not None:
             child.set_defaults(handler=handler)
         _global_options(child, subcommand=True)
+        if writes:
+            child.add_argument("--sync", action="store_true",
+                               help="Google ドライブのライブラリなら、書いた後に送信が終わるまで待ちます（最大 600 秒。"
+                                    "終わらなければ終了コード 6。保存はされています）")
         return child
 
     def group(name: str, help_text: str) -> Any:
@@ -157,16 +162,16 @@ def build_parser() -> argparse.ArgumentParser:
     child = command(note, "show", commands.cmd_note_show, "ノートの本文と版")
     item(child, "ノートの ID")
     child.add_argument("--export-images", metavar="DIR", help="本文の画像をこのフォルダーに書き出します")
-    child = command(note, "create", commands.cmd_note_create, "ノートを作ります")
+    child = command(note, "create", commands.cmd_note_create, "ノートを作ります", writes=True)
     child.add_argument("--title", metavar="題名", required=True)
     child.add_argument("--owner", metavar="ID", help="この資料の付属ノートにします")
     child.add_argument("--folder", metavar="F", help="置くフォルダー（パスか ID。指定がなければ一番上）")
     note_text(child)
-    child = command(note, "edit", commands.cmd_note_edit, "ノートの本文を置き換えます")
+    child = command(note, "edit", commands.cmd_note_edit, "ノートの本文を置き換えます", writes=True)
     item(child, "ノートの ID")
     child.add_argument("--expect-version", metavar="V", required=True, help="note show が返した版")
     note_text(child)
-    child = command(note, "append", commands.cmd_note_append, "ノートの末尾に書き足します")
+    child = command(note, "append", commands.cmd_note_append, "ノートの末尾に書き足します", writes=True)
     item(child, "ノートの ID")
     note_text(child)
 
@@ -180,49 +185,55 @@ def build_parser() -> argparse.ArgumentParser:
     child.add_argument("--kind", metavar="種類", help="pdf / markdown / notebook / attachment")
     child.add_argument("--limit", type=int, metavar="N", help="結果の件数の上限")
 
-    child = command(sub, "add", commands.cmd_add, "PDF を追加します（同じ中身があれば追加しません）")
+    child = command(sub, "add", commands.cmd_add, "PDF を追加します（同じ中身があれば追加しません）", writes=True)
     child.add_argument("paths", metavar="PATH", nargs="+", help="PDF（-r ならフォルダーも）")
     child.add_argument("--folder", metavar="F", help="追加先のフォルダー（なければ作ります）")
     child.add_argument("--title", metavar="T", help="題名（追加する PDF が 1 件のとき）")
     child.add_argument("-r", "--recursive", action="store_true", help="フォルダーの中の PDF をすべて追加します")
 
-    child = command(sub, "translate", commands.cmd_translate, "PDF を翻訳してライブラリに反映します")
+    child = command(sub, "translate", commands.cmd_translate, "PDF を翻訳してライブラリに反映します", writes=True)
     item(child)
     child.add_argument("--pages", metavar="P", help="ページ（例: 1-3,7。指定がなければ全ページ）")
     ai_options(child)
     child.add_argument("--replace", action="store_true", help="今の訳文や訳文への書き込みがなくなる場合も置き換えます")
 
-    child = command(sub, "summarize", commands.cmd_summarize, "PDF の要約ノートを作ります")
+    child = command(sub, "summarize", commands.cmd_summarize, "PDF の要約ノートを作ります", writes=True)
     item(child)
     scope = child.add_mutually_exclusive_group()
     scope.add_argument("--pages", metavar="P", help="対象のページ（30 ページ以上の PDF は --pages か --full が必要）")
     scope.add_argument("--full", action="store_true", help="全ページを対象にします")
     ai_options(child)
 
-    child = command(sub, "rename", commands.cmd_rename, "資料かフォルダーの名前を変えます")
+    child = command(sub, "rename", commands.cmd_rename, "資料かフォルダーの名前を変えます", writes=True)
     item(child, "資料かフォルダーの ID")
     child.add_argument("title", metavar="題名")
-    child = command(sub, "mv", commands.cmd_move, "資料を別のフォルダーへ移します")
+    child = command(sub, "mv", commands.cmd_move, "資料を別のフォルダーへ移します", writes=True)
     child.add_argument("ids", metavar="ID", nargs="+")
     child.add_argument("--to", metavar="FOLDER", required=True, help="移動先（パスか ID。/ は一番上）")
 
     folder = group("folder", "フォルダーを操作します")
-    child = command(folder, "create", commands.cmd_folder_create, "フォルダーを作ります")
+    child = command(folder, "create", commands.cmd_folder_create, "フォルダーを作ります", writes=True)
     child.add_argument("path", metavar="PATH", help="親/子 の形。なければ順に作ります")
-    child = command(folder, "move", commands.cmd_folder_move, "フォルダーを移します")
+    child = command(folder, "move", commands.cmd_folder_move, "フォルダーを移します", writes=True)
     item(child, "フォルダーの ID かパス")
     child.add_argument("--to", metavar="PARENT", required=True, help="移動先の親（パスか ID。/ は一番上）")
     dry_run(child)
-    child = command(folder, "delete", commands.cmd_folder_delete, "フォルダーを削除します（中身は 1 つ上へ移ります）")
+    child = command(folder, "delete", commands.cmd_folder_delete, "フォルダーを削除します（中身は 1 つ上へ移ります）", writes=True)
     item(child, "フォルダーの ID かパス")
     dry_run(child)
 
-    child = command(sub, "delete", commands.cmd_delete, "資料を削除します（付属ノート・要約・添付も。restore で戻せます）")
+    child = command(sub, "delete", commands.cmd_delete, "資料を削除します（付属ノート・要約・添付も。restore で戻せます）", writes=True)
     child.add_argument("ids", metavar="ID", nargs="+")
     dry_run(child)
     child.add_argument("--force", action="store_true", help="20 件を超える削除を行います")
-    child = command(sub, "restore", commands.cmd_restore, "削除した資料を戻します")
+    child = command(sub, "restore", commands.cmd_restore, "削除した資料を戻します", writes=True)
     child.add_argument("deletion_id", metavar="DELETION_ID")
+
+    child = command(sub, "sync", commands.cmd_sync,
+                    "Google ドライブのライブラリを同期します（他の端末の変更を受け取り、未送信の分を送ります）")
+    child.add_argument("--timeout", type=float, metavar="SEC", default=commands.SYNC_TIMEOUT,
+                       help=f"待つ最長の秒数（既定 {commands.SYNC_TIMEOUT:g}。終わらなければ終了コード 6 で、続きは次の実行で）")
+    child.add_argument("--pull-only", action="store_true", help="受け取るだけで、何も送りません")
 
     job = group("job", "AI のジョブを操作します")
     command(job, "list", commands.cmd_job_list, "実行中のジョブを表示します")

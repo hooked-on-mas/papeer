@@ -10,8 +10,10 @@ import argparse
 import base64
 import glob
 import json
+import math
 import os
 from pathlib import Path
+import time
 from typing import Any, Callable
 import urllib.parse
 
@@ -19,7 +21,7 @@ from papeer.cli import setup_path
 from papeer.cli.client import ApiError, CliError, Session, Target
 from papeer.cli.connect import EXIT_NO_SIDECAR, Connector
 from papeer.cli.guide import GUIDE
-from papeer.cli.jobs import JobInfo, run_job
+from papeer.cli.jobs import EXIT_INTERRUPTED, JobInfo, run_job
 from papeer.cli.output import Output, page_ranges, table
 
 COMMANDS = "/api/commands/"
@@ -27,6 +29,11 @@ COMMANDS = "/api/commands/"
 COMMAND_TIMEOUT = 1800.0
 LAUNCHER_LABELS = {"app": "Papeer のウィンドウ", "dev": "開発用の sidecar", "cli": "ヘッドレス（CLI が起動）"}
 STORAGE_LABELS = {"local": "このPC", "google-drive": "Google ドライブ"}
+# What `sync` and `--sync` wait for at most (seconds), and the most jobs one library's wait may start in a row
+# (a job that joined a shorter one is followed by another for the time that is left).
+SYNC_TIMEOUT = 600.0
+MAX_SYNC_ROUNDS = 50
+EXIT_SYNC_INCOMPLETE = 6
 JOB_STATUS_LABELS = {"running": "実行中", "succeeded": "成功", "failed": "失敗", "cancelled": "中止"}
 IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
                     "image/svg+xml": ".svg", "image/bmp": ".bmp", "image/avif": ".avif"}
@@ -59,10 +66,32 @@ class Context:
         return self.session().post(COMMANDS + route, payload, timeout=COMMAND_TIMEOUT, idempotent=idempotent)
 
     def done(self, answer: dict[str, Any], text: str | Callable[[], str], warnings: list[str] | None = None) -> int:
-        """Print the result of a command that `call` answered; the exit code."""
-        self.out.emit(answer["data"], text, sync=answer.get("sync"),
-                      warnings=[*(warnings or []), *answer.get("warnings", [])])
-        return 0
+        """Print the result of a command that `call` answered; the exit code.
+
+        With --sync, a write to a Google ドライブ library waits for the library to be sent (up to SYNC_TIMEOUT
+        seconds): what is not sent by then is exit code 6, the result still ok (it is saved here)."""
+        sync: dict[str, Any] = dict(answer.get("sync") or {"state": "none", "pending": 0})
+        library: str | None = sync.pop("library", None)
+        notes = [*(warnings or []), *answer.get("warnings", [])]
+        code = 0
+        if getattr(self.args, "sync", False) and library is not None:
+            sync, more, code = self._send(library, sync)
+            notes += more
+        self.out.emit(answer["data"], text, sync=sync, warnings=notes)
+        return code
+
+    def _send(self, library: str, sync: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
+        """--sync after a write: (the new sync state, notes, exit code). The write is saved whatever happens here."""
+        try:
+            outcome = sync_library(self, library, SYNC_TIMEOUT, pull_only=False)
+        except CliError as error:
+            if error.exit_code == EXIT_INTERRUPTED:
+                raise
+            return {**sync, "state": "pending"}, [f"保存しましたが、送信できませんでした: {error.message}"], EXIT_SYNC_INCOMPLETE
+        state = {"state": "pending" if outcome["pending"] else "uploaded", "pending": outcome["pending"]}
+        if outcome["complete"]:
+            return state, [], 0
+        return state, [_incomplete_note(outcome, pull_only=False)], EXIT_SYNC_INCOMPLETE
 
 
 def _label(storage: str) -> str:
@@ -452,6 +481,117 @@ def cmd_summarize(ctx: Context) -> int:
     answer = ctx.call("ai/save-summary", {"id": prepared["id"]})
     data = answer["data"]
     return ctx.done(answer, ("要約を作りました" if data["status"] == "created" else "要約はすでにあります") + f"（ノート {data['noteId']}）。", notes)
+
+
+# --- sync ---
+
+def _incomplete_note(outcome: dict[str, Any], *, pull_only: bool) -> str:
+    title = outcome.get("title") or outcome["id"]
+    if outcome.get("error"):
+        reason = f"（{outcome['error']}）"
+    elif outcome.get("stopped"):
+        reason = "（同期が止められました）"
+    else:
+        reason = "（時間切れです）"
+    if pull_only:
+        return f"「{title}」の受信が終わっていません{reason}。同じコマンドをもう一度実行すると、続きから受け取ります。"
+    return (f"「{title}」の送信が終わっていません{reason}。残り {outcome['pending']} 件は保存されています。"
+            "同じコマンド（sync）をもう一度実行すると、続きから送ります。")
+
+
+def sync_library(ctx: Context, selector: str | None, timeout: float, *, pull_only: bool) -> dict[str, Any]:
+    """Run the sync of one library on the sidecar until it is complete, or `timeout` seconds are over.
+
+    {id, title, pulled, uploaded, pending, complete} (+ error: why a job failed, local: it is a library of this
+    PC and was not synced). A sync that is already
+    running for the library is joined; a sync that ended at its own, shorter limit is followed by another for
+    the time that is left. The sidecar's refusals (no login, no network: exit code 8) are raised.
+    """
+    deadline = time.monotonic() + timeout
+    total: dict[str, Any] = {"id": selector, "title": None, "pulled": 0, "uploaded": 0, "pending": 0, "complete": False}
+    for _ in range(MAX_SYNC_ROUNDS):
+        left = max(deadline - time.monotonic(), 1.0)
+        first: list[str | None] = []
+
+        def start(session: Session, left: float = left) -> str | None:
+            data = session.post(COMMANDS + "sync", {"library": selector, "timeout": left, "pullOnly": pull_only},
+                                timeout=COMMAND_TIMEOUT)["data"]
+            total["id"], total["title"] = data["id"], data["title"]
+            return data["jobId"]
+
+        first.append(start(ctx.session()))
+        if first[0] is None:  # A library of this PC: nothing to sync.
+            total.update(complete=True, local=True)
+            return total
+
+        def submit(session: Session, first: list[str | None] = first) -> str:
+            # A sidecar that went away took the job with it: the same sync starts on the one that serves now.
+            return str(first.pop() if first else start(session))
+
+        job = run_job(ctx.session(), submit, out=ctx.out, reconnects=0 if ctx.args.no_resume else 2)
+        if not job.succeeded:
+            total["error"] = job.error or "同期のジョブが失敗しました"
+            return total
+        result = job.result or {}
+        total["pulled"] += result.get("read", 0)
+        total["uploaded"] += result.get("uploaded", 0)
+        total["pending"] = result.get("pending", 0)
+        total["complete"] = bool(result.get("complete"))
+        total["stopped"] = bool(result.get("stopped"))
+        if total["complete"] or total["stopped"] or not result.get("timedOut") or time.monotonic() >= deadline:
+            return total
+    return total
+
+
+def cmd_sync(ctx: Context) -> int:
+    """Receive what the other devices wrote and send what this PC has not sent, for one library (--library) or
+    for every Google ドライブ library; exit code 6 when it did not get to the end (what is saved stays saved)."""
+    args = ctx.args
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        raise CliError("--timeout には 0 より大きい有限の秒数を指定してください。", code="usage")
+    if args.library is not None:
+        selectors: list[str | None] = [args.library]
+    else:
+        rows = ctx.session().post(COMMANDS + "library/list", {})["data"]
+        selectors = [row["id"] for row in rows if row["storage"] == "google-drive"]
+    deadline = time.monotonic() + args.timeout
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    refused: CliError | None = None
+    for selector in selectors:
+        try:
+            outcome = sync_library(ctx, selector, max(deadline - time.monotonic(), 1.0), pull_only=args.pull_only)
+        except CliError as error:
+            if args.library is not None or error.exit_code != 8:
+                raise
+            refused = refused or error  # One library the window does not have open does not stop the others.
+            warnings.append(f"{selector}: {error.message}")
+            continue
+        if outcome.get("local"):
+            warnings.append(f"「{outcome['title']}」はこの PC のライブラリなので、同期しません。")
+        else:
+            results.append(outcome)
+    if refused is not None and not results:
+        raise refused
+    if not selectors:
+        warnings.append("Google ドライブのライブラリがありません。")
+    incomplete = [row for row in results if not row["complete"]]
+    for row in incomplete:
+        warnings.append(_incomplete_note(row, pull_only=args.pull_only))
+    data = {"libraries": [{key: row[key] for key in ("id", "title", "pulled", "uploaded", "pending", "complete")}
+                          for row in results]}
+    pending = sum(row["pending"] for row in results)
+    sync = {"state": "pending" if pending else "uploaded", "pending": pending} if results else None
+
+    def text() -> str:
+        if not results:
+            return "同期するライブラリはありません。"
+        rows = [[row["id"], str(row["pulled"]), str(row["uploaded"]), str(row["pending"]),
+                 "完了" if row["complete"] else "途中", row["title"]] for row in results]
+        return table(rows, ["ID", "受信", "送信", "送信待ち", "状態", "題名"])
+
+    ctx.out.emit(data, text, sync=sync, warnings=warnings)
+    return EXIT_SYNC_INCOMPLETE if incomplete else 0
 
 
 # --- jobs ---
