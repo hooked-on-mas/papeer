@@ -17,6 +17,7 @@ from papeer.drive.client import Drive
 
 API = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files'
+LIST_PAGE_BYTES = 8 * 1024 * 1024
 
 
 class DriveProviderHttpError(ValueError):
@@ -145,11 +146,11 @@ class GoogleDriveProviderTransport(Drive):
                 if ticket is not None: ticket.check()
                 raise
 
-    def json(self, url, *, method='GET', value=None):
+    def json(self, url, *, method='GET', value=None, limit=512 * 1024):
         with self.request(url, method=method, data=None if value is None else json.dumps(value, ensure_ascii=False).encode('utf8'),
                           headers={'Content-Type': 'application/json'}) as response:
-            data = response.read(512 * 1024 + 1)
-        if len(data) > 512 * 1024:
+            data = response.read(limit + 1)
+        if len(data) > limit:
             raise ValueError('drive-provider-metadata-size')
         try:
             return json.loads(data.decode('utf8', errors='strict'))
@@ -177,7 +178,8 @@ class GoogleDriveProviderTransport(Drive):
             params = {'q': query, 'fields': f'nextPageToken,incompleteSearch,files({fields})', 'pageSize': '1000', 'corpora': 'user', 'spaces': 'drive'}
             if token:
                 params['pageToken'] = token
-            page = self.json(API + '/files?' + urlencode(params))
+            # One page of 1000 full headers is about 600 KB, more than a single metadata answer may be.
+            page = self.json(API + '/files?' + urlencode(params), limit=LIST_PAGE_BYTES)
             if not isinstance(page.get('files'), list) or page.get('incompleteSearch') or len(result) + len(page['files']) > 50_000:
                 raise ValueError('drive-list-incomplete')
             result.extend(page['files'])

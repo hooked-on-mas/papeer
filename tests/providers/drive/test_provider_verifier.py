@@ -351,6 +351,27 @@ def test_list_files_paginates_past_1000_and_create_json_uses_random_boundary(htt
         host.close()
 
 
+def test_list_page_of_1000_full_headers_is_larger_than_one_metadata_answer(http, monkeypatch):
+    """A page of 1000 complete headers is about 600 KB; the 512 KB limit of a single answer must not apply to it."""
+    from papeer.drive.verifier import FIELDS
+    host, _principal = connected()
+    folder = 'folder'
+    headers = [http['metadata'](f'file-{i}', parents=[folder], size='4096', sha256Checksum='a' * 64, driveId=None,
+                                properties={'papeer': 'edits-v1', 'scope': '0' * 64, 'editKind': 'edit-record', 'objectId': str(uuid.uuid4())}) for i in range(1000)]
+    assert len(json.dumps({'files': headers})) > 512 * 1024
+    original = transport._open
+    def listing(request, timeout):
+        url = urlparse(request.full_url)
+        if url.path.endswith('/files') and request.method == 'GET':
+            return Response(json.dumps({'files': headers}).encode())
+        return original(request, timeout)
+    try:
+        monkeypatch.setattr(transport, '_open', listing)
+        assert len(host._receiver().list_files("trashed = false and 'folder' in parents", FIELDS)) == 1000
+    finally:
+        host.close()
+
+
 def test_reconnect_saved_preserves_and_uses_dpapi_after_release_until_explicit_disconnect(http, monkeypatch):
     http['files']['descriptor'] = {'metadata': http['metadata']('descriptor'), 'bytes': b'{}'}
     connected_flag = [True]
