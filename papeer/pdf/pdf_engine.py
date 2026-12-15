@@ -12,7 +12,7 @@ from typing import Callable
 import pymupdf as fitz
 
 from papeer.layout.math_layout import LAYOUT_VERSION, MATH_TOKEN, annotate_math_fonts, formula_only_block, has_prose_letters, layout_blocks, merge_inline_items, merge_overlapping_prose, merge_continued_prose
-from papeer.core.bibliography import extract_bibliography
+from papeer.pdf.bibliography import extract_bibliography
 from papeer.core.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_math_crops import formula_crop, page_glyph_bounds, tighten_type3_geometry

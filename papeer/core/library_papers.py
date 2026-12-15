@@ -13,31 +13,21 @@ import uuid
 
 import pymupdf as fitz
 
+from papeer.core.ai_cache import write_document
 from papeer.core.bibliography import clean_arxiv_id, typed_doi
 from papeer.core.collection_paths import in_collection, normalize_collection_name
 from papeer.core.errors import NotFound
-from papeer.core.fileio import atomic_write_json
 from papeer.core.item_relations import LISTED_ITEMS, PDF_PAPERS, forget_relations, owned_ids
 from papeer.core.library_base import LibraryBase
 from papeer.core.ocr import load_readings, save_readings
 from papeer.core.paths import PaperFiles
-from papeer.core.shared_json import read_shared_json, remember
+from papeer.core.shared_json import read_shared_json
 from papeer.core.translation_review import cached_review_pages
 from papeer.core.translation_status import TranslationStatus
 from papeer.layout.math_layout import LAYOUT_VERSION
 from papeer.layout.ocr_pages import refresh_caption_ocr
 from papeer.pdf.pdf_engine import PDF_LOCK, OcrRun, extract_pdf
 from papeer.translation.translation_context import paper_title
-
-
-def write_document(path: Path, document: dict) -> None:
-    """Save an extraction as document.json, kept in memory for the next read (Library.document).
-
-    Without indentation: only the app reads it, and a long paper's is a third smaller and written
-    in less than half the time (198 pages: 4.2 MB in 0.15 s instead of 6.5 MB in 0.4 s).
-    """
-    atomic_write_json(path, document, indent=None)
-    remember(path, document)
 
 
 def nfc(text: str) -> str:

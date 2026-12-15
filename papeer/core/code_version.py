@@ -33,6 +33,7 @@ RENDER_EXCLUDED = {
     "layout/__init__.py": "パッケージ定義のみ",
     "layout/page_selection.py": "入力されたページ範囲の解釈",
     "pdf/__init__.py": "パッケージ定義のみ",
+    "pdf/bibliography.py": "書誌情報の読み取り（描画には使わない）",
     "pdf/pdf_capture.py": "読書メモ用の切り抜き画像",
     "pdf/pdf_ink.py": "書き込みの保存と書き出し",
     "pdf/pdf_viewer.py": "ビューアーのページ画像",

@@ -4,10 +4,9 @@ from pathlib import Path
 
 import pymupdf as fitz
 
-from papeer.core.bibliography import (
-    clean_arxiv_id, clean_doi, extract_bibliography, extract_identifiers, paper_display_name, typed_doi,
-)
+from papeer.core.bibliography import paper_display_name, typed_doi
 from papeer.core.storage import Library
+from papeer.pdf.bibliography import clean_arxiv_id, clean_doi, extract_bibliography, extract_identifiers
 from _legacy_library import mark_unversioned
 
 
