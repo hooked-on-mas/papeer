@@ -118,7 +118,7 @@ def _registered_sha(document: dict) -> str | None:
 
 # --- commands ---
 
-def prepare_source(repository, data_dir: Path, document_id: str, *, kind: str, pages: str | None = None,
+def prepare_source(repository, ai_work_dir: Path, document_id: str, *, kind: str, pages: str | None = None,
                    replace: bool = False) -> dict[str, Any]:
     """What translate or summarize has to do, with the original put where the AI job reads it.
 
@@ -145,7 +145,7 @@ def prepare_source(repository, data_dir: Path, document_id: str, *, kind: str, p
         return result
 
     document = _document(repository, item)  # A result cannot be saved over several versions.
-    paper = CachedPaper(data_dir, sha256)
+    paper = CachedPaper(ai_work_dir, sha256)
     if not paper.cached:
         located = repository.resource_path(resource_id)
         if located is None:
@@ -170,12 +170,12 @@ def prepare_source(repository, data_dir: Path, document_id: str, *, kind: str, p
     return result
 
 
-def register_translation(repository, data_dir: Path, document_id: str, *, replace: bool = False) -> dict[str, Any]:
+def register_translation(repository, ai_work_dir: Path, document_id: str, *, replace: bool = False) -> dict[str, Any]:
     """Put the job's translated PDF into the document: {id, translatedPages, registered}."""
     _, item = _pdf(repository, document_id)
     document = _document(repository, item)
     resource_id, source_sha = _source(item, document)
-    paper = CachedPaper(data_dir, source_sha)
+    paper = CachedPaper(ai_work_dir, source_sha)
     status = paper.status()
     made = status["translation"]
     if not made or not made["translated_pages"]:

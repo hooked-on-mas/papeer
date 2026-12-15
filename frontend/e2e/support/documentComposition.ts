@@ -346,7 +346,7 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
   if(startupTiming)childEnv['PAPEER_COMPOSITION_STARTUP_TIMING']='1';
   const startNativeProcess=async(mode:'initial'|'resume')=>{
   assert.ok(mode==='initial'||options.nativeColdRestart,'owned Native restart must be enabled');
-  const canonical=path.join(directory,'.canonical-shared-app','content.sqlite3');
+  const canonical=path.join(selected,'library.sqlite3');
   assert.equal(path.dirname(path.dirname(canonical)),directory);
   if(mode==='initial')assert.equal(fs.existsSync(canonical),false,'initial canonical fixture must be fresh');
   else assert.ok(fs.statSync(canonical).isFile(),'resume canonical fixture must remain in place');
@@ -700,7 +700,7 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
     for(const page of pages){await readLegacyDraftEvidence(page);await assertCanonicalDraftsAbsent(page);}
     assert.deepEqual(Object.keys(drive.calls).filter(key=>key.startsWith('legacy-web:')),[]);
     const observations={forbidden,errors,unhandled,navigationDiagnostics};t.diagnostic(`Composition browser observations: ${JSON.stringify(observations)}`);
-    assert.equal(fs.readFileSync(database,'utf8'),sentinel);assert.deepEqual(fs.readdirSync(legacy),['library.sqlite3']);assert.ok(fs.statSync(path.join(directory,'.canonical-shared-app/content.sqlite3')).size>0);
+    assert.equal(fs.readFileSync(database,'utf8'),sentinel);assert.deepEqual(fs.readdirSync(legacy),['library.sqlite3']);assert.ok(fs.statSync(path.join(selected,'library.sqlite3')).size>0);
     assert.ok(records().every(record=>record.batch&&!('checkpoint'in record)),'ordinary transfer never copies checkpoints');if(!options.emptyScope)assert.ok(imports().length>0);
     const storedResources=resources();let expectedResources=options.emptyScope?[]:resourceIds;
     if(!options.emptyScope&&(options.allowImageResources||options.allowAttachmentResources||additional)){

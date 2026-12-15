@@ -810,8 +810,8 @@ mod tests {
             let exe = launcher(Path::new(env!("CARGO_MANIFEST_DIR")));
             let root = std::env::temp_dir()
                 .join(format!("papeer-sidecar-test-{name}-{}", std::process::id()));
-            let (data, pc, temp) = (root.join("data"), root.join("pc"), root.join("temp"));
-            for dir in [&data, &pc.join("home"), &temp] {
+            let (pc, temp) = (root.join("pc"), root.join("temp"));
+            for dir in [&pc.join("home"), &temp] {
                 std::fs::create_dir_all(dir).expect("folder");
             }
             let port = closed_port();

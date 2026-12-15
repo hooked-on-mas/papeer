@@ -79,12 +79,18 @@ def _seed_library(
 
     lib_root = {"kind": "library", "id": library_id, "version": root_ver,
                 "items": [], "folders": [], "links": [], "deletions": []}
+    ann_id = str(uuid.uuid4())
     doc_root = {"kind": "document", "id": doc_id, "version": doc_ver,
                 "pages": [{"id": page_id, "backgroundRevision": str(uuid.uuid4()),
                            "lifecycleVersion": str(uuid.uuid4()), "annotationVersion": str(uuid.uuid4()),
                            "widthPt": 612, "heightPt": 792,
                            "background": {"kind": "pdf", "resourceId": res_id, "sourceRevision": pdf_sha, "pdfPage": 1},
-                           "annotations": []}],
+                           "annotations": [{
+                               "id": ann_id, "kind": "sticky",
+                               "text": "memo",
+                               "anchor": {"x": 100, "y": 100}, "color": None,
+                               "metadata": {"label": "", "createdAt": "2026-12-11T09:30:00Z"},
+                           }]}],
                 "deletedPages": []}
 
     lib_batch_id = str(uuid.uuid4())
@@ -196,7 +202,7 @@ def _build_legacy_fixture(from_root: Path, *, use_storage_location: bool = False
         _create_legacy_v1_schema(db)
         db.execute("INSERT INTO canonical_peers VALUES(?,?)",
                    (account, canonical_json({"version": 1, "accountId": account, "peerId": str(uuid.uuid4())})))
-        lib1 = _seed_library(db, account, lib1_id, "ep-1", "ローカル本棚", None, shared_pdf, upload_state="accepted", note_text="# 要約\n本文")
+        lib1 = _seed_library(db, account, lib1_id, "ep-1", "ローカル本棚", None, shared_pdf, upload_state="pending", note_text="# 要約\n本文")
         lib2 = _seed_library(db, account, lib2_id, "ep-2", "開発 Drive本棚", {"kind": "drive", "folderId": "folder-1"}, shared_pdf, upload_state="pending")
         prov_req = str(uuid.uuid4())
         prov_res = str(uuid.uuid4())
@@ -246,8 +252,24 @@ def test_dry_run_reports_libraries_without_writing_to_home(tmp_path):
     assert libs["ローカル本棚"]["storage"] == "local"
     assert libs["ローカル本棚"]["items"] == 2
     assert libs["ローカル本棚"]["pendingUploads"] == 0
+    assert libs["ローカル本棚"]["lastEditedAt"] == "2026-12-11T09:30:00Z"
     assert libs["開発 Drive本棚"]["storage"] == "google-drive"
     assert libs["開発 Drive本棚"]["pendingUploads"] == 1
+    assert libs["開発 Drive本棚"]["lastEditedAt"] == "2026-12-11T09:30:00Z"
+
+
+def test_cutover_sibling_target_inside_from_root_and_boundary_rejections(tmp_path):
+    fix = _build_legacy_fixture(tmp_path / "legacy")
+    # Cutover layout: --from-root %LOCALAPPDATA% --to-home %LOCALAPPDATA%\PapeerData
+    sibling_home = fix["from_root"] / "PapeerData"
+    report = migrator.migrate(from_root=fix["from_root"], to_home=sibling_home, with_credentials=True)
+    assert report["verification"]["integrityCheck"] == "ok"
+    assert (sibling_home / "library" / "library.sqlite3").is_file()
+
+    # Forbidden targets (from_root itself, parent, or legacy dirs), checked even in --dry-run.
+    for bad in (fix["from_root"], tmp_path, fix["legacy_data"], fix["legacy_shared"], fix["legacy_device"]):
+        with pytest.raises(migrator.MigrationError, match="領域が重なっています"):
+            migrator.migrate(from_root=fix["from_root"], to_home=bad, dry_run=True)
 
 
 def test_migration_safety_guards_wal_target_live_sidecar_and_rollback(tmp_path, monkeypatch):
@@ -281,13 +303,33 @@ def test_migration_safety_guards_wal_target_live_sidecar_and_rollback(tmp_path, 
     assert before_files == after_files
     (fix["legacy_device"] / "instances" / "live.json").unlink()
 
-    # 4. Verification failure deletes to_home cleanly.
+    # 4. Pre-existing allowed target (device/instances + logs) is deleted if verification fails.
+    pre_home = tmp_path / "pre-home"
+    (pre_home / "device" / "instances").mkdir(parents=True)
+    (pre_home / "logs").mkdir(parents=True)
+    (pre_home / "logs" / "sidecar.log").write_text("boot", "utf-8")
     monkeypatch.setattr(migrator, "_verify_migration", lambda *_args, **_kwargs: (_ for _ in ()).throw(
         migrator.MigrationError("synthetic-verify-failure")
     ))
     with pytest.raises(migrator.MigrationError, match="synthetic-verify-failure"):
-        migrator.migrate(from_root=fix["from_root"], to_home=to_home)
-    assert not to_home.exists()
+        migrator.migrate(from_root=fix["from_root"], to_home=pre_home)
+    assert not pre_home.exists()
+
+    # 5. Live LibraryLock on to_home refuses without deleting to_home; corrupt settings JSON returns clean CLI error 1.
+    locked_home = tmp_path / "locked-home"
+    (locked_home / "device" / "instances").mkdir(parents=True)
+    with migrator._home_library_lock(locked_home):
+        # Simulate another lock holder via run_cli in same/locked state using monkeypatch on try_acquire.
+        pass
+    monkeypatch.setattr(migrator.LibraryLock, "try_acquire", lambda self, _root: False)
+    with pytest.raises(migrator.MigrationError, match="起動中のため実行できません"):
+        migrator.migrate(from_root=fix["from_root"], to_home=locked_home)
+    assert locked_home.is_dir()
+
+    # Restore try_acquire and test corrupt settings.json clean error exit 1.
+    monkeypatch.undo()
+    (fix["legacy_data"] / "settings.json").write_text("{broken", "utf-8")
+    assert migrator.run_cli(["--from-root", str(fix["from_root"]), "--to-home", str(tmp_path / "bad-json")]) == 1
 
 
 def test_full_migration_dedups_hardlinks_ai_work_and_opens_with_cli(tmp_path, monkeypatch):

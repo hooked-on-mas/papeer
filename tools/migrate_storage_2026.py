@@ -33,6 +33,8 @@ if str(ROOT) not in sys.path:
 
 from papeer.ai.settings import DEVICE_OPTION_KEYS, _normalized  # noqa: E402
 from papeer.infra import paths  # noqa: E402
+from papeer.infra.device_authority import LOCK_NAME as DEVICE_LOCK_NAME  # noqa: E402
+from papeer.infra.device_authority import DeviceWriterBusy, DeviceWriterUnavailable  # noqa: E402
 from papeer.infra.fileio import atomic_write_json  # noqa: E402
 from papeer.infra.instance import LibraryLock  # noqa: E402
 from papeer.store.model import EditGraph, canonical_json, deleted_item_ids  # noqa: E402
@@ -194,13 +196,20 @@ def _open_readonly(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _validate_to_home_target(to_home: Path, loc: LegacyLocations) -> None:
+def _check_to_home_boundary(to_home: Path, loc: LegacyLocations) -> None:
     if to_home.is_symlink() or to_home.is_junction():
         raise MigrationError(f"移行先フォルダーにリンクは使えません: {to_home}")
     resolved = to_home.resolve()
-    for forbidden in (loc.from_root, loc.legacy_data, loc.legacy_shared, loc.legacy_device):
+    # Allow sibling folders inside from_root (e.g. %LOCALAPPDATA%\PapeerData), but never from_root itself or its parent.
+    if resolved == loc.from_root or loc.from_root.is_relative_to(resolved):
+        raise MigrationError(f"--to-home と --from-root の領域が重なっています: {resolved}")
+    for forbidden in (loc.legacy_data, loc.legacy_shared, loc.legacy_device):
         if resolved == forbidden or resolved.is_relative_to(forbidden) or forbidden.is_relative_to(resolved):
-            raise MigrationError(f"--to-home と --from-root の領域が重なっています: {resolved}")
+            raise MigrationError(f"--to-home と旧フォルダーの領域が重なっています: {resolved}")
+
+
+def _validate_to_home_target(to_home: Path, loc: LegacyLocations) -> None:
+    _check_to_home_boundary(to_home, loc)
     if not to_home.exists():
         return
     if not to_home.is_dir():
@@ -210,7 +219,7 @@ def _validate_to_home_target(to_home: Path, loc: LegacyLocations) -> None:
             continue
         if entry.name == "device" and entry.is_dir():
             for child in entry.iterdir():
-                if child.name == "instances" and child.is_dir():
+                if (child.name == "instances" and child.is_dir()) or (child.name == DEVICE_LOCK_NAME and child.is_file()):
                     continue
                 raise MigrationError(f"移行先フォルダー（{to_home}）が空ではありません: device/{child.name}")
             continue
@@ -224,12 +233,14 @@ def _nearest_existing(path: Path) -> Path:
     return current
 
 
-def _dir_size(path: Path) -> int:
+def _ai_cache_extra_bytes(path: Path, resource_digests: set[str]) -> int:
     if not path.is_dir():
         return 0
     total = 0
     for item in path.rglob("*"):
         if item.is_file() and not item.is_symlink():
+            if item.name == "original.pdf" and item.parent.parent == path and item.parent.name in resource_digests:
+                continue  # Will be hardlinked from resources/ when on the same volume.
             try:
                 total += item.stat().st_size
             except OSError:
@@ -238,17 +249,22 @@ def _dir_size(path: Path) -> int:
 
 
 def _required_bytes(old_db: sqlite3.Connection, loc: LegacyLocations) -> int:
-    blobs = old_db.execute("SELECT COALESCE(SUM(length(payload)), 0) FROM edit_resource_bytes").fetchone()[0]
+    blobs = int(old_db.execute("SELECT COALESCE(SUM(length(payload)), 0) FROM edit_resource_bytes").fetchone()[0])
     provider_blobs = 0
     if _table_exists(old_db, "canonical_provider_resource_bytes"):
         cols = _table_columns(old_db, "canonical_provider_resource_bytes")
         if "payload" in cols:
-            provider_blobs = old_db.execute(
+            provider_blobs = int(old_db.execute(
                 "SELECT COALESCE(SUM(length(payload)), 0) FROM canonical_provider_resource_bytes"
-            ).fetchone()[0]
-    ai_cache = _dir_size(loc.legacy_shared / "ai-cache")
+            ).fetchone()[0])
+    digests = {
+        json.loads(payload)["sha256"]
+        for (payload,) in old_db.execute("SELECT payload FROM edit_resources")
+    }
+    ai_cache = _ai_cache_extra_bytes(loc.legacy_shared / "ai-cache", digests)
     db_size = loc.legacy_db.stat().st_size
-    return int(blobs) + int(provider_blobs) + ai_cache + db_size + _MARGIN_BYTES
+    # legacy_db already includes the BLOB bytes; keep max(total_blobs, db_size) so we don't double-count BLOBs.
+    return max(blobs + provider_blobs, db_size) + ai_cache + _MARGIN_BYTES
 
 
 @contextmanager
@@ -258,7 +274,11 @@ def _home_library_lock(to_home: Path):
     os.environ["PAPEER_HOME"] = str(to_home)
     lock = LibraryLock()
     try:
-        if not lock.try_acquire(to_home / "library"):
+        try:
+            acquired = lock.try_acquire(to_home / "library")
+        except (DeviceWriterBusy, DeviceWriterUnavailable, OSError) as exc:
+            raise MigrationError(f"移行先（{to_home}）のロックを取得できませんでした: {exc}") from exc
+        if not acquired:
             raise MigrationError(f"移行先（{to_home}）で別の Papeer プロセスが起動中のため実行できません。")
         yield
     finally:
@@ -330,25 +350,32 @@ def summarize_legacy(old_db: sqlite3.Connection) -> list[dict[str, Any]]:
 
         pending_uploads = 0
         latest_edit: str | None = None
+
+        def note_ts(value: Any) -> None:
+            nonlocal latest_edit
+            if isinstance(value, str) and value and (latest_edit is None or value > latest_edit):
+                latest_edit = value
+
         for (payload, receipt_payload) in old_db.execute(
             "SELECT payload, receipt FROM edit_batches WHERE scope=?",
             (scope,),
         ):
             receipt = json.loads(receipt_payload)
-            if receipt.get("upload") != "accepted":
+            if storage == "google-drive" and receipt.get("upload") != "accepted":
                 pending_uploads += 1
             batch = json.loads(payload)
-            for key in ("timestamp", "createdAt", "updatedAt"):
-                ts = batch.get(key)
-                if isinstance(ts, str) and ts and (latest_edit is None or ts > latest_edit):
-                    latest_edit = ts
-        if latest_edit is None:
-            for (root_payload,) in old_db.execute("SELECT payload FROM edit_roots WHERE scope=?", (scope,)):
-                root_obj = json.loads(root_payload)
-                for key in ("updatedAt", "createdAt"):
-                    ts = root_obj.get(key)
-                    if isinstance(ts, str) and ts and (latest_edit is None or ts > latest_edit):
-                        latest_edit = ts
+            if batch.get("kind") == "page":
+                for change in batch.get("changes", []):
+                    ann = change.get("annotation") if isinstance(change, dict) else None
+                    if isinstance(ann, dict) and isinstance(ann.get("metadata"), dict):
+                        note_ts(ann["metadata"].get("createdAt"))
+        for (root_payload,) in old_db.execute("SELECT payload FROM edit_roots WHERE scope=?", (scope,)):
+            root_obj = json.loads(root_payload)
+            if root_obj.get("kind") == "document":
+                for page in root_obj.get("pages", []):
+                    for ann in page.get("annotations", []):
+                        if isinstance(ann, dict) and isinstance(ann.get("metadata"), dict):
+                            note_ts(ann["metadata"].get("createdAt"))
 
         res_count = 0
         res_bytes = 0
@@ -507,7 +534,10 @@ def _merge_and_copy_device(loc: LegacyLocations, to_home: Path, *, with_credenti
     lib_settings_path = loc.legacy_data / "settings.json"
     dev_settings_path = loc.legacy_device / "device-settings.json"
     if lib_settings_path.is_file() or dev_settings_path.is_file():
-        lib_raw = json.loads(lib_settings_path.read_text("utf-8")) if lib_settings_path.is_file() else {}
+        try:
+            lib_raw = json.loads(lib_settings_path.read_text("utf-8")) if lib_settings_path.is_file() else {}
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise MigrationError(f"旧設定を読み込めません（{lib_settings_path}）: {exc}") from exc
         if not isinstance(lib_raw, dict):
             raise MigrationError(f"旧設定の形式が不正です: {lib_settings_path}")
         merged = _normalized(lib_raw)
@@ -516,7 +546,10 @@ def _merge_and_copy_device(loc: LegacyLocations, to_home: Path, *, with_credenti
         merged.pop("version", None)
 
         if dev_settings_path.is_file():
-            dev_raw = json.loads(dev_settings_path.read_text("utf-8"))
+            try:
+                dev_raw = json.loads(dev_settings_path.read_text("utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                raise MigrationError(f"旧端末設定を読み込めません（{dev_settings_path}）: {exc}") from exc
             if not isinstance(dev_raw, dict):
                 raise MigrationError(f"旧端末設定の形式が不正です: {dev_settings_path}")
             dev_opts = dev_raw.get("provider_options")
@@ -562,11 +595,12 @@ def _copy_ai_work(loc: LegacyLocations, to_home: Path) -> dict[str, int]:
         if not entry.is_dir() or entry.is_symlink() or not _SHA256.fullmatch(entry.name):
             continue
         dest = to_ai / entry.name
-        shutil.copytree(entry, dest, symlinks=False, dirs_exist_ok=True)
+        has_linkable_orig = (entry / "original.pdf").is_file() and resources.exists(entry.name)
+        ignore = shutil.ignore_patterns("original.pdf") if has_linkable_orig else None
+        shutil.copytree(entry, dest, symlinks=False, ignore=ignore, dirs_exist_ok=True)
         folders += 1
-        original = dest / "original.pdf"
-        if original.is_file() and resources.exists(entry.name):
-            mode = resources.link_or_copy(entry.name, original)
+        if has_linkable_orig:
+            mode = resources.link_or_copy(entry.name, dest / "original.pdf")
             if mode == "linked":
                 hardlinked += 1
             else:
@@ -693,6 +727,7 @@ def migrate(*, from_root: Path, to_home: Path, with_credentials: bool = False, d
     _check_wal_clean(loc.legacy_db)
 
     to_home_resolved = to_home.expanduser().resolve()
+    _check_to_home_boundary(to_home_resolved, loc)
     if not dry_run:
         _validate_to_home_target(to_home_resolved, loc)
     with closing(_open_readonly(loc.legacy_db)) as old_db:
@@ -774,7 +809,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             with_credentials=args.with_credentials,
             dry_run=args.dry_run,
         )
-    except MigrationError as exc:
+    except (MigrationError, DeviceWriterBusy, DeviceWriterUnavailable, OSError, sqlite3.Error, ValueError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 1
 
