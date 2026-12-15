@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import sqlite3
 import sys
 import threading
-from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 import pymupdf
@@ -248,52 +246,6 @@ def test_credentials_use_dpapi_and_never_reveal_tokens_in_status():
     assert "secret" not in json.dumps(auth.status())
     auth.disconnect()
     assert not auth.status()["connected"]
-
-
-def test_drive_list_paginates(monkeypatch):
-    drive = cloud.Drive()
-    urls = []
-    def response(url):
-        urls.append(url)
-        return {"files": [{"id": "b"}]} if "pageToken=next" in url else {"files": [{"id": "a"}], "nextPageToken": "next"}
-    monkeypatch.setattr(drive, "json", response)
-    assert drive.list("'folder' in parents") == [{"id": "a"}, {"id": "b"}]
-    assert len(urls) == 2
-
-
-@pytest.mark.parametrize("size", [0, 20, 8 * 1024 * 1024 + 1])
-def test_resumable_upload_accepts_308_and_sends_all_bytes(tmp_path, monkeypatch, size):
-    path = tmp_path / "payload"
-    path.write_bytes(b"x" * size)
-    drive = cloud.Drive()
-    class Response(io.BytesIO):
-        headers = {"Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=test"}
-    monkeypatch.setattr(drive, "request", lambda *_a, **_kw: Response())
-    def capture(expected):
-        assert expected == drive.generation
-        from papeer.core import device_authority
-        with pytest.raises(device_authority.DeviceWriterUnavailable):
-            device_authority.assert_writer()
-        # The capture seam must run before the credential guard too: a second
-        # thread can take the actual same-generation guard while capture runs.
-        entered = threading.Event()
-        def check_guard():
-            with auth.transfer_guard(expected):
-                entered.set()
-        worker = threading.Thread(target=check_guard)
-        worker.start(); worker.join(2)
-        assert not worker.is_alive() and entered.is_set()
-        return 'test'
-    monkeypatch.setattr(auth, 'capture_provider_access_token', capture)
-    chunks = []
-    def upload(request, timeout):
-        chunks.append(request.data)
-        if sum(map(len, chunks)) < size:
-            raise HTTPError(request.full_url, 308, "Resume Incomplete", {"Range": f"bytes=0-{len(request.data) - 1}"}, None)
-        return Response(b'{"id":"complete"}')
-    monkeypatch.setattr(cloud, "urlopen", upload)
-    assert drive.upload(path, {"name": "payload"}, threading.Event()) == "complete"
-    assert b"".join(chunks) == path.read_bytes()
 
 
 def test_api_requires_auth_and_upload_is_exclusive(monkeypatch, library):

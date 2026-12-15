@@ -12,7 +12,7 @@ import re
 import tempfile
 import threading
 
-from papeer.core.cloud_drive import API, Drive
+from papeer.core.drive_client import API, Drive
 from papeer.core.edits.resources import assert_resource_metadata
 from papeer.core.fileio import atomic_write_bytes
 

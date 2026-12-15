@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import BaseHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from papeer.core import cloud_drive_auth
-from papeer.core.cloud_drive import Drive
+from papeer.core.drive_client import Drive
 
 API = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files'

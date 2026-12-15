@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from papeer.core import cloud_drive as cloud, cloud_drive_auth as auth
+from papeer.core import cloud_drive_auth as auth, drive_client
 from papeer.core.edit_drive import DriveEditStorage
 
 
@@ -34,7 +34,7 @@ def remote(monkeypatch, tmp_path):
         calls.append(request)
         return io.BytesIO(json.dumps({"user": {"permissionId": "A"}}).encode())
 
-    monkeypatch.setattr(cloud, "urlopen", request)
+    monkeypatch.setattr(drive_client, "urlopen", request)
     return calls
 
 
@@ -43,19 +43,19 @@ def test_account_mismatch_and_forged_or_stale_lease_never_send_payload(remote):
     with pytest.raises(ValueError, match="account-mismatch"):
         DriveEditStorage(scope, "shared-folder")
     assert len(remote) == 1 and remote[0].data is None
-    bound = cloud.Drive().bind_account("A")
+    bound = drive_client.Drive().bind_account("A")
     with pytest.raises(ValueError, match="auth-lease"):
-        cloud.Drive(account_id="B", lease_id=bound.lease_id)
+        drive_client.Drive(account_id="B", lease_id=bound.lease_id)
     auth.disconnect()
     with pytest.raises(ValueError, match="auth-changed"):
-        cloud.Drive(account_id="A", lease_id=bound.lease_id)
+        drive_client.Drive(account_id="A", lease_id=bound.lease_id)
     with pytest.raises(ValueError, match="auth-changed"):
-        bound.json(cloud.API, method="POST", value={"private": "A"})
+        bound.json(drive_client.API, method="POST", value={"private": "A"})
     assert len(remote) == 2
 
 
 def test_change_between_resumable_chunks_does_not_use_new_token(remote, monkeypatch, tmp_path):
-    drive = cloud.Drive().bind_account("A")
+    drive = drive_client.Drive().bind_account("A")
     path = tmp_path / "payload"
     path.write_bytes(b"x" * (8 * 1024 * 1024 + 1))
 
@@ -71,26 +71,26 @@ def test_change_between_resumable_chunks_does_not_use_new_token(remote, monkeypa
         _credentials(tmp_path, "fixture-B")  # Another account connects between chunks.
         raise HTTPError(request.full_url, 308, "continue", {"Range": f"bytes=0-{len(request.data)-1}"}, None)
 
-    monkeypatch.setattr(cloud, "urlopen", chunk)
+    monkeypatch.setattr(drive_client, "urlopen", chunk)
     with pytest.raises(ValueError, match="auth-changed"):
         drive.upload(path, {}, threading.Event())
     assert sent == ["Bearer fixture-A"]
 
 
 def test_response_after_auth_invalidation_is_not_accepted(remote, monkeypatch):
-    drive = cloud.Drive().bind_account("A")
+    drive = drive_client.Drive().bind_account("A")
 
     def response(request, timeout):
         auth.disconnect()
         return io.BytesIO(b'{"private":"old"}')
 
-    monkeypatch.setattr(cloud, "urlopen", response)
+    monkeypatch.setattr(drive_client, "urlopen", response)
     with pytest.raises(ValueError, match="auth-changed"):
-        drive.json(cloud.API)
+        drive.json(drive_client.API)
 
 
 def test_disconnect_drains_request_body_before_changing_credentials(remote, monkeypatch):
-    drive = cloud.Drive().bind_account("A")
+    drive = drive_client.Drive().bind_account("A")
     started, release, changed = threading.Event(), threading.Event(), threading.Event()
 
     class Response(io.BytesIO):
@@ -100,11 +100,11 @@ def test_disconnect_drains_request_body_before_changing_credentials(remote, monk
             assert not changed.is_set()
             return super().read(*args)
 
-    monkeypatch.setattr(cloud, "urlopen", lambda *a, **kw: Response(b'{}'))
+    monkeypatch.setattr(drive_client, "urlopen", lambda *a, **kw: Response(b'{}'))
     failures = []
     def read():
         try:
-            drive.json(cloud.API)
+            drive.json(drive_client.API)
         except ValueError as exc:
             failures.append(str(exc))
     reader = threading.Thread(target=read)
@@ -118,3 +118,49 @@ def test_disconnect_drains_request_body_before_changing_credentials(remote, monk
     switch.join(3)
     assert changed.is_set() and not reader.is_alive() and not switch.is_alive()
     assert failures == ["drive-auth-changed"]
+
+
+def test_drive_list_paginates(monkeypatch):
+    drive = drive_client.Drive()
+    urls = []
+    def response(url):
+        urls.append(url)
+        return {"files": [{"id": "b"}]} if "pageToken=next" in url else {"files": [{"id": "a"}], "nextPageToken": "next"}
+    monkeypatch.setattr(drive, "json", response)
+    assert drive.list("'folder' in parents") == [{"id": "a"}, {"id": "b"}]
+    assert len(urls) == 2
+
+
+@pytest.mark.parametrize("size", [0, 20, 8 * 1024 * 1024 + 1])
+def test_resumable_upload_accepts_308_and_sends_all_bytes(tmp_path, monkeypatch, size):
+    path = tmp_path / "payload"
+    path.write_bytes(b"x" * size)
+    drive = drive_client.Drive()
+    class Response(io.BytesIO):
+        headers = {"Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=test"}
+    monkeypatch.setattr(drive, "request", lambda *_a, **_kw: Response())
+    def capture(expected):
+        assert expected == drive.generation
+        from papeer.core import device_authority
+        with pytest.raises(device_authority.DeviceWriterUnavailable):
+            device_authority.assert_writer()
+        # The capture seam must run before the credential guard too: a second
+        # thread can take the actual same-generation guard while capture runs.
+        entered = threading.Event()
+        def check_guard():
+            with auth.transfer_guard(expected):
+                entered.set()
+        worker = threading.Thread(target=check_guard)
+        worker.start(); worker.join(2)
+        assert not worker.is_alive() and entered.is_set()
+        return 'test'
+    monkeypatch.setattr(auth, 'capture_provider_access_token', capture)
+    chunks = []
+    def upload(request, timeout):
+        chunks.append(request.data)
+        if sum(map(len, chunks)) < size:
+            raise HTTPError(request.full_url, 308, "Resume Incomplete", {"Range": f"bytes=0-{len(request.data) - 1}"}, None)
+        return Response(b'{"id":"complete"}')
+    monkeypatch.setattr(drive_client, "urlopen", upload)
+    assert drive.upload(path, {"name": "payload"}, threading.Event()) == "complete"
+    assert b"".join(chunks) == path.read_bytes()
