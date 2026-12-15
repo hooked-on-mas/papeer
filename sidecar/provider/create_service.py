@@ -3,6 +3,7 @@ import json
 import threading
 import time
 
+from papeer.core import paths
 from papeer.core.edits.provider.activation import (acknowledge, activate_prepared, assert_provider_schema, mark_create_published,
                                                    prepare_create, query_prepared, recoveries)
 from papeer.core.edits.provider.prepare_plan import prepare_new_provider_library
@@ -10,6 +11,13 @@ from sidecar.canonical_host import AuthorityError
 from sidecar.errors import log
 from sidecar.provider.publication import publish_retained_create
 from sidecar.provider.owner import ProviderCommitUnknown
+
+
+def require_development_library(title: str) -> None:
+    """A development run signs in with the installed app's OAuth client, so it sees the owner's libraries:
+    it may only create, join or open those whose name marks them as made for development."""
+    if paths.development_mode() and not title.startswith('開発'):
+        raise ValueError('開発モードでは、名前が「開発」で始まる Drive ライブラリだけを使えます。')
 
 
 def _safe_error(exc: Exception) -> str:
@@ -38,6 +46,7 @@ class ProviderCreateService:
     def prepare(self, owner_token, authorization, lease, title, request_id):
         with self._lock:
             owner = self._operations.resolve(owner_token, authorization, lease)
+            require_development_library(title.strip())
             prior = self._plan(owner, request_id)
             if prior:
                 if prior['intent']['action'] != 'create' or prior['title'] != title.strip() or prior['principalDigest'] != owner.principal_digest:
@@ -141,6 +150,7 @@ class ProviderCreateService:
         owner = self._operations.resolve(owner_token, authorization, lease)
         plan = self._plan(owner, request_id)
         if not plan or plan['binding'] is None or plan['principalDigest'] != owner.principal_digest: raise ValueError('provider-plan-missing')
+        require_development_library(plan['title'])
         token = self._operations.capture_descriptor(authorization, lease, plan['descriptor']['id'])
         try:
             selected = self._operations.resolve(token, authorization, lease)
@@ -173,6 +183,7 @@ class ProviderCreateService:
             if len(matching) > 1: raise ValueError('provider-selection-ambiguous')
             if not matching: return None
             if query_prepared(selected, matching[0]['requestId'])['status'] != 'accepted': return None
+            # open_installed applies require_development_library.
             return self.open_installed(owner_token, authorization, lease, matching[0]['requestId'])
         finally:
             self._operations.revoke(token)

@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from papeer.core import paths
+from papeer.core.edit_storage import edit_storage_root
 
 
 @pytest.fixture
@@ -17,6 +18,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(folder))
     monkeypatch.delenv("PAPEER_DATA_DIR", raising=False)
     monkeypatch.delenv("PAPERDESK_DATA_DIR", raising=False)
+    monkeypatch.delenv("PAPEER_HOME", raising=False)
+    # The platform's places are the installed app's: a run from source has its own (below).
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
     for name in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-appdata"))
@@ -31,6 +35,26 @@ def test_windows_keeps_its_folders_under_local_appdata(home, tmp_path, monkeypat
     monkeypatch.setattr(sys, "platform", "win32")
     local = tmp_path / "local-appdata"
     assert places() == (local / "Papeer", local / "PapeerSync", local / "PapeerSync", local / "PapeerSync" / "logs")
+    assert not paths.development_mode()
+
+
+def test_a_run_from_source_keeps_everything_under_papeer_dev(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delattr(sys, "frozen")
+    dev = tmp_path / "local-appdata" / "PapeerDev"
+    assert places() == (dev / "Papeer", dev / "PapeerSync", dev / "PapeerSync", dev / "PapeerSync" / "logs")
+    assert edit_storage_root(paths.data_directory()) == dev / ".Papeer-shared-app"
+    assert paths.development_mode()
+
+
+def test_papeer_home_holds_every_folder(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    other = tmp_path / "other"
+    monkeypatch.setenv("PAPEER_HOME", str(other))
+    assert places() == (other / "Papeer", other / "PapeerSync", other / "PapeerSync", other / "PapeerSync" / "logs")
+    assert paths.development_mode()
+    monkeypatch.setenv("PAPEER_HOME", str(tmp_path / "local-appdata"))  # The installed app's own, named.
+    assert not paths.development_mode()
 
 
 def test_windows_without_local_appdata_uses_the_usual_one(home, monkeypatch):

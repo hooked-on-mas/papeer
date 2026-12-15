@@ -14,7 +14,7 @@ def test_data_directory_no_longer_reads_the_paperdesk_folder(tmp_path, monkeypat
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv("PAPEER_DATA_DIR", raising=False)
     monkeypatch.delenv("PAPERDESK_DATA_DIR", raising=False)
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("PAPEER_HOME", str(tmp_path))
     (tmp_path / "PaperDesk" / "papers" / "a").mkdir(parents=True)
     assert data_directory() == tmp_path / "Papeer"
     monkeypatch.setenv("PAPERDESK_DATA_DIR", str(tmp_path / "old"))

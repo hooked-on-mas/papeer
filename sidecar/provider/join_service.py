@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from papeer.core.edits.provider.activation import mark_join_published, prepare_join, activate_prepared
 from papeer.core.edits.provider.prepare_plan import prepare_joined_provider_library
+from sidecar.provider.create_service import require_development_library
 from sidecar.provider.owner import ProviderCommitUnknown
 
 
@@ -25,6 +26,8 @@ class ProviderJoinService:
             try:
                 selected = self._operations.resolve(token, authorization, lease)
                 if selected.principal_digest != owner.principal_digest: raise ValueError('provider-principal-changed')
+                title = selected.display_title()
+                require_development_library(title)
                 evidence, descriptor = selected.live_evidence(), selected.descriptor()
                 dataset = self._host.dataset_storage(selected).read_published_dataset()
                 selected.assert_current()
@@ -35,7 +38,7 @@ class ProviderJoinService:
                 summary = {'id': evidence['descriptorId'], 'version': evidence['descriptorVersion'], 'sha256': evidence['descriptorSha256']}
                 raw = self._host.descriptor_bytes(selected._principal, descriptor_id)
                 publication = {'manifest': dataset['manifest'], 'checkpoint': dataset['checkpoint'], 'checkpointObjectId': str(uuid4())}
-                plan = prepare_joined_provider_library(common, selected.display_title(), evidence['folderId'], summary, raw, publication)
+                plan = prepare_joined_provider_library(common, title, evidence['folderId'], summary, raw, publication)
                 resources = {resource['metadata']['id']: resource['bytes'] for resource in dataset['resources']}
                 return prepare_join(selected, plan, resources)
             finally:

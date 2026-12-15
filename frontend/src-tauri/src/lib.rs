@@ -29,18 +29,23 @@ struct BackendConfig {
 #[cfg(debug_assertions)]
 const DEV_TOKEN: &str = "dev_token";
 
-/// The end-to-end tests (frontend/e2e) name a folder here: the main window's WebView2 profile goes there,
-/// and the window-state plugin is left out. Debug builds only, so the tests never touch the user's
-/// %LOCALAPPDATA%\local.paperdesk (the WebView2 profile Tauri would otherwise pick through the Windows
-/// known folders, which ignore LOCALAPPDATA) nor the window position saved in %APPDATA%\local.paperdesk.
+/// The WebView2 profile of a debug build's window: PAPEER_E2E_DIR (the end-to-end tests, frontend/e2e),
+/// else `webview` in PAPEER_HOME, else in PapeerDev, the folder of a sidecar run from source
+/// (papeer/core/paths.py). A debug build also leaves out the window-state plugin, so it never touches the
+/// installed app's %LOCALAPPDATA%\local.paperdesk (the profile Tauri would otherwise pick through the
+/// Windows known folders, which ignore LOCALAPPDATA) nor the window position in %APPDATA%\local.paperdesk.
 #[cfg(debug_assertions)]
-const E2E_DIR_VARIABLE: &str = "PAPEER_E2E_DIR";
-
-#[cfg(debug_assertions)]
-fn e2e_dir() -> Option<PathBuf> {
-    std::env::var_os(E2E_DIR_VARIABLE)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+fn debug_webview_dir(local_data: PathBuf) -> PathBuf {
+    let set = |name| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    set("PAPEER_E2E_DIR").unwrap_or_else(|| {
+        set("PAPEER_HOME")
+            .unwrap_or_else(|| set("LOCALAPPDATA").unwrap_or(local_data).join("PapeerDev"))
+            .join("webview")
+    })
 }
 
 /// A fresh token for each launch: 256 bits from the OS CSPRNG, hex-encoded.
@@ -371,22 +376,15 @@ pub fn run() {
         window.zoom_hotkeys_enabled &= cfg!(windows);
     }
 
-    // Under the end-to-end tests the main window is made in setup, with its own WebView2 profile.
+    // A debug build makes the main window in setup, with its own WebView2 profile (debug_webview_dir).
     #[cfg(debug_assertions)]
-    let e2e_dir = e2e_dir();
-    #[cfg(debug_assertions)]
-    if e2e_dir.is_some() {
-        for window in &mut context.config_mut().app.windows {
-            window.create = false;
-        }
+    for window in &mut context.config_mut().app.windows {
+        window.create = false;
     }
-    #[cfg(debug_assertions)]
-    let remember_window = e2e_dir.is_none();
-    #[cfg(not(debug_assertions))]
-    let remember_window = true;
+    let remember_window = !cfg!(debug_assertions);
 
     // Keep the initial dimensions off screen until the saved size and maximization are restored.
-    // E2E windows have no window-state plugin and keep their configured visibility.
+    // Debug windows have no window-state plugin and keep their configured visibility.
     if remember_window {
         for window in &mut context.config_mut().app.windows {
             if window.label == "main" {
@@ -414,7 +412,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             #[cfg(debug_assertions)]
-            if let Some(dir) = &e2e_dir {
+            {
+                let dir = debug_webview_dir(app.path().local_data_dir()?);
                 for config in app.config().app.windows.clone() {
                     tauri::WebviewWindowBuilder::from_config(app, &config)?
                         .data_directory(dir.clone())

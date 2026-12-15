@@ -8,6 +8,7 @@ import pytest
 
 from papeer.core.edits.provider.activation import _check_create_prepared, _commitment, _digest, acknowledge, activate_prepared, mark_create_published, mark_join_published, prepare_create, prepare_join, query_prepared, recoveries, upgrade_provider_metadata
 from papeer.core.edits.provider.prepare_plan import prepare_new_provider_library
+from papeer.core import paths
 from sidecar import deps
 from sidecar.canonical_host import AuthorityError, NativeAuthority
 from sidecar.provider.owner import ProviderCommitUnknown, ProviderOperationOwner
@@ -77,6 +78,7 @@ def context(tmp_path, monkeypatch):
     registry = NativeAuthority(); auth = 'Bearer synthetic-token'; lease = registry.provision(auth)
     plan = deepcopy(FIXTURE['plans']['join']); plan['intent']['phase'] = 'published'
     plan['ownerNamespace'] = registry._lease(auth, lease)['grant']['namespaceId']
+    plan['title'] = '開発 ' + plan['title']  # A run from source may only use such a library.
     plan['intent']['requestSha256'] = _digest(_commitment(plan))
     principal = {'digest': plan['principalDigest'], 'generation': 1}
     evidence = {'principalDigest': plan['principalDigest'], 'descriptorId': plan['descriptor']['id'],
@@ -306,12 +308,12 @@ def test_host_create_service_retains_then_publishes_then_activates(context, monk
     token = operations.capture_owner(auth, lease)
     service = ProviderCreateService(operations, verifier)
     request = '00000000-0000-0000-0000-000000001113'
-    assert service.prepare(token, auth, lease, 'title', request)['status'] == 'pending'
+    assert service.prepare(token, auth, lease, '開発 title', request)['status'] == 'pending'
     assert 'raw' not in body
     assert service.execute(token, auth, lease, request)['status'] == 'unknown'
     assert service.query(token, auth, lease, request)['status'] == 'pending'
     assert service.execute(token, auth, lease, request)['status'] == 'accepted'
-    assert service.prepare(token, auth, lease, 'title', request)['status'] == 'accepted'
+    assert service.prepare(token, auth, lease, '開発 title', request)['status'] == 'accepted'
     assert [value['kind'] for value in uploaded] == ['repository-checkpoint', 'repository-checkpoint', 'dataset-manifest']
     assert 'checkpoint' in uploaded[0] and 'manifest' in uploaded[2]
     assert service.execute(token, auth, lease, request)['status'] == 'accepted'
@@ -706,7 +708,7 @@ def test_native_owner_routes_create_and_open_with_opaque_handles(tmp_path, monke
         assert client.post('/api/edits/provider-owner/connect', headers=headers, json={'attemptId': attempt}).status_code == 200
         issued = client.post('/api/edits/provider-owner/finish-connect', headers=headers, json={'attemptId': attempt}).json()
         headers |= {'X-Papeer-Host-Lease': issued['leaseId'], 'X-Papeer-Provider-Operation': issued['operationId']}
-        assert client.post('/api/edits/provider-owner/create/prepare', headers=headers, json={'requestId': request, 'title': 'Private'}).json()['status'] == 'pending'
+        assert client.post('/api/edits/provider-owner/create/prepare', headers=headers, json={'requestId': request, 'title': '開発 Private'}).json()['status'] == 'pending'
         assert client.post('/api/edits/provider-owner/execute', headers=headers, json={'requestId': request}).json()['status'] == 'accepted'
         opened = client.post('/api/edits/provider-owner/open-installed', headers=headers, json={'requestId': request}).json()
         assert set(opened) == {'leaseId', 'handleId', 'requestId'} and opened['handleId'] != 'route-descriptor'
@@ -731,6 +733,37 @@ def test_host_join_reads_selected_dataset_then_activates_same_request(context):
     assert join.execute(token, auth, lease, request)['status'] == 'accepted'
     assert create.query(token, auth, lease, request)['status'] == 'accepted'
     assert join.execute(token, auth, lease, request)['status'] == 'accepted'
+
+
+def test_a_development_run_only_uses_drive_libraries_made_for_development(context, monkeypatch):
+    from types import SimpleNamespace
+    registry, auth, lease, _owner, verifier, plan = context
+    principal = {'digest': plan['principalDigest'], 'generation': 1}
+    verifier.current = lambda: principal
+    verifier.descriptor_bytes = lambda _principal, _id: bytes.fromhex(plan['descriptorBytesHex'])
+    verifier.summary['title'] = '普段のライブラリ'
+    reads = []
+    verifier.dataset_storage = lambda _owner: SimpleNamespace(read_published_dataset=lambda: reads.append(1) or {
+        'manifest': deepcopy(plan['publication']['manifest']), 'checkpoint': deepcopy(plan['publication']['checkpoint']), 'resources': []})
+    operations = ProviderOperations(registry, verifier)
+    token = operations.capture_owner(auth, lease)
+    create = ProviderCreateService(operations, verifier)
+    join = ProviderJoinService(operations, verifier, create)
+    request = '00000000-0000-0000-0000-000000001116'
+    with pytest.raises(ValueError, match='開発'):
+        create.prepare(token, auth, lease, '普段のライブラリ', request)
+    with pytest.raises(ValueError, match='開発'):
+        join.prepare(token, auth, lease, plan['descriptor']['id'], request)
+    assert reads == []
+    # Joined by the installed app (a copy of its data): a development run still does not open it.
+    with monkeypatch.context() as installed:
+        installed.setattr(paths, 'development_mode', lambda: False)
+        assert join.prepare(token, auth, lease, plan['descriptor']['id'], request)['status'] == 'pending'
+        assert join.execute(token, auth, lease, request)['status'] == 'accepted'
+    with pytest.raises(ValueError, match='開発'):
+        create.open_installed(token, auth, lease, request)
+    with pytest.raises(ValueError, match='開発'):
+        create.open_selected(token, auth, lease, plan['descriptor']['id'])
 
 
 def test_private_sync_rejects_cross_library_records_without_acknowledgement(context):

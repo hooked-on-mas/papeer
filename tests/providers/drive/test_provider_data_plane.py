@@ -29,6 +29,7 @@ def context(google_http, monkeypatch, tmp_path):  # noqa: F811 - imported pytest
     registry = NativeAuthority(); authorization = 'Bearer synthetic-owner-token'; lease = registry.provision(authorization)
     plan['ownerNamespace'] = registry._lease(authorization, lease)['grant']['namespaceId']
     plan['principalDigest'] = principal['digest']; plan['binding']['principalDigest'] = principal['digest']
+    plan['title'] = '開発 ' + plan['title']  # A run from source may only use such a library.
     raw = bytes.fromhex(plan['descriptorBytesHex']); descriptor = json.loads(raw)
     folder, selected = plan['folderId'], plan['descriptor']['id']
     http['files'][folder] = {'metadata': http['metadata'](folder, mimeType='application/vnd.google-apps.folder', properties={}), 'bytes': b''}

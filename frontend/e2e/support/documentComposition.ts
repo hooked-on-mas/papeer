@@ -381,8 +381,8 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
       const name=drive.getByLabel('\u65b0\u3057\u3044\u30e9\u30a4\u30d6\u30e9\u30ea\u306e\u540d\u524d',{exact:true});
       const unfold=drive.getByRole('button',{name:'\u65b0\u3057\u3044\u30e9\u30a4\u30d6\u30e9\u30ea\u3092\u4f5c\u6210',exact:true});
       await name.or(unfold).first().waitFor({timeout:25_000});if(await unfold.isVisible())await unfold.click();
-      await name.fill('Composition '+engine);await drive.getByRole('button',{name:'\u4f5c\u6210',exact:true}).click();}
-    else{await page.getByRole('button',{name:'Drive\u306e\u4e00\u89a7\u3092\u66f4\u65b0',exact:true}).click();await page.getByRole('button',{name:'Composition '+engine,exact:true}).click();}
+      await name.fill('\u958b\u767a Composition '+engine);await drive.getByRole('button',{name:'\u4f5c\u6210',exact:true}).click();}
+    else{await page.getByRole('button',{name:'Drive\u306e\u4e00\u89a7\u3092\u66f4\u65b0',exact:true}).click();await page.getByRole('button',{name:'\u958b\u767a Composition '+engine,exact:true}).click();}
     markStartup(hostOf(page),'connect.bootstrap-wait-start');
     await page.waitForFunction(()=>(window as unknown as {compositionBootstrapStatus():{state:{phase:string}}}).compositionBootstrapStatus().state.phase==='ready');
     markStartup(hostOf(page),'connect.bootstrap-ready');

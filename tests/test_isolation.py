@@ -93,6 +93,7 @@ def test_clean():
 """)
     monkeypatch.setenv("LOCALAPPDATA", str(fake_real))
     monkeypatch.delenv("PAPEER_DATA_DIR")
+    monkeypatch.delenv("PAPEER_HOME")
     monkeypatch.setenv("PYTHONUTF8", "1")  # the Japanese messages come back through a pipe
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")
     # Setup error for the import-time access; teardown error (after a passing body) for the swallowed one.

@@ -3,8 +3,8 @@
 papeer reads %LOCALAPPDATA%\\Papeer (prompts, settings, papers) and %LOCALAPPDATA%\\PapeerSync
 (folder-sync state, this PC's CLI paths and API URL: paths.device_directory()), and on macOS and Linux
 the matching folders under the home folder and the XDG base folders (paths.py). So the environment
-(LOCALAPPDATA, XDG_*, and HOME except on Windows: _isolation.point_pc_folders) is pointed at a temporary
-folder before any papeer module is imported,
+(PAPEER_HOME, and LOCALAPPDATA, XDG_*, and HOME except on Windows: _isolation.point_pc_folders) is pointed
+at a temporary folder before any papeer module is imported,
 and again for each test. An audit hook (tests/_isolation.py) refuses file access under the
 real folders and fails the test even when the code under test swallows the error.
 

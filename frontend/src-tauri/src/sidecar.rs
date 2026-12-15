@@ -818,6 +818,7 @@ mod tests {
             let mut command = sidecar_command(&exe, port, "test-token");
             command
                 .env("PAPEER_DATA_DIR", &data)
+                .env("PAPEER_HOME", pc.join("localappdata"))
                 .env("LOCALAPPDATA", pc.join("localappdata"))
                 .env("XDG_DATA_HOME", pc.join("xdg-data"))
                 .env("XDG_STATE_HOME", pc.join("xdg-state"))

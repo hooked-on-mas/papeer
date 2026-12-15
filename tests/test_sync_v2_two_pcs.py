@@ -23,6 +23,7 @@ import zlib
 import pymupdf
 import pytest
 
+from _isolation import point_pc_folders
 from papeer.core import drive_sync, drive_sync_v2 as v2, local_history, sync_store
 from papeer.core.fileio import is_temporary
 from papeer.core.storage import Library
@@ -51,7 +52,7 @@ class PC:
         self.removals_done: set[tuple[str, tuple[int, int]]] = set()
 
     def __enter__(self) -> Library:
-        self.monkeypatch.setenv("LOCALAPPDATA", str(self.device))
+        point_pc_folders(self.monkeypatch.setenv, self.device)
         return Library(self.root)
 
     def __exit__(self, *_exc):

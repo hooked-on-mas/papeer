@@ -46,7 +46,7 @@ def test_environment_isolates_the_sidecar(tmp_path):
     assert env["PATH"] == "C:\\bin"
     assert env["PAPEER_TOKEN"] == "t0ken" and env["PAPEER_PORT"] == "5123"
     assert env["PAPEER_DATA_DIR"] == str(tmp_path / "data")
-    for name in ("LOCALAPPDATA", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
+    for name in ("PAPEER_HOME", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
         assert Path(env[name]).parent == tmp_path / "pc"
     # Python reads HOME only on macOS and Linux (Path.home() is USERPROFILE on Windows).
     assert (env["HOME"] == str(tmp_path / "pc" / "home")) if os.name != "nt" else env["HOME"] == "/home/me"

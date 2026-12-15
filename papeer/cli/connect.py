@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from papeer.cli.client import CliError, ConnectionLost, Session, Target, Transport, UrllibTransport
 from papeer.core import instance as discovery
-from papeer.core.paths import app_env, data_directory, log_directory
+from papeer.core.paths import app_env, data_directory, home_directory, log_directory
 
 EXIT_NO_SIDECAR = 3
 # The exit code of a sidecar that found the library served by another (sidecar/lifecycle/instance.py).
@@ -224,6 +224,9 @@ class Connector:
         # Always the absolute folder this process resolved: the child runs in another working directory (the
         # repository, the exe's folder), where a relative PAPEER_DATA_DIR would be another library.
         env["PAPEER_DATA_DIR"] = str(self.root)
+        # The same for PAPEER_HOME: the child must find this process's device folder and locks.
+        if (home := home_directory()) is not None:
+            env["PAPEER_HOME"] = str(home)
         try:
             return self.popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, **detach_options())

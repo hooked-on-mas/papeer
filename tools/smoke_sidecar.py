@@ -117,10 +117,12 @@ def free_port() -> int:
 def pc_folders(pc_dir: Path) -> dict[str, str]:
     """The variables every folder of this PC that papeer uses is made from (papeer.core.paths), under `pc_dir`.
 
-    LOCALAPPDATA on Windows; the home folder (~/Library/... on macOS) and the XDG base folders on Linux.
-    HOME is left alone on Windows, where Python does not read it (Path.home() is USERPROFILE).
+    PAPEER_HOME (the same for the built exe and for --source); LOCALAPPDATA on Windows; the home folder
+    (~/Library/... on macOS) and the XDG base folders on Linux. HOME is left alone on Windows, where Python
+    does not read it (Path.home() is USERPROFILE).
     """
     folders = {
+        "PAPEER_HOME": pc_dir / "localappdata",
         "LOCALAPPDATA": pc_dir / "localappdata",
         "XDG_DATA_HOME": pc_dir / "xdg-data",
         "XDG_STATE_HOME": pc_dir / "xdg-state",

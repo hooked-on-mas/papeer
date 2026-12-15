@@ -2,9 +2,9 @@
  * The isolated environment every process of the end-to-end tests runs in (README「E2E テスト」).
  *
  * Everything that could reach the user's real data points into the test's own temporary folder:
- * the library (PAPEER_DATA_DIR), LOCALAPPDATA (PapeerSync), APPDATA, the home folder (USERPROFILE,
- * HOME, CODEX_HOME), the XDG base folders (XDG_DATA_HOME and the others, which papeer.core.paths reads
- * on Linux), TEMP/TMP/TMPDIR and the WebView2 profile (WEBVIEW2_USER_DATA_FOLDER). Tauri itself finds
+ * the library (PAPEER_DATA_DIR), PAPEER_HOME (PapeerSync), LOCALAPPDATA, APPDATA, the home folder (USERPROFILE,
+ * HOME, CODEX_HOME), the XDG base folders (XDG_DATA_HOME and the others), TEMP/TMP/TMPDIR and the
+ * WebView2 profile (WEBVIEW2_USER_DATA_FOLDER). Tauri itself finds
  * its folders through the Windows known-folder API, which ignores these variables: app.ts also passes
  * PAPEER_E2E_DIR, with which a debug build puts the WebView2 profile in the test's folder and leaves out
  * the window-state plugin (src-tauri/src/lib.rs), and checks the profile on WebView2's command line.
@@ -84,6 +84,7 @@ export function isolatedEnv(base: NodeJS.ProcessEnv, dirs: IsolatedDirs, extra: 
   Object.assign(env, {
     Path: pathWithoutAiClis(pathValue),
     PAPEER_DATA_DIR: dirs.data,
+    PAPEER_HOME: dirs.localAppData,
     LOCALAPPDATA: dirs.localAppData,
     APPDATA: dirs.appData,
     USERPROFILE: dirs.home,

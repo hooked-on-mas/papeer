@@ -20,8 +20,7 @@ def app_env(name: str, default: str | None = None) -> str | None:
     return os.environ.get(f"PAPEER_{name}", os.environ.get(f"PAPERDESK_{name}", default))
 
 
-# Where Papeer keeps its files, by the platform's custom (frontend/src-tauri/src/lib.rs follows the same rules
-# for the library folder):
+# Where Papeer keeps its files. The installed (frozen) app uses the platform's places:
 #
 #   Windows: library %LOCALAPPDATA%\Papeer; this PC's files %LOCALAPPDATA%\PapeerSync (caches and logs in it too).
 #   macOS:   library ~/Library/Application Support/Papeer; this PC's files ~/Library/Application Support/PapeerSync;
@@ -36,6 +35,12 @@ def app_env(name: str, default: str | None = None) -> str | None:
 # Linux the XDG state folder is meant for exactly such files (this machine's, persistent, not worth syncing).
 # The files keyed by the library's path (sync_state_path and the others below) stay in one folder, so they
 # can be told apart and moved together when the library moves.
+#
+# PAPEER_HOME names one folder that holds all of these instead, laid out as on Windows (Papeer, PapeerSync with
+# the caches and logs in it, and the library's siblings). A run from source (development, tests) without it uses
+# PapeerDev in the platform's data folder (%LOCALAPPDATA%\PapeerDev), so that development never touches the
+# installed app's data, Google sign-in, locks or logs. A debug build of the window keeps its WebView2 profile
+# there too (frontend/src-tauri/src/lib.rs).
 
 
 def _platform() -> str:
@@ -59,8 +64,32 @@ def _application_support() -> Path:
     return Path.home() / "Library" / "Application Support"
 
 
+def _platform_data_base() -> Path:
+    """The platform's folder for apps' data: %LOCALAPPDATA%, Application Support or the XDG data folder."""
+    platform = _platform()
+    if platform == "windows":
+        return _local_appdata()
+    return _application_support() if platform == "macos" else _xdg("XDG_DATA_HOME", ".local/share")
+
+
+def home_directory() -> Path | None:
+    """The folder that holds all of Papeer's folders (see above), or None for the platform's places."""
+    value = os.environ.get("PAPEER_HOME")
+    if value:
+        return Path(value).expanduser().absolute()
+    return None if getattr(sys, "frozen", False) else _platform_data_base() / "PapeerDev"
+
+
+def development_mode() -> bool:
+    """A run from source, or a PAPEER_HOME other than the installed app's own."""
+    return not getattr(sys, "frozen", False) or home_directory() not in (None, _platform_data_base())
+
+
 def default_data_directory() -> Path:
-    """The library's folder when PAPEER_DATA_DIR names none, by the platform's custom (see above)."""
+    """The library's folder when PAPEER_DATA_DIR names none (see above)."""
+    home = home_directory()
+    if home is not None:
+        return home / "Papeer"
     platform = _platform()
     if platform == "windows":
         return _local_appdata() / "Papeer"
@@ -123,9 +152,12 @@ def device_directory() -> Path:
     """Files that belong to this PC rather than to the library: never backed up or synced.
 
     Holds the folder-sync state, this PC's history and the connection options that name a program or
-    server on this PC (config.DEVICE_OPTION_KEYS). It stays in the platform's place (see above) even
-    when PAPEER_DATA_DIR moves the library elsewhere.
+    server on this PC (config.DEVICE_OPTION_KEYS). It stays in the platform's place or PAPEER_HOME (see
+    above) even when PAPEER_DATA_DIR moves the library elsewhere.
     """
+    home = home_directory()
+    if home is not None:
+        return home / "PapeerSync"
     platform = _platform()
     if platform == "windows":
         return _local_appdata() / "PapeerSync"
@@ -136,9 +168,9 @@ def device_directory() -> Path:
 
 def cache_directory() -> Path:
     """This PC's files that are rebuilt when missing (the converted fonts): the platform's cache folder,
-    which a system or the user may clear; on Windows, the device folder as before."""
+    which a system or the user may clear; on Windows and under PAPEER_HOME, the device folder."""
     platform = _platform()
-    if platform == "windows":
+    if platform == "windows" or home_directory() is not None:
         return device_directory()
     if platform == "macos":
         return Path.home() / "Library" / "Caches" / "Papeer"
@@ -148,7 +180,7 @@ def cache_directory() -> Path:
 def log_directory() -> Path:
     """The sidecar's log (sidecar/errors.log_to_file): this PC's, like the rest of device_directory()
     (~/Library/Logs/Papeer on macOS, where Console shows it)."""
-    if _platform() == "macos":
+    if _platform() == "macos" and home_directory() is None:
         return Path.home() / "Library" / "Logs" / "Papeer"
     return device_directory() / "logs"
 

@@ -101,6 +101,8 @@ just dev-sidecar    # ターミナル 1: FastAPI サーバー (ポート 8000)
 just dev-frontend   # ターミナル 2: Tauri + Vite
 ```
 
+ソースから動かすもの（`just dev-sidecar`・`just cli`・`just dev-frontend` のウィンドウ・テスト）は、インストール版のデータを使いません。ライブラリ・Google の接続情報・ロック・ログ・ウィンドウの WebView2 は、すべて `%LOCALAPPDATA%\PapeerDev` の下にできます（`PAPEER_HOME` で別のフォルダーにできます）。開発版（Web の開発版を含む）で作成・参加する Google Drive ライブラリは、名前を「開発」で始めてください（sidecar はそれ以外を拒みます）。
+
 コマンドライン（`papeer-cli`）は `just cli <コマンド>`（例: `just cli status`、`just cli add paper.pdf --folder 試験`）でソースから実行できます。`just dev-sidecar` を動かしていれば（同じライブラリなら）その sidecar に、なければヘッドレスの sidecar を自動で起動して接続します。使い方は [docs/cli.md](docs/cli.md) を参照してください。
 
 sidecar は `/health` 以外のすべての API と WebSocket に認証トークンを求め、`PAPEER_TOKEN` が未設定なら起動しません。`just dev-sidecar` は開発用の固定トークン `dev_token` で起動し、デバッグビルドの Tauri も同じ値をフロントエンドへ渡します。Tauri を使わずブラウザーで Vite を開く場合も、開発サーバーでは同じ値を既定で使います（別の値にするときは `VITE_PAPEER_TOKEN` を指定）。本番ビルドでは Tauri が起動ごとに OS の乱数生成器で 256 bit のトークンを作ります。API ドキュメント（`/docs`、`/openapi.json`）は配信しません。例外は HTML 資料の表示経路 `/html-view/<チケット>` だけで、起動トークンではなく資料1件・10分限りの読み取り専用チケットで開きます（[docs/html-documents.md](docs/html-documents.md)）。
@@ -121,7 +123,7 @@ pytest は既定で `slow` の印のテストを外します（`pyproject.toml` 
 - pyright: `papeer` と `sidecar` を検査します（`[tool.pyright]`）。PyMuPDF・fontTools の型情報が実際と合わない行が多い 4 ファイル（`math_layout.py` 16 件、`table_layout.py` 13 件、`pdf_engine.py` 13 件、`pdf_fonts.py` 10 件。2026-09 時点）だけは対象外で、一覧と件数は `pyproject.toml` にあります。
 - ESLint: React のフックの規則（`react-hooks/rules-of-hooks` と `react-hooks/exhaustive-deps`）だけを検査します（`frontend/eslint.config.js`、`pnpm lint`）。型は tsc が見ます。依存配列を足すと effect の走り方が変わる箇所は、理由を添えた `// eslint-disable-next-line react-hooks/exhaustive-deps -- 理由` にしています。
 
-pytest は `tests/conftest.py` で `LOCALAPPDATA`・`XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`（Windows 以外では `HOME` も）と `PAPEER_DATA_DIR` をテストごとの一時フォルダーに向けます（`tests/_isolation.py` の `point_pc_folders`）。実際のデータフォルダー（`%LOCALAPPDATA%\Papeer`、`PaperDesk`、`PapeerSync`、macOS・Linux で同じ役目のフォルダー）でファイルを開いたり書き込んだりすると、そのテストは失敗します。同梱フォントの変換結果（約30秒かけて作る）だけは `PAPEER_FONT_CACHE_DIR` で `.pytest_cache` 内に置き、次回以降の実行でも使い回します。
+pytest は `tests/conftest.py` で `PAPEER_HOME`・`LOCALAPPDATA`・`XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`（Windows 以外では `HOME` も）と `PAPEER_DATA_DIR` をテストごとの一時フォルダーに向けます（`tests/_isolation.py` の `point_pc_folders`）。実際のデータフォルダー（`%LOCALAPPDATA%\Papeer`、`PaperDesk`、`PapeerSync`、`.Papeer-shared-app`、`PapeerDev`、`local.paperdesk` など。macOS・Linux では同じ役目のフォルダー）でファイルを開いたり書き込んだりすると、そのテストは失敗します。同梱フォントの変換結果（約30秒かけて作る）だけは `PAPEER_FONT_CACHE_DIR` で `.pytest_cache` 内に置き、次回以降の実行でも使い回します。
 
 CI（`.github/workflows/ci.yml`）は push ごとに Windows と Linux（ubuntu-22.04）で、`just lint`・`just test` と同じ検査に加えて `frontend/openapi.json` とライセンス台帳が最新か（`--check`）、Rust の `cargo fmt --check`・`cargo clippy --release --all-targets -- -D warnings`・`cargo test --release`（`lib.rs`・`sidecar.rs` の単体テスト）を実行します。フロントエンドの検査（tsc・ESLint・node:test・`pnpm build`）は OS に依存しないため Windows だけで行います。同じリポジトリのブランチからの pull request は push したときの結果を使い、pull request として検査するのは fork からのものだけです。実際の AI は呼びません。
 
@@ -137,8 +139,8 @@ just e2e              # すべてのシナリオ（例: just e2e library で名�
 
 - デバッグ版のアプリは sidecar を `127.0.0.1:8000`、画面を Vite の `1420` から読むため、`just dev-sidecar`・`just dev-frontend` を止めてから実行します（使われていれば始める前に止まります）。CDP のポートは毎回空いているものを選びます。
 - 実際のデータには触れません。守り方は次の 3 段です。
-  - 予防（アプリ側）: Tauri は `LOCALAPPDATA`・`APPDATA`・`USERPROFILE` などの環境変数を見ず、Windows の既知フォルダー（`%LOCALAPPDATA%\local.paperdesk` の WebView2 のプロファイル、`%APPDATA%\local.paperdesk\.window-state.json` のウィンドウの位置）を直接使います。そこでデバッグ版に限り、環境変数 `PAPEER_E2E_DIR` があれば、メインウィンドウの WebView2 のプロファイルをそのフォルダーに作り、ウィンドウの位置を覚えるプラグイン（window-state）を登録しません（`frontend/src-tauri/src/lib.rs`。リリース版にはこの分岐自体が入りません）。E2E はこれに実行ごとの一時フォルダーを渡すので、アプリは実際の `local.paperdesk` を読みも書きもしません。
-  - 隔離（環境変数）: ライブラリ（`PAPEER_DATA_DIR`）、`LOCALAPPDATA`・`APPDATA`・`TEMP`/`TMP`、`WEBVIEW2_USER_DATA_FOLDER`、sidecar のホームフォルダー（`USERPROFILE`・`CODEX_HOME`）はすべて実行ごとの一時フォルダーに向け、終われば消します。アプリ本体だけは `USERPROFILE` を変えません（変えると WebView2 がデバッグ用のポートを開かないためです。Tauri はホームフォルダーを使わず、アプリ自身もそこのファイルを読みません）。
+  - 予防（アプリ側）: Tauri は `LOCALAPPDATA`・`APPDATA`・`USERPROFILE` などの環境変数を見ず、Windows の既知フォルダー（`%LOCALAPPDATA%\local.paperdesk` の WebView2 のプロファイル、`%APPDATA%\local.paperdesk\.window-state.json` のウィンドウの位置）を直接使います。そこでデバッグ版に限り、メインウィンドウの WebView2 のプロファイルを `PAPEER_E2E_DIR`（なければ `PAPEER_HOME`、それもなければ `%LOCALAPPDATA%\PapeerDev` の中の `webview`）に作り、ウィンドウの位置を覚えるプラグイン（window-state）を登録しません（`frontend/src-tauri/src/lib.rs`。リリース版にはこの分岐自体が入りません）。E2E はこれに実行ごとの一時フォルダーを渡すので、アプリは実際の `local.paperdesk` を読みも書きもしません。
+  - 隔離（環境変数）: ライブラリ（`PAPEER_DATA_DIR`）、`PAPEER_HOME`、`LOCALAPPDATA`・`APPDATA`・`TEMP`/`TMP`、`WEBVIEW2_USER_DATA_FOLDER`、sidecar のホームフォルダー（`USERPROFILE`・`CODEX_HOME`）はすべて実行ごとの一時フォルダーに向け、終われば消します。アプリ本体だけは `USERPROFILE` を変えません（変えると WebView2 がデバッグ用のポートを開かないためです。Tauri はホームフォルダーを使わず、アプリ自身もそこのファイルを読みません）。
   - 検出（二重の守り）: 起動直後に WebView2 のプロセスのコマンドラインの `--user-data-dir` が一時フォルダーの中かを確かめ、違えばすぐにアプリを止めて失敗にします。起動ごとに、既知フォルダーの `local.paperdesk` の `.window-state.json` と `EBWebView\Local State` の更新時刻を比べ、変わっていれば失敗にします（テストの間に本物の Papeer を使うと、これで失敗することがあります）。アプリは必ず強制終了で止め、アプリが自分で終了する IPC（`plugin:process|exit` など）もテスト側で受け止めます。
 - 後始末: シナリオの終わりに、その一時フォルダーを名指しするプロセス（WebView2 など）がなくなるまで待ちます（20 秒を超えると残っているプロセスを表示し、180 秒を超えると失敗。強制終了した WebView2 の親プロセスは、PC が混んでいると 1 分以上残ることがあります）。次のシナリオも、前のシナリオのプロセスがなくなってから起動します。実行の最後には、この実行で起動したアプリ・sidecar・代役 API とその子プロセスを止めます。中断などで前回の実行の残り（`%TEMP%\papeer-e2e-*` を名指しするプロセスと、そのフォルダー）があれば、次の実行の始めに片付けます。
 - 実際の AI は呼びません。翻訳と用語抽出は `tools/e2e_stub_ai.py`（`tools/smoke_sidecar.py` と同じ代役 API）が `127.0.0.1` で答えます。PATH から claude・codex・agy のあるフォルダーを外し、API キーの環境変数も消します。
@@ -211,7 +213,7 @@ PyInstaller は依存グループ `build` にあり、`just build-sidecar` が `
 8. アプリと同じように（`PAPEER_WATCH_STDIN=1`、標準入力をパイプにして）起動し直し、パイプを閉じると（アプリが異常終了したときと同じ）終了コード 0 で終わる
 9. macOS・Linux では、もう一度起動し直し、SIGTERM で終了コード 0 で終わる
 
-データフォルダー、この PC のフォルダーの元になる変数（Windows の `LOCALAPPDATA`、macOS・Linux の `HOME` と `XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`・`XDG_CONFIG_HOME`）、一時フォルダー（`TEMP`・`TMP`・`TMPDIR`）は毎回新しい一時フォルダーに向けるため、実際のライブラリや PC ごとの設定には触れません（一時フォルダーに何も展開されないことも、そこで正確に確かめられます）。PC ごとの設定が保存される場所は、`papeer.core.paths.device_directory()` と同じ規則で確かめます。失敗すると、失敗した確認と sidecar のログの末尾を表示して終了コード 1 で終わります。どの場合も sidecar は止め（応答しなければ強制終了）、一時フォルダーは消します。`--keep` で一時フォルダー（データとログ）を残し、`--exe` で別の場所の exe（インストーラーを展開したフォルダーの `sidecar\papeer-sidecar.exe` など）を、`--source` で exe の代わりに `python -m sidecar` を同じ手順で試せます（`tests/test_smoke_sidecar.py` はこちらを使い、exe なしでスクリプト自体を検査します）。`just build-sidecar`（`just build` とリリースのワークフローも使う）は sidecar を作った直後にこのテストを実行し、通ったフォルダーだけを `frontend/src-tauri/sidecar/` に置きます。
+データフォルダー、この PC のフォルダーの元になる変数（`PAPEER_HOME`、Windows の `LOCALAPPDATA`、macOS・Linux の `HOME` と `XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_CACHE_HOME`・`XDG_CONFIG_HOME`）、一時フォルダー（`TEMP`・`TMP`・`TMPDIR`）は毎回新しい一時フォルダーに向けるため、実際のライブラリや PC ごとの設定には触れません（一時フォルダーに何も展開されないことも、そこで正確に確かめられます）。PC ごとの設定が保存される場所は、`papeer.core.paths.device_directory()` と同じ規則で確かめます。失敗すると、失敗した確認と sidecar のログの末尾を表示して終了コード 1 で終わります。どの場合も sidecar は止め（応答しなければ強制終了）、一時フォルダーは消します。`--keep` で一時フォルダー（データとログ）を残し、`--exe` で別の場所の exe（インストーラーを展開したフォルダーの `sidecar\papeer-sidecar.exe` など）を、`--source` で exe の代わりに `python -m sidecar` を同じ手順で試せます（`tests/test_smoke_sidecar.py` はこちらを使い、exe なしでスクリプト自体を検査します）。`just build-sidecar`（`just build` とリリースのワークフローも使う）は sidecar を作った直後にこのテストを実行し、通ったフォルダーだけを `frontend/src-tauri/sidecar/` に置きます。
 
 `just clean` はリポジトリ直下の `build/`・`dist/`・`tmp/` とその容量を一覧表示するだけで、`just clean yes` で削除します。`output/` と `checkpoints/` を含むそれ以外のフォルダーは消しません。
 
@@ -348,7 +350,7 @@ PDF の本文は信頼できない入力として扱い、通常の翻訳・サ�
 
 「設定 → 保存先・同期」でライブラリ本体の保存先を変更できます。次回起動時に最新のデータをコピーして切り替え、元のデータも残します（[保存先の変更手順](docs/storage-location.md)）。Google DriveにはAPIで直接保存し、Web版で閲覧できます（[Google Drive APIとWeb閲覧](docs/google-drive-web.md)）。PC版Google Driveの同期フォルダーを使うPC間同期は廃止しました。
 
-既定の保存先は OS ごとの一般的な場所です（`papeer/core/paths.py`。Tauri 側の `frontend/src-tauri/src/lib.rs` も同じ規則でライブラリの場所を決めます）。
+インストール版の既定の保存先は OS ごとの一般的な場所です（`papeer/core/paths.py`。ソースから動かすと、代わりに上の「開発時の起動」のフォルダーを使います）。
 
 | | ライブラリ | このPCだけのファイル（下の `PapeerSync/`） | 作り直せるキャッシュ | ログ |
 | --- | --- | --- | --- | --- |
@@ -407,6 +409,7 @@ PapeerSync/                   このPCだけの設定（同期・バックアッ
 
 | 変数 | 用途 |
 | --- | --- |
+| `PAPEER_HOME` | 上の表のフォルダー全部を、指定したフォルダーの下の `Papeer`・`PapeerSync`（キャッシュとログもこの中）にまとめる。未設定なら、インストール版は上の表、ソースからは `%LOCALAPPDATA%\PapeerDev`。デバッグ版ウィンドウの WebView2 はこの中の `webview` |
 | `PAPEER_DATA_DIR` | データの保存先を変更する |
 | `PAPEER_PORT` | sidecar の待ち受けポート（既定 8000） |
 | `PAPEER_TOKEN` | sidecar の認証トークン。必須で、未設定なら sidecar は起動しない（本番は Tauri が起動ごとに生成、開発は `just dev-sidecar` が `dev_token` を設定） |
@@ -417,7 +420,7 @@ PapeerSync/                   このPCだけの設定（同期・バックアッ
 | `PAPEER_IDLE_EXIT` | 秒数。`PAPEER_LAUNCHER=cli` の sidecar が、ジョブ・リクエスト・接続がなくなってからこの秒数で自分で終了する（papeer-cli が `--idle`、既定 10 秒で設定する）。ほかの起動主体では無視 |
 | `PAPEER_CLI_URL` | papeer-cli の接続先の sidecar の URL（`--url` が優先。認証は `PAPEER_TOKEN`）。使い方は [docs/cli.md](docs/cli.md) |
 | `PAPEER_WATCH_STDIN` | `1` のとき、標準入力が閉じたら（パイプの向こうのアプリが終わったら）ジョブを止めて終了する。本番のアプリが sidecar に付ける |
-| `PAPEER_E2E_DIR` | E2E テスト専用（デバッグ版のアプリだけが読む）。メインウィンドウの WebView2 のプロファイルをこのフォルダーに作り、ウィンドウの位置を保存・復元しない（README「E2E テスト」） |
+| `PAPEER_E2E_DIR` | E2E テスト専用（デバッグ版のアプリだけが読む）。メインウィンドウの WebView2 のプロファイルをこのフォルダーに作る（README「E2E テスト」）。デバッグ版はウィンドウの位置を保存・復元しない |
 
 sidecar は、ポートが使用中なら終了コード 3、ライブラリを別の Papeer（ウィンドウや、papeer-cli が起動したヘッドレスの sidecar）が使用中なら終了コード 4 で終わります。1 つのライブラリを扱う sidecar は 1 つだけで、ウィンドウの sidecar はヘッドレスの sidecar から引き継げますが、ウィンドウどうしでは引き継ぎません（終了コード 4 のとき、アプリは「このライブラリは別の Papeer が使用中です」と表示して終わります）。
 
