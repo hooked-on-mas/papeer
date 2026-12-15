@@ -107,6 +107,28 @@ def test_note_create_edit_and_append_with_images(api, tmp_path):
     refused(api, "note/create", 400, "usage", title="どちらもない")
 
 
+def test_a_write_leaves_the_record_the_windows_undo_reads(api):
+    """Without it the window cannot undo a CLI change, and that change also ends the user's own Undo stack."""
+    def record(before, after):
+        return {"operationId": after, "beforeVersion": before, "afterVersion": after, "undoRequested": False}
+
+    def read(target=None):
+        with commands_host.reading("Bearer " + TOKEN, None) as (_, repository):
+            found = repository.read(target or repository.scope["libraryId"])
+        [head] = found["heads"]
+        return head, found["history"]
+
+    before, _ = read()
+    created = data(api, "note/create", title="メモ", content="one")  # publish_built
+    published, history = read()
+    assert record(before, published) in history
+    data(api, "rename", id=created["id"], title="改名")  # commit_built, on the library's list
+    renamed, history = read()
+    assert record(published, renamed) in history
+    appended = data(api, "note/append", id=created["id"], content="two")  # commit_built, on a note
+    assert read(created["id"]) == (appended["version"], [record(created["version"], appended["version"])])
+
+
 def test_citation_links_and_image_references():
     target = {"libraryId": uid("00000000"), "documentId": PDF, "pageId": uid("55555555"),
               "backgroundRevision": REVISION, "surface": "original"}

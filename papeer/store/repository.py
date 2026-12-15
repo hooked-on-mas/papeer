@@ -555,6 +555,16 @@ class SqliteEditRepository:
         self.authority.assert_current()
         return found
 
+    @staticmethod
+    def _built_history(batch):
+        """The record the window saves with its own edits ({batch, history}). Without it the window cannot undo
+        a built batch, and a batch without one also ends the user's earlier Undo stack. It only adds the batch to
+        that stack: a shape the window's library Undo does not support stays a boundary there."""
+        if not batch["parents"]:
+            return None
+        return {"operationId": batch["id"], "beforeVersion": batch["parents"][0], "afterVersion": batch["id"],
+                "undoRequested": False}
+
     def commit_built(self, target_id, build):
         """Read, build and save one batch on `target_id` in a single write transaction.
 
@@ -571,7 +581,7 @@ class SqliteEditRepository:
             assert_edit_record({"batch": batch})
             if batch["libraryId"] != self.scope["libraryId"] or batch["targetId"] != target_id:
                 reject("batch-scope")
-            return self._commit_in(db, batch)
+            return self._commit_in(db, batch, self._built_history(batch))
 
     def publish_built(self, build):
         """commit_built() for a publication: a new item and its library batch (build as above)."""
@@ -585,7 +595,7 @@ class SqliteEditRepository:
             if batch["libraryId"] != self.scope["libraryId"]:
                 reject("batch-scope")
             assert_edit_record({"batch": batch, "publication": publication})
-            return self._publish_in(db, publication)
+            return self._publish_in(db, publication, self._built_history(batch))
 
     def initialize(self, root):
         assert_snapshot(root)

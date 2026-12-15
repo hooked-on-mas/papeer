@@ -19,6 +19,7 @@
 ## 記録
 
 ### 2026-12-15
+- Stage 3a のレビュー指摘を修正：CLI の書き込み（`commit_built`・`publish_built`）もウィンドウと同じ取り消し用の記録を保存する（無いと画面の「元に戻す」で戻せず、それ以前の履歴もそこで切れていた）。
 - 構成の整理 Stage 3a 後半（画面の動作は変更なし）：CLI の書き込み（add・note create/edit/append・rename・mv・folder・delete・restore）と翻訳・要約の登録（`/api/commands/ai/*`）を追加。削除対象と登録の規則は TS と共通の fixture で照合。`tools/migrate_legacy_data.py` を削除。aiTranslationSummary の E2E は成功。CLI 本体はこれから。
 - 構成の整理 Stage 3a 前半（画面は変更なし）：CLI 用の `/api/commands/*`（読み取りと検索）と `papeer/commands`、書き込みの土台（`commit_built`・`publish_built`、読み取り専用の許可、ウィンドウが開いている Drive ライブラリの許可の借用）を追加。書き込みコマンドと CLI 本体はこれから。
 - 構成の整理 Stage 2（移動と改名だけ）：`papeer/core`・`papeer/providers` を `infra`・`store`・`drive`・`ai`（`backends`）・`assets`・`pdf` に分け、sidecar は `host/canonical_host.py` と `routes/bootstrap.py` に。互換用の旧モジュールは置いていない。

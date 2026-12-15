@@ -189,7 +189,7 @@ def register_translation(repository, data_dir: Path, document_id: str, *, replac
         notes = translation_annotations(current_document)
         if (lost or notes) and not replace:
             raise CommandError("translation-would-lose", "今の訳文を置き換えると、訳文か書き込みが失われます。",
-                               hint="置き換えてよければ --replace を付けてください（今の訳文は編集履歴に残ります）。",
+                               hint="置き換えてよければ --replace を付けてください（直後なら、アプリでその PDF を開いて「元に戻す」で戻せます）。",
                                details={"lostPages": lost, "annotations": notes})
         return mapping
 
