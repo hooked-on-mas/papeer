@@ -128,3 +128,122 @@ def test_1500_files_are_received_by_fresh_processes_in_passes_each_within_the_ti
     assert {row[2] for row in _rows(owner)} == {1} and not any(row[3] for row in _rows(owner))  # all accepted; no body is kept for them
     last = host.edit_storage(owner); quiet = clock.requests; assert last.pull()['imports'] == [] and last.pull()['edits'] == []
     assert clock.requests - quiet < 40  # nothing to read: a few requests for the listing and the checks, none per file
+
+
+def _setup(context):  # noqa: F811 - the pytest fixture, passed on
+    from papeer.store.repository import SqliteEditRepository
+    from sidecar.provider.replication import ProviderReplicationOwner
+    host, owner, plan, admit, put, http = context; admit()
+    scope = plan['binding']['scope']; registry = owner._registry
+    admission, _ = registry.admit_provider(owner._authorization, owner._lease_id, owner, scope)
+    public = SqliteEditRepository(registry.bind_repository(owner._authorization, owner._lease_id, admission), scope)
+    replication = ProviderReplicationOwner(registry, owner._authorization, owner._lease_id, admission, host)
+    return host, owner, plan, put, http, public, replication
+
+
+def _head(public, plan): return public.read(plan['binding']['scope']['libraryId'])['heads'][0]
+
+
+def _writes(http): return [entry for entry in http['requests'] if entry[0] in ('POST', 'PUT')]
+
+
+def test_a_receive_only_pass_sends_nothing_and_a_later_sending_pass_still_owes_the_receipts(context):  # noqa: F811 - pytest fixture
+    host, owner, plan, put, http, public, replication = _setup(context)
+    mine = _chain(plan, _head(public, plan), 1)[0]; assert public.commit(mine)['status'] == 'durable'  # waiting to be sent
+    theirs = _chain(plan, mine['id'], 3)
+    for index, batch in enumerate(theirs): put('their-%d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
+    result = replication.flush(send=False)
+    assert (result['read'], result['uploaded'], result['pending'], result['more']) == (3, 0, 1, False) and result['applied'] == 3
+    assert _writes(http) == [] and http['created'] == {}  # no upload, no import receipt
+    assert all(public.receipt(batch['id'])['durable'] for batch in theirs) and [r['batch']['id'] for r in public.pending_records()] == [mine['id']]
+    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 2, 'their-1': 2, 'their-2': 2}  # accepted, receipts owed
+    again = replication.flush(send=False)  # nothing is handed over a second time
+    assert (again['read'], again['applied'], again['uploaded']) == (0, 0, 0) and _writes(http) == []
+    sent = replication.flush()  # the files that were accepted receive-only are handed over again, for their receipts
+    assert sent['uploaded'] == 4 and sent['pending'] == 0 and len(http['created']) == 4  # 3 import receipts and my record
+    assert all(public.receipt(batch['id'])['importedBy'] for batch in theirs) and public.pending_records() == []
+    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 1, 'their-1': 1, 'their-2': 1}
+
+
+def test_sync_goes_on_while_a_pass_makes_progress_and_ends_when_it_does_not(context, monkeypatch):  # noqa: F811 - pytest fixture
+    from papeer.drive import data_plane
+    host, owner, plan, put, http, public, replication = _setup(context)
+    theirs = _chain(plan, _head(public, plan), 23)
+    for index, batch in enumerate(theirs): put('their-%02d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
+    mine = _chain(plan, theirs[-1]['id'], 1)[0]
+    monkeypatch.setattr(data_plane, 'MAX_PULL_FILES', 7)
+    outcome = replication.sync(send=False)
+    assert outcome['complete'] and not outcome['timedOut'] and outcome['read'] == 23 and outcome['passes'] == 5  # 7+7+7+2, then nothing new
+    assert all(public.receipt(batch['id'])['durable'] for batch in theirs) and _writes(http) == []
+    assert public.commit({**mine, 'parents': [public.read(plan['binding']['scope']['libraryId'])['heads'][0]]})['status'] == 'durable'
+    outcome = replication.sync()  # sends my record and the 23 receipts, then reads those 24 new files, then writes their receipts: until quiet
+    assert outcome['complete'] and outcome['pending'] == 0 and outcome['uploaded'] == 23 + 1 + 1 and public.pending_records() == []
+    assert replication.sync()['passes'] == 1 and replication.sync()['complete']
+
+
+def test_sync_stops_at_the_timeout_and_what_it_has_done_is_not_lost(context, monkeypatch):  # noqa: F811 - pytest fixture
+    from papeer.drive import data_plane
+    host, owner, plan, put, http, public, replication = _setup(context)
+    theirs = _chain(plan, _head(public, plan), 12)
+    for index, batch in enumerate(theirs): put('their-%02d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
+    monkeypatch.setattr(data_plane, 'MAX_PULL_FILES', 5)
+    late = replication.sync(send=False, timeout=0)  # already over: not a single file is read
+    assert late['timedOut'] and not late['complete'] and late['read'] == 0
+    assert replication.flush(send=False, deadline=0)['more'] is True
+    assert replication.sync(send=False, timeout=60)['complete'] and all(public.receipt(batch['id']) for batch in theirs)
+
+
+def test_a_sync_cut_off_midway_continues_in_a_new_process_and_finishes(context, monkeypatch):  # noqa: F811 - pytest fixture
+    from papeer.drive.request_group import ProviderRequestCancelled
+    from sidecar.provider.replication import ProviderReplicationOwner
+    host, owner, plan, put, http, public, replication = _setup(context)
+    theirs = _chain(plan, _head(public, plan), 40)
+    for index, batch in enumerate(theirs): put('their-%02d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
+    trace = _cache_http(monkeypatch); count = []
+    def cut(file_id):
+        if file_id.startswith('their-'): count.append(1)
+        if len(count) == 25: replication._storage.cancel()
+    trace['after_body'] = cut
+    with pytest.raises(ProviderRequestCancelled): replication.sync()
+    assert len(_rows(owner)) == 24 and public.receipt(theirs[0]['id']) is None  # read and saved, not yet received by the repository
+    trace['after_body'] = None
+    registry = owner._registry; admission, _ = registry.admit_provider(owner._authorization, owner._lease_id, owner, plan['binding']['scope'])
+    fresh = ProviderReplicationOwner(registry, owner._authorization, owner._lease_id, admission, host)  # what a restarted sidecar builds
+    outcome = fresh.sync()
+    assert outcome['complete'] and all(public.receipt(batch['id'])['durable'] for batch in theirs)
+    assert sum(trace['bodies'].get('their-%02d' % index, 0) for index in range(40)) == 41  # only the file that was on its way is read twice
+
+
+def test_a_changed_immutable_file_is_still_an_error_after_a_restart(context, monkeypatch):  # noqa: F811 - pytest fixture
+    host, owner, plan, put, http, public, replication = _setup(context)
+    batch = _chain(plan, _head(public, plan), 1)[0]; put('their-0', {'kind': 'edit-record', 'record': {'batch': batch}})
+    assert replication.sync(send=False)['complete']
+    other = _chain(plan, _head(public, plan), 1)[0]; put('their-0', {'kind': 'edit-record', 'record': {'batch': other}})
+    http['files']['their-0']['metadata']['version'] = '9007199254740999'
+    with pytest.raises(ValueError, match='immutable-drive-file-changed'): replication.sync(send=False)
+    assert public.receipt(other['id']) is None
+
+
+@pytest.mark.slow  # ~65 s: the repository takes the 1500 edits in (run with -m slow)
+def test_1500_files_are_received_from_a_fresh_process_by_the_sync_loop(context, monkeypatch):  # noqa: F811 - pytest fixture
+    host, owner, plan, put, http, public, replication = _setup(context)
+    batches = _chain(plan, _head(public, plan), 1500)
+    for index, batch in enumerate(batches): put('rec%04d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
+    trace = _cache_http(monkeypatch); clock = Latency(monkeypatch, 0.5)
+    outcome = replication.sync(send=False, timeout=3600)  # 1500 files x 3 requests x 0.5 s of waiting: far over 120 s
+    assert outcome['complete'] and outcome['read'] == 1500 and clock.now - 1000 > 2000
+    assert all(trace['bodies']['rec%04d' % index] == 1 for index in range(1500)) and _writes(http) == []
+    assert public.read(plan['binding']['scope']['libraryId'])['heads'] == [batches[-1]['id']]
+
+
+def test_a_pass_over_its_deadline_receives_no_record_while_a_resource_is_still_to_fetch():
+    from sidecar.provider.sync_once import sync_once
+    meta = {'id': 'r1', 'sha256': '0' * 64, 'mediaType': 'application/pdf'}; calls = []
+    owner = types.SimpleNamespace(assert_current=lambda: None, assert_admitted=lambda: None, verify_fresh=lambda: None)
+    repository = types.SimpleNamespace(resource_metadata=lambda _id: None, receive_records=lambda *_: calls.append('receive'), pending_records=lambda: [])
+    storage = types.SimpleNamespace(pull=lambda **options: calls.append(options) or {'resources': [meta], 'edits': [{'batch': {'id': 'b'}}], 'imports': [], 'read': 1, 'more': False},
+                                    download_resource=lambda _meta: calls.append('download'),
+                                    acknowledge_pull=lambda *args, **options: calls.append(('ack', args[1:], options)) or 0)
+    stats = sync_once(owner, repository, storage, 'peer', lambda: False, None, send=False, deadline=0)
+    assert stats == {'read': 1, 'more': True, 'applied': 0, 'uploaded': 0, 'pending': 0}
+    assert calls == [{'send': False, 'deadline': 0}, ('ack', ([], [], []), {'send': False})]  # nothing downloaded, nothing received, nothing accepted

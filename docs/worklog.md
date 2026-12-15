@@ -19,6 +19,7 @@
 ## 記録
 
 ### 2026-12-15
+- 構成の整理 Stage 3c 前半（大きな Drive ライブラリの同期、§4.10。画面は変更なし）：受信済みの状態を `library.sqlite3` の新しい表 `canonical_provider_received` に保存（ライブラリ・フォルダーごとの版・SHA-256・受け入れ済みか。表が無い古いライブラリもオフラインで開け、接続時と最初の受信で作る）。一覧は1回取り、版が変わったファイルだけ読んで1件ごとに保存するので、途中で切れても続きから（1回に新しく読むのは 500 ファイル／128 MiB まで、資料を先に）。時間上限は「全体」でなく「最後に進んでから」。`sync_once`・`flush` に受信だけのモード（`send=False`：送信も取り込み済みの記録もしない）と `sync()`（進む限り繰り返す）を追加。偽の Drive で 1500 ファイルを新しい処理から時間上限に掛からず受信、途中で切って続行、変更された不変ファイルのエラー、他のフォルダーの古い状態の破棄を確認（1500 件を実際のリポジトリに取り込む1本は `-m slow`、約 65 秒）。残り：ヘッドレスの接続・`sync` コマンド（3c 後半）。
 - 構成の整理 Stage 3b（画面は変更なし）：CLI を作り直し、設計 §4.3 の表のうち Drive へ送るもの（`sync`・`--sync`・`--pull-only`）と `maint` を除く全コマンドを追加。`--json` は `{ok,data,sync,warnings}`（失敗は `{ok:false,error}`）、終了コードは §4.4、`guide` と docs/cli.md を新規。翻訳・要約の前に AI の設定を確かめるため provider に `configuration_problem()`、要約に `--model/--effort`（OpenAPI 再生成）を足した。ヘッドレスの sidecar を実際に起動する結合テスト（一時の `PAPEER_HOME`・代役の AI）で add→ls→text→翻訳→要約→ノート→改名→移動→削除→復元を確認。Drive ライブラリへの書き込みはウィンドウがないと終了コード 8（ヘッドレスの Drive は 3c）。
 - Stage 3a のレビュー指摘を修正：CLI の書き込み（`commit_built`・`publish_built`）もウィンドウと同じ取り消し用の記録を保存する（無いと画面の「元に戻す」で戻せず、それ以前の履歴もそこで切れていた）。
 - 構成の整理 Stage 3a 後半（画面の動作は変更なし）：CLI の書き込み（add・note create/edit/append・rename・mv・folder・delete・restore）と翻訳・要約の登録（`/api/commands/ai/*`）を追加。削除対象と登録の規則は TS と共通の fixture で照合。`tools/migrate_legacy_data.py` を削除。aiTranslationSummary の E2E は成功。CLI 本体はこれから。

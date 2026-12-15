@@ -1,6 +1,7 @@
 """One admitted provider scope's private finite sync lifecycle."""
 from copy import deepcopy
 import threading
+import time
 from papeer.store.repository import SqliteEditRepository
 from sidecar.host.canonical_host import AuthorityError
 from sidecar.provider.sync_authority import SyncAuthority
@@ -71,15 +72,23 @@ class ProviderReplicationOwner:
                 self._stopped.clear(); self._state['suspended'] = False
         self.flush()
 
-    def flush(self):
+    def flush(self, *, send=True, deadline=None):
+        """One pass: receive, then send. send=False only receives (no upload, no import receipt). `deadline`
+        (time.monotonic) ends the pass at the next file once it is over. Returns what the pass did (see
+        sync_once), or None when it did not run or was stopped."""
         with self._lock: generation = self._suspend_generation
         with self._flight:
             with self._lock:
-                if generation != self._suspend_generation or self._stopped.is_set(): return
+                if generation != self._suspend_generation or self._stopped.is_set(): return None
                 self._idle.clear(); self._state.update(running=True, error='')
             try:
                 with self._storage.pass_scope():
-                    sync_once(self._owner, self._repository, self._storage, self._peer, self._stopped.is_set, self._transfer_ids)
+                    if send and deadline is None:
+                        result = sync_once(self._owner, self._repository, self._storage, self._peer, self._stopped.is_set, self._transfer_ids)
+                    else:
+                        result = sync_once(self._owner, self._repository, self._storage, self._peer, self._stopped.is_set, self._transfer_ids,
+                                           send=send, deadline=deadline)
+                return result if isinstance(result, dict) else {}
             except ProviderRequestCancelled:
                 if not self._stopped.is_set():
                     with self._lock: self._state['error'] = 'provider-sync-failed'
@@ -91,3 +100,26 @@ class ProviderReplicationOwner:
                 try: self._storage.finish()
                 finally:
                     with self._lock: self._state['running'] = False; self._idle.set()
+
+    def sync(self, *, send=True, timeout=600.0):
+        """Passes again and again while one made progress (it read a file for the first time, marked one
+        accepted or uploaded one), until a pass makes none or `timeout` seconds are over. A big library is
+        received and sent in as many passes as it takes; what a stopped sync saved is not read again.
+
+        Returns {'passes', 'read', 'applied', 'uploaded', 'pending', 'more', 'complete', 'timedOut', 'stopped'};
+        complete means the last pass found nothing left to receive and nothing left to send (send=False: to receive).
+        Errors of a pass are raised; a suspended replication ends the sync with `stopped`."""
+        deadline = time.monotonic() + timeout
+        total = {'passes': 0, 'read': 0, 'applied': 0, 'uploaded': 0, 'pending': 0, 'more': False, 'complete': False, 'timedOut': False, 'stopped': False}
+        while True:
+            result = self.flush(send=send, deadline=deadline)
+            if result is None: total['stopped'] = True; return total
+            total['passes'] += 1
+            for key in ('read', 'applied', 'uploaded'): total[key] += result.get(key, 0)
+            total['pending'], total['more'] = result.get('pending', 0), bool(result.get('more'))
+            if not (result.get('read') or result.get('applied') or result.get('uploaded')):
+                total['timedOut'] = total['more'] and time.monotonic() >= deadline
+                total['complete'] = not total['more'] and (not send or total['pending'] == 0)
+                return total
+            if time.monotonic() >= deadline:
+                total['timedOut'] = True; return total
