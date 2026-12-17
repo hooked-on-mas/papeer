@@ -405,9 +405,16 @@ class NativeProviderHub:
         return row[2]
 
     def has_open_replication(self, scope) -> bool:
-        """True when any open replication belongs to `scope` (local check, no network)."""
+        """True when any active (non-suspended) replication belongs to `scope` (local check, no network)."""
         with self._lock:
-            return not self._closed and any(row[2].scope == scope for row in self._replications.values())
+            return (
+                not self._closed
+                and not self._disconnecting
+                and any(
+                    row[2].scope == scope and not row[2]._stopped.is_set()
+                    for row in self._replications.values()
+                )
+            )
 
     def live_admission(self, scope):
         """Borrow the window's open replication of `scope`: (lease id, admission id, replication), else None.

@@ -56,8 +56,9 @@ def _add_target(api):
                    (canonical_json([account, TARGET_LIB, epoch]), manifest_id, canonical_json(manifest)))
         for library, title in ((SOURCE_LIB, DEFAULT_TITLE), (TARGET_LIB, TARGET_TITLE)):
             row = db.execute("SELECT identity,payload FROM canonical_profiles WHERE library=?", (library,)).fetchone()
-            db.execute("UPDATE canonical_profiles SET payload=? WHERE identity=?",
-                       (canonical_json({**json.loads(row[1]), "title": title}), row[0]))
+            if row is not None:
+                db.execute("UPDATE canonical_profiles SET payload=? WHERE identity=?",
+                           (canonical_json({**json.loads(row[1]), "title": title}), row[0]))
     api.core(scope).initialize({
         "kind": "library", "id": TARGET_LIB, "version": TARGET_REV,
         "items": [], "folders": [], "links": [], "deletions": [],
@@ -147,12 +148,52 @@ def test_forget_library_clears_db_scopes_provider_rows_and_default_without_touch
             db.execute("UPDATE canonical_profiles SET payload=? WHERE identity=?", (canonical_json(row), tgt_id_key))
             db.commit()
 
+        import threading
+
         class StubHub:
-            def has_open_replication(self, scope):
-                return scope == tgt_scope
+            def __init__(self, stopped=False):
+                self._lock = threading.Lock()
+                self._closed = False
+                self._disconnecting = False
+                self._replications = {"r1": ("lease", "op", type("Rep", (), {
+                    "scope": tgt_scope,
+                    "_stopped": type("Ev", (), {"is_set": staticmethod(lambda: stopped)})(),
+                })())}
+
+            has_open_replication = __import__("sidecar.provider.hub", fromlist=["NativeProviderHub"]).NativeProviderHub.has_open_replication
 
         monkeypatch.setattr(instance, "launcher", lambda: "app")
-        monkeypatch.setattr(provider_owner, "current_hub", lambda: StubHub())
+        monkeypatch.setattr(provider_owner, "current_hub", lambda: StubHub(stopped=False))
         blocked = client.post("/api/commands/maint/forget-library",
                               json={"library": TARGET_LIB, "confirmTitle": TARGET_TITLE}, headers=AUTH)
         assert blocked.status_code == 409 and blocked.json()["code"] == "conflict"
+
+        # 5. Once window switched away (replication suspended), forget-library succeeds even in app launcher.
+        monkeypatch.setattr(provider_owner, "current_hub", lambda: StubHub(stopped=True))
+        unblocked = client.post("/api/commands/maint/forget-library",
+                                json={"library": TARGET_LIB, "confirmTitle": TARGET_TITLE}, headers=AUTH)
+        assert unblocked.status_code == 200, unblocked.text
+
+        # 6. Headless launcher (`cli`) disconnects idle headless Drive connection before deleting.
+        _add_target(api)
+        with sqlite3.connect(api.path) as db:
+            row = json.loads(db.execute("SELECT payload FROM canonical_profiles WHERE identity=?", (tgt_id_key,)).fetchone()[0])
+            row["remote"] = {"kind": "drive", "folderId": "drive-fld"}
+            db.execute("UPDATE canonical_profiles SET payload=? WHERE identity=?", (canonical_json(row), tgt_id_key))
+            db.commit()
+        disconnected = []
+
+        class StubHeadless:
+            def has_library(self, lib_id):
+                return lib_id == TARGET_LIB
+
+            def disconnect(self):
+                disconnected.append(TARGET_LIB)
+
+        monkeypatch.setattr(instance, "launcher", lambda: "cli")
+        monkeypatch.setattr(provider_owner, "current_hub", lambda: StubHub(stopped=False))
+        monkeypatch.setattr("sidecar.routes.commands.headless.for_hub", lambda _hub: StubHeadless())
+        ok_headless = client.post("/api/commands/maint/forget-library",
+                                  json={"library": TARGET_LIB, "confirmTitle": TARGET_TITLE}, headers=AUTH)
+        assert ok_headless.status_code == 200, ok_headless.text
+        assert disconnected == [TARGET_LIB]

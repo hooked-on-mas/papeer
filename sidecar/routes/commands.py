@@ -491,15 +491,16 @@ def maint_forget_library(body: MaintForgetRequest, authorization: str | None = H
                     hint="ウィンドウで別のライブラリを開くか、アプリを閉じてからもう一度実行してください。",
                 )
         else:
-            headless_drive = headless.for_hub(provider_owner.hub())
-            if headless_drive.has_library(library_id):
-                if any(job.kind in (JobKind.SYNC, JobKind.COPY) for job in running_jobs):
-                    raise CommandError(
-                        "conflict",
-                        "別の同期または複製ジョブが実行中のため外せません。",
-                        hint="ジョブが終わってから、もう一度実行してください。",
-                    )
-                headless_drive.disconnect()
+            if hub is not None:
+                headless_drive = headless.for_hub(hub)
+                if headless_drive.has_library(library_id):
+                    if any(job.kind in (JobKind.SYNC, JobKind.COPY) for job in running_jobs):
+                        raise CommandError(
+                            "conflict",
+                            "別の同期または複製ジョブが実行中のため外せません。",
+                            hint="ジョブが終わってから、もう一度実行してください。",
+                        )
+                    headless_drive.disconnect()
 
     with commands_host.maintenance_db(authorization, write=True) as db:
         if db is None:
