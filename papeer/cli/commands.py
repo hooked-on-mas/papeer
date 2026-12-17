@@ -23,6 +23,7 @@ from papeer.cli.connect import EXIT_NO_SIDECAR, Connector
 from papeer.cli.guide import GUIDE
 from papeer.cli.jobs import EXIT_INTERRUPTED, JobInfo, run_job
 from papeer.cli.output import Output, page_ranges, table
+from papeer.infra.fileio import atomic_write_bytes
 
 COMMANDS = "/api/commands/"
 # One request does a whole command (a folder of PDFs, a search through every PDF): no short limit.
@@ -224,7 +225,7 @@ def _export_images(directory: Path, images: list[dict[str, Any]]) -> None:
             if data is None:
                 continue  # Not on this PC: the sidecar said so in the warnings.
             path = directory.absolute() / (image["resourceId"] + IMAGE_EXTENSIONS.get(image.get("mediaType") or "", ".bin"))
-            path.write_bytes(base64.b64decode(data))
+            atomic_write_bytes(path, base64.b64decode(data))
             image["file"] = str(path)
     except OSError as error:
         raise CliError(f"画像を書き出せません: {directory}（{error.strerror or error}）", code="usage") from None
