@@ -238,6 +238,42 @@ def test_copy_library_unions_multi_head_source_preferring_pc_head_and_surviving_
     assert peer_note_ver != REVISION  # Unused local variable sanity check only.
 
 
+def test_copy_library_pc_head_beats_pull_only_peer_head_even_with_smaller_uuid(env):
+    """Regression: after `sync --pull-only`, peer batches arrive with upload=='accepted', importedBy==[].
+    PC-owned heads (pending or already synced) must still outrank `--pull-only` heads regardless of UUID order.
+    """
+    src_repo, tgt_repo = _open_repos(env)
+    base_heads, base_states = src_repo.read_current([SOURCE_LIB])[SOURCE_LIB]
+    base_version = base_heads[0]
+    base_items = {it["id"]: it for it in base_states[0]["items"]}
+
+    # Deliberately give peer batch a lexicographically smaller UUID ('0000...') than PC batch ('ffff...').
+    peer_batch_id = "00000001-0000-4000-8000-000000000001"
+    pc_batch_id = "ffffff01-0000-4000-8000-000000000001"
+
+    src_repo.commit_built(SOURCE_LIB, lambda _c: {
+        "kind": "library", "id": pc_batch_id, "libraryId": SOURCE_LIB, "targetId": SOURCE_LIB,
+        "parents": [base_version],
+        "changes": [{"type": "put-item", "item": {**base_items[PDF], "title": "PC Winner"}}],
+    })
+    src_repo.commit_built(SOURCE_LIB, lambda _c: {
+        "kind": "library", "id": peer_batch_id, "libraryId": SOURCE_LIB, "targetId": SOURCE_LIB,
+        "parents": [base_version],
+        "changes": [{"type": "put-item", "item": {**base_items[PDF], "title": "Pulled iPad"}}],
+    })
+    with sqlite3.connect(env["storage"]) as db:
+        scope_ns = canonical_json([env["src_scope"]["accountId"], SOURCE_LIB, env["src_scope"]["epoch"]])
+        # Simulate `--pull-only` receipt on peer branch: upload='accepted', importedBy=[]
+        row = db.execute("SELECT receipt FROM edit_batches WHERE scope=? AND id=?", (scope_ns, peer_batch_id)).fetchone()
+        rec = {**json.loads(row[0]), "upload": "accepted", "importedBy": []}
+        db.execute("UPDATE edit_batches SET receipt=? WHERE scope=? AND id=?", (canonical_json(rec), scope_ns, peer_batch_id))
+        db.commit()
+
+    result = copy_cmd.copy_library(src_repo, tgt_repo)
+    assert result["verified"] is True
+    assert Catalog.load(tgt_repo).items[PDF]["title"] == "PC Winner"
+
+
 def test_copy_library_refuses_conflicts_same_library_and_mismatches_before_writing(env):
     src_repo, tgt_repo = _open_repos(env)
 
@@ -292,6 +328,36 @@ def test_copy_library_refuses_conflicts_same_library_and_mismatches_before_writi
     with pytest.raises(CommandError) as exc:
         copy_cmd.plan_copy(src_repo, tgt_repo)
     assert exc.value.code == "conflict-unresolved"
+
+    # 6. Item present in target only in an active deletion -> conflict (`deleted-in-target`), not skipped.
+    tgt_heads, _ = tgt_repo.read_current([TARGET_LIB])[TARGET_LIB]
+    tgt_res_id = uid("66660009")
+    tgt_repo.commit_built(TARGET_LIB, lambda _c: {
+        "kind": "resolution", "id": tgt_res_id, "libraryId": TARGET_LIB, "targetId": TARGET_LIB,
+        "parents": sorted(tgt_heads),
+        "snapshot": {"kind": "library", "id": TARGET_LIB, "version": tgt_res_id,
+                     "items": [], "folders": [], "links": [], "deletions": []},
+    })
+    src_summary = Catalog.load(src_repo).items[SUMMARY]
+    src_summary_snap = src_repo.read_current([SUMMARY])[SUMMARY][1][0]
+    tgt_repo.publish_built(lambda c: {
+        "libraryBatch": {"kind": "library", "id": str(uuid4()), "libraryId": TARGET_LIB, "targetId": TARGET_LIB,
+                         "parents": c(TARGET_LIB)[0],
+                         "changes": [{"type": "put-item", "item": {**src_summary, "ownerId": None}}]},
+        "content": src_summary_snap,
+    })
+    tgt_repo.commit_built(TARGET_LIB, lambda c: {
+        "kind": "library", "id": str(uuid4()), "libraryId": TARGET_LIB, "targetId": TARGET_LIB,
+        "parents": c(TARGET_LIB)[0],
+        "changes": [{"type": "put-deletion", "deletion": {
+            "id": uid("12121288"), "itemIds": [SUMMARY], "active": True,
+            "observed": [{"targetId": SUMMARY, "heads": [src_summary_snap["version"]]}],
+        }}],
+    })
+    with pytest.raises(CommandError) as exc:
+        copy_cmd.plan_copy(src_repo, tgt_repo)
+    assert exc.value.code == "conflict"
+    assert any(m["id"] == SUMMARY and m["reason"] == "deleted-in-target" for m in exc.value.details["mismatches"])
 
 
 def test_copy_library_cancel_is_resumable_and_route_runs_background_job(env):

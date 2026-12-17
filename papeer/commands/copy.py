@@ -28,11 +28,20 @@ def _report(progress: Callable[[str], None] | None, label: str, done: int, total
         progress(f"{label} ({done}/{total})")
 
 
-def _is_pc_head(head: str, receipts_by_id: dict[str, dict[str, Any]], root_version: str) -> bool:
+def _head_rank(head: str, receipts_by_id: dict[str, dict[str, Any]], root_version: str) -> int:
+    """Rank PC-owned heads ahead of peer-imported heads (including `--pull-only` arrivals).
+
+    - 0: unsent PC-local commits (`upload == "pending"`).
+    - 1: initial root snapshot.
+    - 2: uploaded/acknowledged batches (`importedBy` non-empty).
+    - 3: pulled unacknowledged batches (`upload == "accepted"` with empty `importedBy`, e.g. `sync --pull-only`).
+    """
     receipt = receipts_by_id.get(head)
     if receipt is None:
-        return head == root_version
-    return not receipt.get("importedBy")
+        return 1 if head == root_version else 3
+    if receipt.get("upload") == "pending":
+        return 0
+    return 2 if receipt.get("importedBy") else 3
 
 
 def _rank_source_heads(source_repo: Any, source_id: str) -> list[tuple[str, dict[str, Any]]]:
@@ -44,7 +53,7 @@ def _rank_source_heads(source_repo: Any, source_id: str) -> list[tuple[str, dict
     receipts_by_id = {r["id"]: r for r in view["receipts"]}
     root_version = view["checkpoint"]["root"]["version"]
     pairs = list(zip(heads, states, strict=True))
-    pairs.sort(key=lambda pair: (0 if _is_pc_head(pair[0], receipts_by_id, root_version) else 1, pair[0]))
+    pairs.sort(key=lambda pair: (_head_rank(pair[0], receipts_by_id, root_version), pair[0]))
     return pairs
 
 
@@ -258,10 +267,11 @@ def _compare_target_and_resources(
         existing = target_items.get(iid)
         content = planned_contents.get(iid)
         tgt_content_entry = target_contents.get(iid)
+        if iid in target_deleted:
+            mismatches.append({"kind": "item", "id": iid, "title": item["title"], "reason": "deleted-in-target"})
+            continue
         if existing is None:
-            if iid in target_deleted:
-                mismatches.append({"kind": "item", "id": iid, "title": item["title"], "reason": "deleted-in-target"})
-            elif tgt_content_entry is not None:
+            if tgt_content_entry is not None:
                 mismatches.append({"kind": "item", "id": iid, "title": item["title"], "reason": "content-already-exists"})
             else:
                 missing_items.append(item)
@@ -518,6 +528,7 @@ def _verify_copy(target_repo: Any, plan: dict[str, Any]) -> None:
 
     target_folders = {f["id"]: f for f in target_state["folders"]}
     target_items = {it["id"]: it for it in target_state["items"]}
+    target_deleted = _active_deleted_ids(target_state)
     target_links = {f"{lk['pdfId']}:{lk['noteId']}": lk for lk in target_state["links"]}
 
     errors: list[dict[str, Any]] = []
@@ -531,7 +542,7 @@ def _verify_copy(target_repo: Any, plan: dict[str, Any]) -> None:
 
     for item in plan["planned_items"]:
         iid = item["id"]
-        if target_items.get(iid) != item:
+        if iid in target_deleted or target_items.get(iid) != item:
             errors.append({"kind": "item", "id": iid, "reason": "catalog-mismatch"})
             continue
         if item["kind"] != "attachment":
