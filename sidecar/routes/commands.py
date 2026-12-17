@@ -13,13 +13,15 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict
 
 from papeer import __version__
-from papeer.commands import ai_results, library_ops, maintenance, markdown, publications, reading, search
+from papeer.commands import ai_results, copy, library_ops, maintenance, markdown, publications, reading, search
 from papeer.commands.catalog import Catalog
 from papeer.commands.errors import CommandError
 from papeer.infra import paths
 from sidecar import deps
 from sidecar.host import commands_host
 from sidecar.lifecycle import instance
+from sidecar.lifecycle.job_types import JobKind
+from sidecar.lifecycle.jobs import ConcurrencyConflict
 from sidecar.provider import headless, sync_jobs
 from sidecar.routes import provider_owner
 from sidecar.errors import log
@@ -148,6 +150,11 @@ class SyncRequest(InLibrary):
 class MaintGcRequest(Request):
     dryRun: bool = False
     minAgeSeconds: float = maintenance.DEFAULT_GC_MIN_AGE
+
+
+class MaintCopyRequest(Request):
+    source: str
+    target: str
 
 
 def answer(data: Any, warnings: Iterable[str] = (), sync: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -401,3 +408,42 @@ def maint_gc(body: MaintGcRequest, authorization: str | None = Header(default=No
         else:
             data = maintenance.gc(db, dry_run=body.dryRun, min_age_seconds=body.minAgeSeconds)
     return answer(data)
+
+
+@router.post("/maint/copy-library")
+def maint_copy_library(body: MaintCopyRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """Validate source and target libraries and start a background copy job."""
+    hub, connect = _drive_access()
+    with commands_host.reading(authorization, body.source) as (source_row, source_repo):
+        with commands_host.writing(authorization, body.target, hub=hub, connect=connect) as (target_row, target_repo):
+            copy.plan_copy(source_repo, target_repo)
+
+    source_id, target_id = source_row["id"], target_row["id"]
+    source_ref = {"id": source_id, "title": source_row["title"]}
+    target_ref = {"id": target_id, "title": target_row["title"]}
+
+    def action(cancel, progress) -> dict[str, Any]:
+        with commands_host.reading(authorization, source_id) as (_, src_repo):
+            with commands_host.writing(authorization, target_id, hub=hub, connect=connect) as (_, tgt_repo):
+                result = copy.copy_library(src_repo, tgt_repo, cancel=cancel, progress=progress)
+                pending = len(tgt_repo.pending_records()) if target_row["storage"] == "google-drive" else 0
+        if pending and connect is not None:
+            try:
+                replication = headless.for_hub(provider_owner.hub()).replication(target_id)
+                if replication is not None:
+                    sync_jobs.start(replication, target_id, send=True, timeout=sync_jobs.BACKGROUND_TIMEOUT)
+            except Exception as error:  # noqa: BLE001 - copy succeeded; background upload did not start
+                log.warning("送信ジョブを始められませんでした: %s", type(error).__name__)
+        return {**result, "source": source_ref, "target": target_ref, "pending": pending}
+
+    try:
+        job = deps.job_manager.submit_job(JobKind.COPY, action, paper_id=f"copy:{target_id}")
+    except ConcurrencyConflict as error:
+        raise CommandError("conflict", error.message, hint="実行中の複製ジョブが終わるまでお待ちください。") from None
+
+    return answer({
+        "jobId": job.job_id,
+        "source": source_ref,
+        "target": target_ref,
+        "storage": target_row["storage"],
+    })

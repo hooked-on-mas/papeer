@@ -8954,6 +8954,97 @@
         ],
         "title": "CommitRequest"
       },
+      "CopyCounts": {
+        "properties": {
+          "folders": {
+            "type": "integer",
+            "title": "Folders"
+          },
+          "items": {
+            "type": "integer",
+            "title": "Items"
+          },
+          "links": {
+            "type": "integer",
+            "title": "Links"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "items",
+          "links"
+        ],
+        "title": "CopyCounts"
+      },
+      "CopyLibraryRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CopyLibraryRef"
+      },
+      "CopyResult": {
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/CopyLibraryRef"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CopyLibraryRef"
+          },
+          "folders": {
+            "type": "integer",
+            "title": "Folders"
+          },
+          "items": {
+            "type": "integer",
+            "title": "Items"
+          },
+          "links": {
+            "type": "integer",
+            "title": "Links"
+          },
+          "copied": {
+            "$ref": "#/components/schemas/CopyCounts"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/CopyCounts"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "folders",
+          "items",
+          "links",
+          "copied",
+          "skipped",
+          "verified"
+        ],
+        "title": "CopyResult",
+        "description": "maint copy-library: counts of planned, copied and skipped records and remaining Drive uploads."
+      },
       "Create": {
         "properties": {
           "requestId": {
@@ -9305,6 +9396,9 @@
                 "$ref": "#/components/schemas/SyncResult"
               },
               {
+                "$ref": "#/components/schemas/CopyResult"
+              },
+              {
                 "type": "string"
               },
               {
@@ -9348,7 +9442,8 @@
           "translate",
           "article",
           "check",
-          "sync"
+          "sync",
+          "copy"
         ],
         "title": "JobKind",
         "description": "The kinds of background jobs; the names are what the frontend receives."

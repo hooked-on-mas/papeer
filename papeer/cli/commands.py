@@ -80,10 +80,10 @@ class Context:
         self.out.emit(answer["data"], text, sync=sync, warnings=notes)
         return code
 
-    def _send(self, library: str, sync: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
+    def _send(self, library: str, sync: dict[str, Any], timeout: float = SYNC_TIMEOUT) -> tuple[dict[str, Any], list[str], int]:
         """--sync after a write: (the new sync state, notes, exit code). The write is saved whatever happens here."""
         try:
-            outcome = sync_library(self, library, SYNC_TIMEOUT, pull_only=False)
+            outcome = sync_library(self, library, timeout, pull_only=False)
         except CliError as error:
             if error.exit_code == EXIT_INTERRUPTED:
                 raise
@@ -762,3 +762,57 @@ def cmd_maint_gc(ctx: Context) -> int:
         return "\n".join(lines)
 
     return ctx.done(answer, text)
+
+
+def cmd_maint_copy_library(ctx: Context) -> int:
+    args = ctx.args
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        raise CliError("--timeout には 0 より大きい有限の秒数を指定してください。", code="usage")
+
+    started: list[dict[str, Any]] = []
+
+    def submit(session: Session) -> str:
+        data = session.post(
+            COMMANDS + "maint/copy-library",
+            {"source": args.source, "target": args.target},
+            timeout=COMMAND_TIMEOUT,
+            idempotent=True,
+        )["data"]
+        started.append(data)
+        return str(data["jobId"])
+
+    job = run_job(ctx.session(), submit, out=ctx.out, reconnects=0 if args.no_resume else 2)
+    if not job.succeeded:
+        cancelled = job.status == "cancelled"
+        raise CliError(
+            job.error or ("ライブラリの複製が中止されました。" if cancelled else "ライブラリの複製に失敗しました。"),
+            code="internal",
+            details={"jobId": job.job_id},
+        )
+
+    data = dict(job.result or {})
+    storage = started[-1]["storage"] if started else "local"
+    pending = int(data.get("pending", 0))
+    sync: dict[str, Any] = (
+        {"state": "pending" if pending else "uploaded", "pending": pending}
+        if storage == "google-drive"
+        else {"state": "none", "pending": 0}
+    )
+    warnings: list[str] = []
+    code = 0
+    if args.sync and storage == "google-drive":
+        sync, warnings, code = ctx._send(data["target"]["id"], sync, timeout=args.timeout)
+
+    def text() -> str:
+        copied, skipped = data["copied"], data["skipped"]
+        return "\n".join([
+            f"複製元: {data['source']['title']} ({data['source']['id']})",
+            f"複製先: {data['target']['title']} ({data['target']['id']})",
+            f"件数: フォルダー {data['folders']} / 資料 {data['items']} / リンク {data['links']}",
+            f"今回複製: フォルダー {copied['folders']} / 資料 {copied['items']} / リンク {copied['links']} "
+            f"（スキップ: {skipped['folders']}/{skipped['items']}/{skipped['links']}）",
+            f"検証: {'正常' if data.get('verified') else '未確認'}",
+        ])
+
+    ctx.out.emit(data, text, sync=sync, warnings=warnings)
+    return code

@@ -20,6 +20,7 @@ class JobKind(StrEnum):
     ARTICLE = "article"
     CHECK = "check"
     SYNC = "sync"
+    COPY = "copy"
 
 
 JobStatus = Literal["running", "succeeded", "failed", "cancelled"]
@@ -87,6 +88,30 @@ class SyncResult(BaseModel):
     stopped: bool
 
 
+class CopyLibraryRef(BaseModel):
+    id: str
+    title: str
+
+
+class CopyCounts(BaseModel):
+    folders: int
+    items: int
+    links: int
+
+
+class CopyResult(BaseModel):
+    """maint copy-library: counts of planned, copied and skipped records and remaining Drive uploads."""
+    source: CopyLibraryRef
+    target: CopyLibraryRef
+    folders: int
+    items: int
+    links: int
+    copied: CopyCounts
+    skipped: CopyCounts
+    verified: bool
+    pending: int = 0
+
+
 # check: the connection's answer as one line of text.
 CheckResult = str
 
@@ -95,11 +120,12 @@ RESULT_TYPES: dict[JobKind, Any] = {
     JobKind.ARTICLE: ArticleResult,
     JobKind.CHECK: CheckResult,
     JobKind.SYNC: SyncResult,
+    JobKind.COPY: CopyResult,
 }
 
 # Which one belongs to which kind is RESULT_TYPES (and the frontend's JobResults); the union is only
 # the schema's answer to "what can a result be".
-JobResult = Union[TranslateResult, ArticleResult, SyncResult, CheckResult]
+JobResult = Union[TranslateResult, ArticleResult, SyncResult, CopyResult, CheckResult]
 
 _RESULT_ADAPTERS = {kind: TypeAdapter(result_type) for kind, result_type in RESULT_TYPES.items()}
 

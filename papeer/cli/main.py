@@ -257,6 +257,12 @@ def build_parser() -> argparse.ArgumentParser:
     dry_run(child)
     child.add_argument("--min-age-seconds", type=float, metavar="SEC", default=86400.0,
                        help="この秒数より古いファイルだけを消します（既定 86400 = 1日）")
+    child = command(maint, "copy-library", commands.cmd_maint_copy_library,
+                    "ライブラリの現在の内容を別のライブラリへ複製します", writes=True)
+    child.add_argument("--from", dest="source", required=True, metavar="LIBRARY", help="複製元のライブラリ（ID・先頭一致・題名）")
+    child.add_argument("--to", dest="target", required=True, metavar="LIBRARY", help="複製先のライブラリ（ID・題名）")
+    child.add_argument("--timeout", type=float, metavar="SEC", default=commands.SYNC_TIMEOUT,
+                       help=f"--sync のときに待つ最長の秒数（既定 {commands.SYNC_TIMEOUT:g}）")
     return parser
 
 

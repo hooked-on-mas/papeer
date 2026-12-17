@@ -685,6 +685,43 @@ def test_maint_verify_and_gc_cli_commands():
     assert run(["maint", "gc", "--min-age-seconds", "-1"], transport)[0] == 2
 
 
+def test_maint_copy_library_cli_command(quick):
+    copy_result = {
+        "source": {"id": "a", "title": "旧ライブラリ"},
+        "target": {"id": "b", "title": "新ライブラリ"},
+        "folders": 2, "items": 5, "links": 1,
+        "copied": {"folders": 2, "items": 5, "links": 1},
+        "skipped": {"folders": 0, "items": 0, "links": 0},
+        "verified": True,
+        "pending": 4,
+    }
+    transport = FakeTransport({
+        ("POST", "/api/commands/maint/copy-library"): answer({
+            "jobId": "copy1",
+            "source": {"id": "a", "title": "旧ライブラリ"},
+            "target": {"id": "b", "title": "新ライブラリ"},
+            "storage": "google-drive",
+        }),
+        ("GET", "/api/jobs/copy1"): Seq([
+            job_state("running", "資料を複製しています (1/8)", 1, 8, kind="copy"),
+            job_state("succeeded", result=copy_result, kind="copy"),
+        ]),
+        ("POST", "/api/commands/sync"): answer({"id": "b", "title": "新ライブラリ", "jobId": "sync1", "joined": False}),
+        ("GET", "/api/jobs/sync1"): job_state("succeeded", result={
+            "library": "b", "passes": 1, "read": 0, "applied": 0, "uploaded": 4, "pending": 0,
+            "more": False, "complete": True, "timedOut": False, "stopped": False,
+        }),
+    })
+    code, stdout, _ = run(["--json", "maint", "copy-library", "--from", "旧ライブラリ", "--to", "新ライブラリ", "--sync"], transport)
+    assert code == 0
+    payload = envelope(stdout)
+    assert payload["data"] == copy_result
+    assert payload["sync"] == {"state": "uploaded", "pending": 0}
+    assert transport.bodies("POST", "/api/commands/maint/copy-library") == [{"source": "旧ライブラリ", "target": "新ライブラリ"}]
+    assert transport.bodies("POST", "/api/commands/sync") == [{"library": "b", "timeout": 600.0, "pullOnly": False}]
+    assert run(["maint", "copy-library", "--from", "a", "--to", "b", "--timeout", "0"], transport)[0] == 2
+
+
 def test_the_sidecars_errors_become_the_codes_and_exit_codes_of_the_contract():
     cases = [
         (fail(409, "x", "translation-would-lose", hint="--replace を付けてください", details={"lostPages": 1}), 5, "translation-would-lose"),

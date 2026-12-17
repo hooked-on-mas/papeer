@@ -1669,6 +1669,45 @@ export interface components {
             batch: components["schemas"]["SharedEditBatch"];
             history?: components["schemas"]["SharedHistoryRecord"] | null;
         };
+        /** CopyCounts */
+        CopyCounts: {
+            /** Folders */
+            folders: number;
+            /** Items */
+            items: number;
+            /** Links */
+            links: number;
+        };
+        /** CopyLibraryRef */
+        CopyLibraryRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * CopyResult
+         * @description maint copy-library: counts of planned, copied and skipped records and remaining Drive uploads.
+         */
+        CopyResult: {
+            source: components["schemas"]["CopyLibraryRef"];
+            target: components["schemas"]["CopyLibraryRef"];
+            /** Folders */
+            folders: number;
+            /** Items */
+            items: number;
+            /** Links */
+            links: number;
+            copied: components["schemas"]["CopyCounts"];
+            skipped: components["schemas"]["CopyCounts"];
+            /** Verified */
+            verified: boolean;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending?: number;
+        };
         /** Create */
         Create: {
             /** Requestid */
@@ -1793,7 +1832,7 @@ export interface components {
              */
             cancelled: boolean;
             /** Result */
-            result: components["schemas"]["TranslateResult"] | components["schemas"]["ArticleResult"] | components["schemas"]["SyncResult"] | string | null;
+            result: components["schemas"]["TranslateResult"] | components["schemas"]["ArticleResult"] | components["schemas"]["SyncResult"] | components["schemas"]["CopyResult"] | string | null;
             /** Error */
             error: string | null;
         };
@@ -1802,7 +1841,7 @@ export interface components {
          * @description The kinds of background jobs; the names are what the frontend receives.
          * @enum {string}
          */
-        JobKind: "translate" | "article" | "check" | "sync";
+        JobKind: "translate" | "article" | "check" | "sync" | "copy";
         /**
          * JobStarted
          * @description The answer of a route that starts a job: follow it with GET /api/jobs/{job_id}.
