@@ -404,6 +404,11 @@ class NativeProviderHub:
         if not row or row[0] != lease or row[1] != operation: raise AuthorityError('provider-replication-invalid')
         return row[2]
 
+    def has_open_replication(self, scope) -> bool:
+        """True when any open replication belongs to `scope` (local check, no network)."""
+        with self._lock:
+            return not self._closed and any(row[2].scope == scope for row in self._replications.values())
+
     def live_admission(self, scope):
         """Borrow the window's open replication of `scope`: (lease id, admission id, replication), else None.
 

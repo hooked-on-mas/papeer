@@ -12,11 +12,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import json
 from typing import Any
 
 from papeer.commands import libraries
 from papeer.commands.errors import CommandError
 from papeer.infra import paths
+from papeer.infra.fileio import atomic_write_json
 from papeer.store.bootstrap.canonical_local_grant_sqlite import discover_local_grant
 from papeer.store.repository import SqliteEditRepository
 from sidecar import deps
@@ -87,6 +89,44 @@ def list_libraries(authorization: str | None) -> list[dict[str, Any]]:
     """[{id, title, storage: "local" | "google-drive", default}]."""
     with _lease(authorization) as lease:
         return _libraries(authorization, lease)
+
+
+def resolve_library(authorization: str | None, selector: str | None,
+                    *, prefix: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """(chosen library row, all library rows) matching `selector`."""
+    with _lease(authorization) as lease:
+        all_rows = _libraries(authorization, lease)
+        return libraries.choose(all_rows, selector, prefix=prefix), all_rows
+
+
+def library_scope(authorization: str | None, library_id: str) -> dict[str, Any]:
+    """Read-only active dataset scope for `library_id`."""
+    with _lease(authorization) as lease:
+        assert lease is not None
+        try:
+            _, scope = authority.admit_read_only(authorization, lease, library_id)
+            return scope
+        except AuthorityError as error:
+            if str(error) == "unauthorized":
+                raise
+            raise _unavailable(error) from None
+
+
+def clear_default_library(library_id: str, title: str, remaining_titles: set[str]) -> bool:
+    """Clear `cli.defaultLibrary` in device/settings.json when it names the forgotten library."""
+    path = paths.device_directory() / SETTINGS_FILE
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not isinstance(data.get("cli"), dict):
+        return False
+    current = data["cli"].get("defaultLibrary")
+    if current != library_id and (current != title or title in remaining_titles):
+        return False
+    del data["cli"]["defaultLibrary"]
+    atomic_write_json(path, data)
+    return True
 
 
 def _unavailable(error: AuthorityError) -> CommandError:

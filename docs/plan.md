@@ -135,7 +135,7 @@ R05、R11、R18（アプリ内移行）、R21、R22、R26。
 - [x] Stage 3c: ヘッドレスの Drive と大きなライブラリの同期
 - [x] Stage 4a: 保存形式
 - [x] Stage 4b: 保存場所と移行ツール
-- [ ] Stage 4c: 切り替え用の道具とリハーサル
+- [ ] Stage 4c: 切り替え用の道具とリハーサル（`maint copy-library`・`maint forget-library` は実装済み、§5.2 リハーサルは承認待ち）
 - [ ] Stage 5: 切り替え（実データ）
 
 ## 4. 実機確認のやり方

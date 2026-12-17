@@ -20,6 +20,9 @@
 
 ## 記録
 
+### 2026-12-17
+- 構成の整理 Stage 4c（切り替え用の道具、設計書 §4.8・§5.3。画面の見た目は変更なし）：`maint copy-library --from A --to B [--sync] [--timeout]`（`JobKind.COPY`、PC/他端末の複数版一覧の和集合、個別資料の競合停止、`papeer://citation` 書き換え、中断再開、複製後検証）と `maint forget-library`（題名一致・実行中ジョブ・ウィンドウ／ヘッドレス接続の停止確認と `cli.defaultLibrary` 掃除）を追加。残りは実データ複製後の §5.2 リハーサル（承認待ち）。
+
 ### 2026-12-15
 - 構成の整理 Stage 4b（保存場所と移行ツール、設計書 §3.1・§5.1。画面の見た目は変更なし）：`PAPEER_HOME` を単一ルート（`library/`・`device/`・`ai-work/`・`cache/`・`logs/`）に統一し、本番既定を `PapeerData`（ソース実行時は `PapeerDev`）へ変更して `PAPEER_DATA_DIR`・`storage-location.json`・`edit_storage_root` の導出を削除。`settings.json`（`cli.defaultLibrary` 保持）と `prompts/` を `device/` へ統合し、本番既定が空で旧データがある起動を `migration-required` で止めるガードと `tools/migrate_storage_2026.py`（WAL/旧 sidecar 確認・重複排除書き出し・全目標スナップショット照合）を追加。
 - 構成の整理 Stage 4a（保存形式。起動の案内文のみ微修正）：PDF・画像・添付の中身を DB から外し、`resources/<先頭2文字>/<sha256>` のファイルに保存する形へ移行（`papeer/store/resource_files.py`）。`edit_resource_bytes` を廃止、`canonical_provider_resource_bytes` は `sha256` のみに、DB は `PRAGMA user_version = 2` を必須にして旧形式を拒否。CLI の AI 作業用原文は `ai-cache` へハードリンク。保守用の `maint verify`・`maint gc` を追加。Stage 3c 後半のレビュー指摘（複数 Drive ライブラリでの接続維持、同期ジョブのモード別管理と完了間際競合、失敗時の同期状態表示）も修正。

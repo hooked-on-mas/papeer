@@ -87,6 +87,15 @@ class HeadlessDrive:
         with self._lock:
             return self._replications.get(library_id)
 
+    def has_library(self, library_id: str) -> bool:
+        with self._lock:
+            return library_id in self._replications
+
+    def disconnect(self) -> None:
+        """Suspend all headless replications and release the headless connection lease."""
+        with self._lock:
+            self._forget()
+
     def _live(self, scope: dict[str, Any]) -> tuple[str, str, Any] | None:
         """The open replication of `scope`. A stale connection (the login changed meanwhile, or Google answered
         401) is forgotten and counts as none, so the caller connects afresh; any other failure (offline, ...)

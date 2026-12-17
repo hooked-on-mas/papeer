@@ -816,3 +816,23 @@ def cmd_maint_copy_library(ctx: Context) -> int:
 
     ctx.out.emit(data, text, sync=sync, warnings=warnings)
     return code
+
+
+def cmd_maint_forget_library(ctx: Context) -> int:
+    args = ctx.args
+    answer = ctx.call(
+        "maint/forget-library",
+        {"library": args.target_library, "confirmTitle": args.confirm_title},
+        library=False,
+        idempotent=False,
+    )
+    data = answer["data"]
+
+    def text() -> str:
+        return "\n".join([
+            f"ライブラリの登録を外しました: 「{data['title']}」({data['id']})",
+            f"種別: {_label(data['storage'])} / 削除スコープ {data['deletedScopes']} 件 / 削除行 {data['deletedRows']} 件",
+            "不要になった資料ファイルは `papeer-cli maint gc` で削除できます。",
+        ])
+
+    return ctx.done(answer, text)

@@ -157,6 +157,11 @@ class MaintCopyRequest(Request):
     target: str
 
 
+class MaintForgetRequest(Request):
+    library: str
+    confirmTitle: str
+
+
 def answer(data: Any, warnings: Iterable[str] = (), sync: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"data": data, "sync": sync or {"state": "none", "pending": 0}, "warnings": list(dict.fromkeys(warnings))}
 
@@ -447,3 +452,60 @@ def maint_copy_library(body: MaintCopyRequest, authorization: str | None = Heade
         "target": target_ref,
         "storage": target_row["storage"],
     })
+
+
+@router.post("/maint/forget-library")
+def maint_forget_library(body: MaintForgetRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """Remove a library's local metadata and edit scopes from the DB after verifying the title."""
+    chosen, all_rows = commands_host.resolve_library(authorization, body.library, prefix=False)
+    library_id = chosen["id"]
+    if body.confirmTitle != chosen["title"]:
+        raise CommandError(
+            "conflict",
+            f"題名が一致しません（登録されている題名: 「{chosen['title']}」）。",
+            hint=f"--confirm-title \"{chosen['title']}\" を指定してください。",
+            details={"id": library_id, "title": chosen["title"]},
+        )
+
+    active_keys = {
+        sync_jobs.paper_id(library_id, send=True),
+        sync_jobs.paper_id(library_id, send=False),
+        f"copy:{library_id}",
+    }
+    running_jobs = [job for job in deps.job_manager.get_jobs() if job.running]
+    if any(job.paper_id in active_keys for job in running_jobs):
+        raise CommandError(
+            "conflict",
+            f"「{chosen['title']}」の同期または複製が実行中のため外せません。",
+            hint="処理が終わるか中止してから、もう一度実行してください。",
+        )
+
+    if chosen["storage"] == "google-drive":
+        scope = commands_host.library_scope(authorization, library_id)
+        hub = provider_owner.current_hub()
+        if instance.launcher() != "cli":
+            if hub is not None and hub.has_open_replication(scope):
+                raise CommandError(
+                    "conflict",
+                    "このライブラリはウィンドウで開いているため外せません。",
+                    hint="ウィンドウで別のライブラリを開くか、アプリを閉じてからもう一度実行してください。",
+                )
+        else:
+            headless_drive = headless.for_hub(provider_owner.hub())
+            if headless_drive.has_library(library_id):
+                if any(job.kind in (JobKind.SYNC, JobKind.COPY) for job in running_jobs):
+                    raise CommandError(
+                        "conflict",
+                        "別の同期または複製ジョブが実行中のため外せません。",
+                        hint="ジョブが終わってから、もう一度実行してください。",
+                    )
+                headless_drive.disconnect()
+
+    with commands_host.maintenance_db(authorization, write=True) as db:
+        if db is None:
+            raise CommandError("not-found", f"ライブラリが見つかりません: {body.library}")
+        data = maintenance.forget_library(db, library_id, confirm_title=body.confirmTitle)
+
+    remaining_titles = {row["title"] for row in all_rows if row["id"] != library_id}
+    commands_host.clear_default_library(library_id, chosen["title"], remaining_titles)
+    return answer(data)

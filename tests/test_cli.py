@@ -685,7 +685,7 @@ def test_maint_verify_and_gc_cli_commands():
     assert run(["maint", "gc", "--min-age-seconds", "-1"], transport)[0] == 2
 
 
-def test_maint_copy_library_cli_command(quick):
+def test_maint_copy_library_and_forget_library_cli_commands(quick):
     copy_result = {
         "source": {"id": "a", "title": "旧ライブラリ"},
         "target": {"id": "b", "title": "新ライブラリ"},
@@ -720,6 +720,16 @@ def test_maint_copy_library_cli_command(quick):
     assert transport.bodies("POST", "/api/commands/maint/copy-library") == [{"source": "旧ライブラリ", "target": "新ライブラリ"}]
     assert transport.bodies("POST", "/api/commands/sync") == [{"library": "b", "timeout": 600.0, "pullOnly": False}]
     assert run(["maint", "copy-library", "--from", "a", "--to", "b", "--timeout", "0"], transport)[0] == 2
+
+    forget_data = {"id": "a", "title": "旧ライブラリ", "storage": "google-drive", "deletedScopes": 1, "deletedRows": 12}
+    forget_transport = FakeTransport({("POST", "/api/commands/maint/forget-library"): answer(forget_data)})
+    code, stdout, _ = run(["maint", "forget-library", "a", "--confirm-title", "旧ライブラリ"], forget_transport)
+    assert code == 0 and "旧ライブラリ" in stdout and "maint gc" in stdout
+    assert forget_transport.bodies("POST", "/api/commands/maint/forget-library") == [
+        {"library": "a", "confirmTitle": "旧ライブラリ"}
+    ]
+    bad_forget = FakeTransport({("POST", "/api/commands/maint/forget-library"): fail(409, "題名が一致しません", "conflict")})
+    assert run(["maint", "forget-library", "a", "--confirm-title", "違う"], bad_forget)[0] == 5
 
 
 def test_the_sidecars_errors_become_the_codes_and_exit_codes_of_the_contract():

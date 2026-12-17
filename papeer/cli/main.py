@@ -263,6 +263,10 @@ def build_parser() -> argparse.ArgumentParser:
     child.add_argument("--to", dest="target", required=True, metavar="LIBRARY", help="複製先のライブラリ（ID・題名）")
     child.add_argument("--timeout", type=float, metavar="SEC", default=commands.SYNC_TIMEOUT,
                        help=f"--sync のときに待つ最長の秒数（既定 {commands.SYNC_TIMEOUT:g}）")
+    child = command(maint, "forget-library", commands.cmd_maint_forget_library,
+                    "指定したライブラリの記録だけをこの PC のデータベースから外します（資料ファイルは maint gc で消します）")
+    child.add_argument("target_library", metavar="LIBRARY", help="登録を外すライブラリの ID か題名")
+    child.add_argument("--confirm-title", required=True, metavar="TITLE", help="誤削除を防ぐため、ライブラリの題名をそのまま指定します")
     return parser
 
 
