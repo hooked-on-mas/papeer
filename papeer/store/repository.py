@@ -354,17 +354,7 @@ class SqliteEditRepository:
                                "batches": [edit["batch"] for edit in target_edits]})
             if graph.view["rejected"]:
                 reject(next(iter(graph.view["rejected"].values())))
-            for edit in target_edits:
-                if "publication" in edit:
-                    parent = graph.states.get(edit["batch"]["parents"][0])
-                    item = publication_item(edit["publication"])
-                    if parent and (parent["kind"] != "library" or any(value["id"] == item["id"] for value in parent["items"])):
-                        reject("publication-item-exists")
-            resource_cache, root_cache = {}, {}
-            for snapshot in graph.states.values():
-                self._assert_bindings(db, snapshot, resource_cache, root_cache)
-                if snapshot["version"] in [root["version"], *graph.view["heads"]]:
-                    self._project(db, snapshot)
+            self._check_versions(db, graph, target_edits, root, {}, {})
             self._prune_projections(db, root["id"], {root["version"], *graph.view["heads"]})
         for edit in edits.values():
             self._put(db, edit)
@@ -412,6 +402,27 @@ class SqliteEditRepository:
     def _resource(self, db, resource_id):
         row = db.execute("SELECT payload FROM edit_resources WHERE scope=? AND id=?", (self.namespace, resource_id)).fetchone()
         return self._stored_resource(resource_id,row[0]) if row else None
+
+    def _check_versions(self, db, graph, edits, root, resource_cache, root_cache):
+        """Check every version of one target in one pass, and save the root's and the heads' projections.
+
+        Also refuses a publication whose parent already has the item. The versions come in the order they
+        were applied, so each is built from a cached parent: looking parents up in the order of the edits
+        rebuilt the list from the start for almost every item (minutes for a few hundred items).
+        """
+        published = {}  # parent version -> ids of the items published on it
+        for edit in edits:
+            if "publication" in edit:
+                published.setdefault(edit["batch"]["parents"][0], []).append(publication_item(edit["publication"])["id"])
+        kept = {root["version"], *graph.view["heads"]}
+        for version in graph.states:
+            snapshot = graph.states[version]
+            for item_id in published.get(version, ()):
+                if snapshot["kind"] != "library" or any(value["id"] == item_id for value in snapshot["items"]):
+                    reject("publication-item-exists")
+            self._assert_bindings(db, snapshot, resource_cache, root_cache)
+            if version in kept:
+                self._project(db, snapshot)
 
     def _assert_bindings(self, db, snapshot, resource_cache=None, root_cache=None):
         def get_resource(resource_id):
@@ -813,16 +824,8 @@ class SqliteEditRepository:
                 for batch_id, reason in graph.view["rejected"].items():
                     if batch_id not in existing_ids:
                         reject(reason)
-                for edit in ids.values():
-                    if "publication" in edit and edit["batch"]["targetId"] == target:
-                        parent = graph.states.get(edit["batch"]["parents"][0])
-                        item = publication_item(edit["publication"])
-                        if parent and (parent["kind"] != "library" or any(value["id"] == item["id"] for value in parent["items"])):
-                            reject("publication-item-exists")
-                for snapshot in graph.states.values():
-                    self._assert_bindings(db, snapshot, resource_cache, root_cache)
-                    if snapshot["version"] in [root["version"], *graph.view["heads"]]:
-                        self._project(db, snapshot)
+                self._check_versions(db, graph, [edit for edit in ids.values() if edit["batch"]["targetId"] == target],
+                                     root, resource_cache, root_cache)
                 self._prune_projections(db, target, {root["version"], *graph.view["heads"]})
             for batch_id, edit in ids.items():
                 if original.get(batch_id) is not edit:

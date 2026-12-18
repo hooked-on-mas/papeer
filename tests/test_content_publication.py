@@ -4,11 +4,13 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import random
 import sqlite3
 
 import pytest
 
 from native_core_test_authority import core_repository
+from papeer.store import model
 from papeer.store.edits.resources import publication_item, assert_resource_bindings, assert_resource_metadata, inspected_resource
 from _native_owner_api import owner_api
 
@@ -201,3 +203,29 @@ def test_child_edit_arrives_before_creation_and_survives_restart_without_an_expo
     restarted.receive_publications([publication])
     assert restarted.read(edit["targetId"])["heads"] == [edit["id"]]
     assert restarted.read(scope["libraryId"])["heads"] == [publication["libraryBatch"]["id"]]
+
+
+def test_receiving_many_publications_applies_each_version_a_bounded_number_of_times(setup, monkeypatch):
+    # A rerun of an interrupted upload reads the PC's own files back: looking each publication's parent up
+    # out of order rebuilt the list from the start every time, and a few hundred items never finished.
+    repository, _, scope = setup
+    records, parent = [], FIXTURE["library"]["version"]
+    for number in range(60):
+        publication = deepcopy(FIXTURE["publications"][2]["value"])
+        item_id, batch_id, version = (f"00000000-0000-0000-{kind}-{number:012d}" for kind in ("0001", "0002", "0003"))
+        publication["content"].update(id=item_id, version=version)
+        publication["libraryBatch"].update(id=batch_id, parents=[parent])
+        publication["libraryBatch"]["changes"][0]["item"].update(id=item_id, position=number)
+        records.append(publication)
+        parent = batch_id
+    applied = []
+    original = model._apply_batch
+    monkeypatch.setattr(model, "_apply_batch", lambda snapshot, batch: applied.append(None) or original(snapshot, batch))
+    repository.receive_publications(random.Random(1).sample(records, len(records)))  # an order unlike the chain
+    assert len(applied) <= 3 * len(records)
+    assert repository.read(scope["libraryId"])["heads"] == [parent]
+
+    duplicate = deepcopy(records[0])
+    duplicate["libraryBatch"].update(id="00000000-0000-0000-0004-000000000000", parents=[parent])
+    with pytest.raises(ValueError, match="publication-item-reused|publication-item-exists"):
+        repository.receive_publications([duplicate])
