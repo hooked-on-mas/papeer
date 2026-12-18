@@ -111,6 +111,17 @@ def test_a_pdf_drive_relabelled_as_pdf_is_uploaded_and_received(context):
     assert cold_storage.download_resource(metadata) == {'metadata': metadata, 'bytes': data}
 
 
+def test_a_version_drive_raises_during_the_transfer_is_the_same_file(context):
+    host, owner, _plan, admit, _put, http = context; admit(); storage = host.edit_storage(owner)
+    data = b'late-metadata'
+    metadata = {'id': str(uuid.uuid4()), 'mediaType': 'application/octet-stream', 'byteLength': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+    http['version_race'] = 'edits'
+    storage.save_resource(metadata, data, 'late-blob', 'late-resource-envelope')
+    cold_storage = host.edit_storage(owner)
+    assert cold_storage.pull()['resources'] == [metadata]
+    assert cold_storage.download_resource(metadata) == {'metadata': metadata, 'bytes': data}
+
+
 def test_scope_version_envelope_and_credential_lifetime_rejections(context):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     batch, peer = str(uuid.uuid4()), str(uuid.uuid4()); value = {'kind': 'import-receipt', 'batchId': batch, 'peerId': peer}
@@ -119,7 +130,10 @@ def test_scope_version_envelope_and_credential_lifetime_rejections(context):
     with pytest.raises(ValueError, match='scope'): storage.read_json('receipt')
     put('receipt', {**value, 'extra': True})
     with pytest.raises(ValueError, match='envelope'): storage.read_json('receipt')
-    put('receipt', value); http['version_race'] = True
+    put('receipt', value); http['version_race'] = 'edits'
+    assert storage.read_json('receipt') == value  # Drive raises `version` on its own after an upload.
+    http['version_race'] = False; put('receipt', value)
+    http['files']['receipt']['metadata']['sha256Checksum'] = '0' * 64
     with pytest.raises(ValueError, match='changed'): storage.read_json('receipt')
     host.disconnect_and_wait(); before = len(http['requests'])
     with pytest.raises((AuthorityError, ValueError), match='auth-changed|not-connected|operation-invalid'): storage.pull()

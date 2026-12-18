@@ -114,7 +114,9 @@ def http(monkeypatch):
             raise HTTPError(request.full_url, 404, 'synthetic missing', {}, None)
         file = state['files'][file_id]
         if query.get('alt') == ['media']:
-            if state['version_race']:
+            # 'edits': only the files just written, not the library's long-standing descriptor.
+            race = state['version_race']
+            if race and (race != 'edits' or file['metadata'].get('properties', {}).get('papeer', '').startswith('edits')):
                 file['metadata']['version'] = '9007199254740994'
             return Response(file['bytes'])
         return Response(json.dumps(file['metadata']).encode())

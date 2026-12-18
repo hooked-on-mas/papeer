@@ -68,6 +68,16 @@ def _envelope(value, scope):
     return value
 
 
+def _same_file(before, after, data):
+    """Whether two headers around a download of `data` are of the same file. Drive raises `version` and fills
+    in `sha256Checksum` some time after an upload; nothing else may differ, and a checksum must be the data's."""
+    late = ('version', 'sha256Checksum')
+    checksum = hashlib.sha256(data).hexdigest()
+    return ({key: value for key, value in before.items() if key not in late}
+            == {key: value for key, value in after.items() if key not in late}
+            and all(header.get('sha256Checksum') in (None, checksum) for header in (before, after)))
+
+
 class _ProviderDriveStorage(DriveEditStorage):
     """Constructed only by the fixed host. Inherits the existing namespace query.
 
@@ -176,7 +186,7 @@ class _ProviderDriveStorage(DriveEditStorage):
             raise ValueError('drive-envelope-size')
         raw = self._host._transport.bytes(file_id, MAX_JSON_BYTES)
         after = self._header(file_id, 'edits-v1')
-        if before != after or len(raw) != int(before['size']): raise ValueError('immutable-drive-file-changed')
+        if not _same_file(before, after, raw) or len(raw) != int(before['size']): raise ValueError('immutable-drive-file-changed')
         value = _envelope(_json(raw), self._scope)
         if before['properties'].get('editKind', value['kind']) != value['kind']: raise ValueError('invalid-edit-envelope')
         digest = hashlib.sha256(canonical_json(value).encode('utf8')).hexdigest()
@@ -224,7 +234,7 @@ class _ProviderDriveStorage(DriveEditStorage):
                 raise ValueError('resource-scope-or-version')
             raw = self._host._transport.resource_bytes(blob_id, metadata['byteLength'])
             after = self._header(blob_id, 'edits-resource-v1')
-            if before != after or len(raw) != metadata['byteLength'] or hashlib.sha256(raw).hexdigest() != metadata['sha256']:
+            if not _same_file(before, after, raw) or len(raw) != metadata['byteLength'] or hashlib.sha256(raw).hexdigest() != metadata['sha256']:
                 raise ValueError('resource-hash')
             return raw
 
@@ -251,7 +261,8 @@ class _ProviderDriveStorage(DriveEditStorage):
         keys = ['name', 'parents', 'properties'] + (['mimeType'] if media_type == 'application/json' else [])
         if any(header.get(key) != expected[key] for key in keys): raise ValueError('drive-immutable-metadata')
         actual = self._host._transport.resource_bytes(actual_id, len(data))
-        if header != self._header(actual_id, props['papeer']) or actual != data: raise ValueError('drive-immutable-changed')
+        if not _same_file(header, self._header(actual_id, props['papeer']), data) or actual != data:
+            raise ValueError('drive-immutable-changed')
         return actual_id
 
     def upload_json(self, edit_id, value, provider_file_id=None):
