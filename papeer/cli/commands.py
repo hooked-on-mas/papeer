@@ -443,7 +443,7 @@ def cmd_translate(ctx: Context) -> int:
     notes: list[str] = []
     if prepared["action"] == "none":
         result = {"id": prepared["id"], "translatedPages": prepared["translatedPages"], "registered": False}
-        ctx.out.emit(result, f"訳文はすでにあります（{prepared['translatedPages']} ページ）。--replace で翻訳し直せます。")
+        ctx.out.emit(result, f"訳文はすでにあります（{prepared['translatedPages']} ページ）。AI に訳し直させるには、別の --model と --replace を付けます。")
         return 0
     if prepared["action"] == "generate":
         body = {"pages": prepared["pages"], "model": args.model, "effort": args.effort}

@@ -81,7 +81,7 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 
 ## 翻訳と要約
 
-- `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。
+- `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。訳した段落は保存されていて、同じモデルなら `--replace` を付けても AI を呼ばずにそれを使います。訳し直させるには `--replace` と一緒に別の `--model` を指定します（`--effort` だけを変えても訳し直しません）。
 - 30 ページ以上の PDF の要約は、`--pages` か `--full` が要ります（なければ終了コード 2）。`--pages` の番号は文書の位置です。
 - 時間がかかるときは `--no-wait` でジョブ ID を受け取り、`job wait ID` で待ち（失敗なら終了コード 7）、そのあと**同じ `translate`／`summarize` をもう一度**実行してください。できあがった結果を AI を呼ばずに登録します。やり直しても安全です。
 - 今の訳文のページに書き込みがある、または今は訳文のあるページが新しい訳で訳文を失う場合は、登録せず終了コード 5（`translation-would-lose`。`details` に `lostPages` と `annotations`）。置き換えてよいときだけ `--replace` を付けて、同じコマンドをもう一度実行してください（直後なら、アプリの「元に戻す」で戻せます）。
