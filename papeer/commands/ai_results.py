@@ -125,6 +125,8 @@ def prepare_source(repository, ai_work_dir: Path, document_id: str, *, kind: str
     {id, sha256, action: "none" | "register" | "generate", pages, translatedPages, noteId}. "none": the library
     has it; "register": the job's result only needs registering; "generate": start the job first. `pages` given
     counts the document's pages; the returned `pages` counts the PDF's, as the job takes them (None: all).
+    `replace` asks for a summary anew, whatever the library or the AI work holds; for a translation the AI
+    work's result is still registered when the library does not have it.
     """
     if kind not in KINDS:
         raise CommandError("usage", f"種類は {' / '.join(KINDS)} のどれかです。")
@@ -139,8 +141,8 @@ def prepare_source(repository, ai_work_dir: Path, document_id: str, *, kind: str
     translated = translated_pages(document)
     result = {"id": item["id"], "sha256": sha256, "action": "none", "pages": None,
               "translatedPages": len(translated), "noteId": catalog.summary_id(item["id"])}
-    done = (result["noteId"] is not None if kind == "summary"
-            else not replace and all(page["id"] in translated for page in originals))
+    done = not replace and (result["noteId"] is not None if kind == "summary"
+                            else all(page["id"] in translated for page in originals))
     if done:
         return result
 
@@ -157,7 +159,7 @@ def prepare_source(repository, ai_work_dir: Path, document_id: str, *, kind: str
     if pages is not None or (kind == "translate" and len(numbers) < paper.page_count()):
         result["pages"] = page_ranges(numbers)
     if kind == "summary":
-        result["action"] = "register" if status["summary"] else "generate"
+        result["action"] = "register" if status["summary"] and not replace else "generate"
         return result
     made = status["translation"]
     covered = set(made["translated_pages"]) if made else set()
@@ -217,11 +219,15 @@ def register_translation(repository, ai_work_dir: Path, document_id: str, *, rep
     return result
 
 
-def save_summary(repository, ai_work_dir: Path, document_id: str) -> dict[str, Any]:
-    """Keep the job's article as the PDF's summary note: {id, noteId, status: "created" | "exists"}."""
+def save_summary(repository, ai_work_dir: Path, document_id: str, *, replace: bool = False) -> dict[str, Any]:
+    """Keep the job's article as the PDF's summary note: {id, noteId, status: "created" | "exists"}.
+
+    `replace`: also when the PDF has a summary of another article. The new note becomes the summary (the
+    newest one, as when the window makes another); the earlier note is kept.
+    """
     catalog, item = _pdf(repository, document_id)
     existing = catalog.summary_id(item["id"])
-    if existing:
+    if existing and not replace:
         return {"id": item["id"], "noteId": existing, "status": "exists"}
     document = _document(repository, item)
     resource_id, sha256 = _source(item, document)
@@ -229,6 +235,9 @@ def save_summary(repository, ai_work_dir: Path, document_id: str) -> dict[str, A
     if not paper.files.article_md.is_file():
         raise CommandError("not-found", f"「{item['title']}」の要約の結果がありません。", hint="summarize を実行してください。")
     data = paper.files.article_md.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if existing and catalog.items[existing]["metadata"].get("papeer.summaryArticle") == digest:
+        return {"id": item["id"], "noteId": existing, "status": "exists"}  # Saved already.
     article = data.decode("utf-8")
     images = {}
     for name in summary_image_names(article):
@@ -244,8 +253,8 @@ def save_summary(repository, ai_work_dir: Path, document_id: str) -> dict[str, A
 
     content = rewrite_summary(article, paper_key=paper.paper_id, images=images, citation=citation)
     created = publish_note(repository, title="要約", content=content, owner_id=item["id"],
-                           metadata={"papeer.summary": "v1", "papeer.summaryArticle": hashlib.sha256(data).hexdigest()},
-                           skip=lambda latest: latest.summary_id(item["id"]) is not None)
+                           metadata={"papeer.summary": "v1", "papeer.summaryArticle": digest},
+                           skip=lambda latest: latest.summary_id(item["id"]) != existing)
     if created is None:  # Saved meanwhile (the window, or another command).
         return {"id": item["id"], "noteId": Catalog.load(repository).summary_id(item["id"]), "status": "exists"}
     return {"id": item["id"], "noteId": created["id"], "status": "created"}

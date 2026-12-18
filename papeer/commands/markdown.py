@@ -175,8 +175,15 @@ def _batch(repository, note_id: str, version: str, content: str) -> dict:
             "parents": [version], "content": content, "imageResources": image_references(content)}
 
 
-def edit(repository, note_id: str, content: str, *, expect_version: str, base_dir: Path | None = None) -> dict[str, str]:
-    """Replace a note's text if it is still at `expect_version` (from note show): {id, version}."""
+def edit(repository, note_id: str, content: str, *, expect_version: str, base_dir: Path | None = None,
+         allow_empty: bool = False) -> dict[str, str]:
+    """Replace a note's text if it is still at `expect_version` (from note show): {id, version}.
+
+    Blank text is refused unless `allow_empty`: it is what a failed earlier stage of a pipe sends.
+    """
+    if not allow_empty and not clean_text(content).strip():
+        raise CommandError("usage", "本文が空です。ノートは変えていません。",
+                           hint="本文を消してよければ --allow-empty を付けてください。")
     note = _note(repository, note_id)
 
     def expected(current) -> dict:

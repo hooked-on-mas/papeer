@@ -98,11 +98,15 @@ def _brief(item: dict) -> dict[str, str]:
 
 
 def rename(repository, target_id: str, title: str) -> dict[str, str]:
-    """An item or a folder, by its full id: {id, title}."""
+    """An item by its full id, or a folder by full id or path: {id, title}."""
     title = checked_title(title)
 
     def make(catalog: Catalog, state: dict, _current):
-        found = match_id(target_id, [*catalog.items, *catalog.folders], what="資料かフォルダー", prefix=False)
+        path = target_id.strip().strip("/")
+        if any(catalog.folder_path(key) == path for key in catalog.folders):
+            found = _folder_id(catalog, path)
+        else:
+            found = match_id(target_id, [*catalog.items, *catalog.folders], what="資料かフォルダー", prefix=False)
         kind = "item" if found in catalog.items else "folder"
         record = (catalog.items if kind == "item" else catalog.folders)[found]
         changes = [] if record["title"] == title else [{"type": f"put-{kind}", kind: {**deepcopy(record), "title": title}}]

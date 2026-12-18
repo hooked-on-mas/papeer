@@ -93,6 +93,15 @@ def test_note_create_edit_and_append_with_images(api, tmp_path):
     assert stale["details"]["currentVersions"] == [edited["version"]]
     same = data(api, "note/edit", id=created["id"], expectVersion=edited["version"], content="書き直し")
     assert same == edited
+    for blank in ("", " \r\n\t\n", "\ufeff"):  # What a failed earlier stage of a pipe sends.
+        refused(api, "note/edit", 400, "usage", id=created["id"], expectVersion=edited["version"], content=blank)
+    empty = tmp_path / "empty.md"
+    empty.write_bytes(b"")
+    refused(api, "note/edit", 400, "usage", id=created["id"], expectVersion=edited["version"], file=str(empty))
+    assert data(api, "note/show", id=created["id"])["version"] == edited["version"]
+    cleared = data(api, "note/edit", id=created["id"], expectVersion=edited["version"], content="", allowEmpty=True)
+    assert data(api, "note/show", id=created["id"])["content"] == ""
+    edited = data(api, "note/edit", id=created["id"], expectVersion=cleared["version"], content="書き直し")
 
     appended = data(api, "note/append", id=created["id"], content="![図][f]\n\n[f]: images/fig.png",
                     baseDir=str(tmp_path))
@@ -145,6 +154,10 @@ def test_rename_and_move(api):
     assert data(api, "rename", id=PDF, title=" 新しい題名 ") == {"id": PDF, "title": "新しい題名"}
     assert data(api, "rename", id=ML, title="機械学習")["title"] == "機械学習"
     assert data(api, "show", id=PDF)["title"] == "新しい題名"
+    # A folder by its path, as the folder commands take it.
+    assert data(api, "rename", id="機械学習/Transformers", title="TF") == {"id": TRANSFORMERS, "title": "TF"}
+    assert data(api, "rename", id="/機械学習/TF/", title="Transformers")["id"] == TRANSFORMERS
+    refused(api, "rename", 404, "not-found", id="ない/フォルダー", title="x")
     refused(api, "rename", 400, "usage", id=PDF, title="  ")
     refused(api, "rename", 404, "not-found", id=DELETED, title="x")
     refused(api, "rename", 400, "usage", id=TEMPLATE, title="読書メモ")  # A rule of the list itself.

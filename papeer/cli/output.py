@@ -73,6 +73,16 @@ def _brief(details: Mapping[str, Any], limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+def _ascii_json() -> bool:
+    """Whether a JSON document is written with \\u escapes only. Windows programs (PowerShell) decode what we
+    write with the console's output code page: unless that is UTF-8 (65001), or there is no console (0),
+    anything else than ASCII would arrive garbled, and then the document may not even parse."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetConsoleOutputCP() not in (0, 65001)
+
+
 class Output:
     def __init__(self, stdout: IO[str] | None = None, stderr: IO[str] | None = None, stdin: IO[str] | None = None, *,
                  json_mode: bool = False, quiet: bool = False, progress_tty: bool | None = None) -> None:
@@ -139,7 +149,7 @@ class Output:
         self.stdout.flush()
 
     def _document(self, value: Any) -> None:
-        self.stdout.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+        self.stdout.write(json.dumps(value, ensure_ascii=_ascii_json(), indent=2) + "\n")
         self.stdout.flush()
 
     # --- Notes, warnings, errors (stderr) ---

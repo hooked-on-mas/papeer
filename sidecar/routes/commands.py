@@ -92,6 +92,7 @@ class NoteCreateRequest(NoteInput):
 class NoteEditRequest(NoteInput):
     id: str
     expectVersion: str
+    allowEmpty: bool = False
 
 
 class NoteAppendRequest(NoteInput):
@@ -139,6 +140,10 @@ class PrepareSourceRequest(ItemRequest):
 
 
 class RegisterTranslationRequest(ItemRequest):
+    replace: bool = False
+
+
+class SaveSummaryRequest(ItemRequest):
     replace: bool = False
 
 
@@ -297,7 +302,7 @@ def note_create(body: NoteCreateRequest, authorization: str | None = Header(defa
 def note_edit(body: NoteEditRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     text, base_dir = markdown.note_input(body.file, body.content, body.baseDir)
     return _write(authorization, body.library, lambda repository: markdown.edit(
-        repository, body.id, text, expect_version=body.expectVersion, base_dir=base_dir))
+        repository, body.id, text, expect_version=body.expectVersion, base_dir=base_dir, allow_empty=body.allowEmpty))
 
 
 @router.post("/note/append")
@@ -372,9 +377,9 @@ def register_translation(body: RegisterTranslationRequest,
 
 
 @router.post("/ai/save-summary")
-def save_summary(body: ItemRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+def save_summary(body: SaveSummaryRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _write(authorization, body.library, lambda repository: ai_results.save_summary(
-        repository, deps.get_ai_work_dir(), body.id))
+        repository, deps.get_ai_work_dir(), body.id, replace=body.replace))
 
 
 # --- sync ---

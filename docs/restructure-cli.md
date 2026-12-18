@@ -148,7 +148,7 @@ sidecar ── /api/commands/* ── papeer/commands（読み出し・組み立
 | `search QUERY` | `--fulltext`、`--kind`、`--limit` | `[{id, kind, title, where: title\|tag\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
 | `add PATH…` | `--folder F`（なければ作る）、`--title T`（1件のとき）、`-r`、`--sync` | `[{path, id, title, status: added\|exists}]` |
 | `translate ID` | `--pages`、`--model`、`--effort`、`--no-wait`、`--replace`、`--sync` | `{id, translatedPages, registered}` |
-| `summarize ID` | `--pages`\|`--full`、`--model`、`--effort`、`--no-wait`、`--sync` | `{id, noteId, status: created\|exists}` |
+| `summarize ID` | `--pages`\|`--full`、`--model`、`--effort`、`--no-wait`、`--replace`、`--sync` | `{id, noteId, status: created\|exists}` |
 | `note create` | `--title`、`--owner ID`、`--folder F`、`--file F`\|`--stdin`、`--sync` | `{id, version}` |
 | `note edit ID` | `--expect-version V`（必須）、`--file`\|`--stdin`、`--sync` | `{id, version}` |
 | `note append ID` | `--file`\|`--stdin`、`--sync` | `{id, version}`（末尾に足す。1トランザクション） |

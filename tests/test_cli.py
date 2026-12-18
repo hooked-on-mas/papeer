@@ -97,6 +97,13 @@ def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
     assert summarized["status"] == "created" and summarized["id"] == paper
     note = summarized["noteId"]
     assert cli.ok("summarize", paper) == {"id": paper, "noteId": note, "status": "exists"}
+    again = cli.run("summarize", paper, "--pages", "1")
+    assert again.data["status"] == "exists" and "--replace" in again.json["warnings"][0]
+    assert cli.run("summarize", paper, "--replace", "--no-wait").error["code"] == "usage"
+    replaced = cli.ok("summarize", paper, "--pages", "1", "--replace")
+    assert replaced["status"] == "created" and replaced["noteId"] != note
+    assert cli.ok("summary", paper)["id"] == replaced["noteId"] and cli.ok("note", "show", note)["id"] == note
+    note = replaced["noteId"]
     assert cli.ok("show", paper)["summaryId"] == note
     assert cli.ok("summary", paper)["id"] == note
 
@@ -110,6 +117,9 @@ def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
     stale = cli.run("note", "edit", created["id"], "--expect-version", created["version"], "--stdin", stdin="x")
     assert stale.code == 5 and stale.error["code"] == "conflict" and "note show" in stale.error["hint"]
     assert edited["version"] in stale.error["details"]["currentVersions"]
+    blank = cli.run("note", "edit", created["id"], "--expect-version", edited["version"], "--stdin", stdin="")
+    assert blank.code == 2 and blank.error["code"] == "usage" and "--allow-empty" in blank.error["hint"]
+    assert cli.ok("note", "show", created["id"])["version"] == edited["version"]
     appended = cli.ok("note", "append", created["id"], "--stdin", stdin="追記です\n")
     assert appended["version"] != edited["version"]
     content = cli.ok("note", "show", created["id"])["content"]
@@ -500,7 +510,7 @@ def test_summarize_saves_the_note_after_the_job(quick):
     })
     code, stdout, _ = run(["--json", "summarize", "P"], transport)
     assert code == 0 and envelope(stdout)["data"] == {"id": "P", "noteId": "N", "status": "created"}
-    assert transport.bodies("POST", "/api/commands/ai/save-summary") == [{"id": "P", "library": None}]
+    assert transport.bodies("POST", "/api/commands/ai/save-summary") == [{"id": "P", "replace": False, "library": None}]
 
 
 # --- sync, --sync, --pull-only ---
@@ -888,6 +898,8 @@ def test_job_commands_do_not_start_a_sidecar(tmp_path, monkeypatch, command):
 
     code, _, stderr = run(command, connector=Connector(Options(), popen=boom))
     assert code == 3 and "Papeer が起動していません。" in stderr
+    # A job is gone with its sidecar: what to do instead.
+    assert ("同じ translate／summarize コマンドをもう一度実行" in stderr) is (command[1] in ("show", "wait"))
 
 
 def test_status_merges_the_sidecars_own_account_of_itself():
@@ -1417,6 +1429,18 @@ def test_a_pipe_is_written_in_utf8_even_when_the_console_code_page_is_not(monkey
     sys.stderr.flush()
     assert out_bytes.getvalue() == "論文①\n".encode("utf-8")
     assert err_bytes.getvalue() == "エラー: 失敗\n".encode("utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the console's code page is Windows'")
+@pytest.mark.parametrize(("code_page", "escaped"), [(932, True), (437, True), (65001, False), (0, False)])
+def test_json_is_ascii_when_the_console_code_page_would_garble_it(monkeypatch, code_page, escaped):
+    import ctypes
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetConsoleOutputCP", lambda: code_page, raising=False)
+    for emit in (lambda out: out.emit({"title": "論文"}), lambda out: out.error("失敗")):
+        stdout = io.StringIO()
+        emit(Output(stdout, io.StringIO(), json_mode=True))
+        assert stdout.getvalue().isascii() is escaped
+        assert ("論文" in str(envelope(stdout.getvalue()))) or ("失敗" in str(envelope(stdout.getvalue())))
 
 
 def test_standard_input_is_read_as_utf8_whatever_the_console_code_page_is():

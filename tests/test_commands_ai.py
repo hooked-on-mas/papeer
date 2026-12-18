@@ -123,3 +123,21 @@ def test_summary_is_saved_once_as_the_papers_note(ai):
     assert data(api, "ai/save-summary", id=paper) == {**saved, "status": "exists"}
     prepared = data(api, "ai/prepare-source", id=paper, kind="summary")
     assert (prepared["action"], prepared["noteId"]) == ("none", saved["noteId"])
+
+
+def test_replace_makes_the_summary_again_and_keeps_the_earlier_note(ai):
+    api, paper = ai
+    assert data(api, "ai/prepare-source", id=paper, kind="summary", pages="1")["action"] == "generate"
+    run_job(api, "summary", pages="1")
+    first = data(api, "ai/save-summary", id=paper)
+    # Without replace nothing is made; with it the AI runs, although a note and a cached article are there.
+    assert data(api, "ai/prepare-source", id=paper, kind="summary", pages="2")["action"] == "none"
+    prepared = data(api, "ai/prepare-source", id=paper, kind="summary", pages="2", replace=True)
+    assert (prepared["action"], prepared["pages"]) == ("generate", "2")
+    assert data(api, "ai/save-summary", id=paper, replace=True) == {**first, "status": "exists"}  # Same article.
+
+    run_job(api, "summary", pages="2")
+    second = data(api, "ai/save-summary", id=paper, replace=True)
+    assert second["status"] == "created" and second["noteId"] != first["noteId"]
+    assert data(api, "summary", id=paper)["id"] == second["noteId"]
+    assert data(api, "note/show", id=first["noteId"])["content"] != data(api, "summary", id=paper)["content"]

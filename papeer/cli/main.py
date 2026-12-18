@@ -171,6 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     item(child, "ノートの ID")
     child.add_argument("--expect-version", metavar="V", required=True, help="note show が返した版")
     note_text(child)
+    child.add_argument("--allow-empty", action="store_true", help="本文が空でも置き換えます（ノートの本文を消します）")
     child = command(note, "append", commands.cmd_note_append, "ノートの末尾に書き足します", writes=True)
     item(child, "ノートの ID")
     note_text(child)
@@ -203,9 +204,11 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--pages", metavar="P", help="対象のページ（30 ページ以上の PDF は --pages か --full が必要）")
     scope.add_argument("--full", action="store_true", help="全ページを対象にします")
     ai_options(child)
+    child.add_argument("--replace", action="store_true",
+                       help="要約を AI に作り直させ、新しい要約ノートにします（前のノートは残ります。--no-wait とは併用不可）")
 
     child = command(sub, "rename", commands.cmd_rename, "資料かフォルダーの名前を変えます", writes=True)
-    item(child, "資料かフォルダーの ID")
+    item(child, "資料の ID、フォルダーは ID かパス")
     child.add_argument("title", metavar="題名")
     child = command(sub, "mv", commands.cmd_move, "資料を別のフォルダーへ移します", writes=True)
     child.add_argument("ids", metavar="ID", nargs="+")

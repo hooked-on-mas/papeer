@@ -20,6 +20,9 @@
 
 ## 記録
 
+### 2026-12-18
+- papeer-cli の評価で出た不具合を修正：コードページが UTF-8 でないと `--json` が文字化け、空の `note edit` で本文が消える、`job wait` の案内なし、要約を作り直す方法がない（`summarize --replace`。前の要約ノートは残る）、`rename` がフォルダーのパスを受けない。
+
 ### 2026-12-17
 - 構成の整理 Stage 4c（切り替え用の道具、設計書 §4.8・§5.3。画面の見た目は変更なし）：`maint copy-library --from A --to B [--sync] [--timeout]`（`JobKind.COPY`、PC/他端末の複数版一覧の和集合、個別資料の競合停止、`papeer://citation` 書き換え、中断再開、複製後検証）と `maint forget-library`（題名一致・実行中ジョブ・ウィンドウ／ヘッドレス接続の停止確認と `cli.defaultLibrary` 掃除）を追加。残りは実データ複製後の §5.2 リハーサル（承認待ち）。
 

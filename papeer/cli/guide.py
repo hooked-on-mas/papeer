@@ -17,11 +17,12 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
   - 成功: `{"ok": true, "data": …, "sync": {"state": "none|pending|uploaded", "pending": 0}, "warnings": []}`
   - 失敗: `{"ok": false, "error": {"code": "…", "message": "…", "hint": "…", "details": {…}}}`（`hint`・`details` は無ければ null）
 - 進捗・警告・案内は標準エラー出力に 1 行ずつ（色なし）です。キーとエラーコードは英語で固定、メッセージは日本語です。`--json` なしの出力は表と素の文字です。
+- `--json` の出力は、Windows のコンソールのコードページが UTF-8 でなければ、日本語を `\uXXXX` の形で書きます（JSON として読めば同じ文字です）。`--json` なしの出力を PowerShell で読むときは、先に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を実行してください。
 - `warnings` と `sync` は読み捨てないでください。`sync.state` が `pending` なら、Google ドライブへの送信待ちが残っています（終了コード 6 は、保存したのに送信が終わらなかったとき）。
 - ID: 資料・フォルダー・ライブラリ・注釈・削除記録はすべて UUID で、出力は常に完全な ID です。入力は完全な ID か、読み出し系（`ls` `show` `text` `annotations` `note show` `summary` `search` と `--library`）だけは 8 文字以上の一意な先頭部分でも構いません。書き込み系は完全な ID（フォルダーはパスでも）。
 - `--library ID|題名`: ライブラリが 1 つならそれ、複数なら設定の既定のライブラリ。決まらないときは終了コード 2（`library-required`）で一覧を返します。
 - ページ番号は、ウィンドウで見える文書の位置（1 から）です。`--pages 1-3,7` のように書きます。
-- 同じ指示をやり直しても安全にしてあります: `add` は同じ中身の PDF を追加せず既存の ID を返し、`translate`・`summarize` はライブラリに結果があれば AI を呼びません。`note edit` は版が合うときだけ書きます。
+- 同じ指示をやり直しても安全にしてあります: `add` は同じ中身の PDF を追加せず既存の ID を返し、`translate`・`summarize` はライブラリに結果があれば AI を呼びません（作り直すには `--replace`）。`note edit` は版が合うときだけ書きます。
 
 | 終了コード | 意味 | エラーコード |
 |---|---|---|
@@ -58,11 +59,11 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
 | `add PATH…` | `--folder F`（なければ作る） `--title T`（1 件のとき） `-r`（フォルダーの中の PDF を全部） | `[{path, id, title, status: added\|exists}]` |
 | `translate ID` | `--pages` `--model` `--effort` `--no-wait` `--replace` | `{id, translatedPages, registered}`（`--no-wait` では `jobId` も） |
-| `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
+| `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` `--replace` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
 | `note create` | `--title T` `--owner ID`（資料の付属ノートに） `--folder F` `--file F` または `--stdin` | `{id, version}` |
-| `note edit ID` | `--expect-version V`（必須） `--file F` または `--stdin` | `{id, version}` |
+| `note edit ID` | `--expect-version V`（必須） `--file F` または `--stdin` `--allow-empty` | `{id, version}` |
 | `note append ID` | `--file F` または `--stdin` | `{id, version}` |
-| `rename ID 題名` | 資料・フォルダー共通 | `{id, title}` |
+| `rename ID 題名` | 資料・フォルダー共通（フォルダーはパスでも） | `{id, title}` |
 | `mv ID… --to FOLDER` | `/` は一番上 | `{moved:[id]}` |
 | `folder create PATH` | `親/子`。なければ順に作る | `{id, path}` |
 | `folder move ID --to PARENT` | `--dry-run` | `{id, path}` |
@@ -75,6 +76,8 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | `setup-path` | `--remove` | |
 | `guide` | | `{guide}`（この文書） |
 
+`add` は、指定のファイルが 1 つでも読めない・壊れているときは何も追加しません。
+
 書き込みのコマンド（`add` `translate` `summarize` `note create` `note edit` `note append` `rename` `mv` `folder create` `folder move` `folder delete` `delete` `restore`）は `--sync` を受け付けます（下の「Google ドライブのライブラリ」）。
 
 ファイルは、CLI がパスを渡して sidecar が直接読みます（同じ PC の同じ利用者）。`--file` は相対パスでも構いません。`--stdin` は UTF-8 の本文を標準入力から読みます（Windows PowerShell 5.1 のパイプは UTF-8 にならないので、`--file` を使ってください）。画像は `![](fig.png)` のようにローカルのファイルを書くと、ライブラリの画像として取り込まれます（`--file` のあるフォルダー、`--stdin` なら今のフォルダーから）。
@@ -82,8 +85,11 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 ## 翻訳と要約
 
 - `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。訳した段落は保存されていて、同じモデルなら `--replace` を付けても AI を呼ばずにそれを使います。訳し直させるには `--replace` と一緒に別の `--model` を指定します（`--effort` だけを変えても訳し直しません）。
+- 要約ノートがある PDF の `summarize` は、`--pages` などを指定しても作り直さず `status: exists` で終わります。別のページや設定で作り直すには `--replace` を付けます。AI を呼んで作り直し、新しい要約ノートを保存して、それがこの PDF の要約になります（前の要約ノートは消さずに残ります。要らなければ `delete`）。`--no-wait` とは一緒に指定できません。
+- 要約ノートを削除した後の `summarize`（`--replace` なし）は、前に作った結果があれば AI を呼ばずにそれを登録し直します（`--pages`・`--full` は使いません）。
 - 30 ページ以上の PDF の要約は、`--pages` か `--full` が要ります（なければ終了コード 2）。`--pages` の番号は文書の位置です。
 - 時間がかかるときは `--no-wait` でジョブ ID を受け取り、`job wait ID` で待ち（失敗なら終了コード 7）、そのあと**同じ `translate`／`summarize` をもう一度**実行してください。できあがった結果を AI を呼ばずに登録します。やり直しても安全です。
+- ウィンドウなしの sidecar はジョブが終わると約 10 秒で終了するので、そのあとの `job wait` は終了コード 3（`no-sidecar`）になります。ジョブはもう終わっているので、同じ `translate`／`summarize` をもう一度実行して結果を反映してください。
 - 今の訳文のページに書き込みがある、または今は訳文のあるページが新しい訳で訳文を失う場合は、登録せず終了コード 5（`translation-would-lose`。`details` に `lostPages` と `annotations`）。置き換えてよいときだけ `--replace` を付けて、同じコマンドをもう一度実行してください（直後なら、アプリの「元に戻す」で戻せます）。
 - 同じ PDF のジョブがすでに動いていると終了コード 5（`details.jobId`）。`job wait` で待ってからやり直します。
 - AI の接続先が使えない（コマンドが見つからない・モデル名がない）と、ジョブを始める前に終了コード 7（`ai-not-configured`）。設定はアプリの設定画面で行います。
@@ -92,6 +98,8 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 ## ノートの編集
 
 - `note show ID` が返す `version` を `note edit --expect-version` に渡します。読んだ後にノートが変わっていれば何も書かず終了コード 5（`details.currentVersions`）。読み直してからやり直してください。
+- 読んだ本文を直して書き戻すときは、`note show ID --json` の `data.content` を使います（`--json` なしの `note show` は題名・ID・版の行も出力します）。
+- 本文が空（空白だけも）の `note edit` は、何も書かず終了コード 2 です。本文を消すときは `--allow-empty` を付けます。
 - ノートに足すだけなら `note append`（末尾に空行を挟んで足します）。ノートの競合がすでにあると終了コード 5（`conflict-unresolved`）。アプリで直してもらってください。
 
 ## 削除と復元

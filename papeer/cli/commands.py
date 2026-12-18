@@ -326,8 +326,8 @@ def cmd_note_create(ctx: Context) -> int:
 
 def cmd_note_edit(ctx: Context) -> int:
     args = ctx.args
-    answer = ctx.call("note/edit", {"id": args.id, "expectVersion": args.expect_version, **_note_input(ctx)},
-                      idempotent=False)
+    body = {"id": args.id, "expectVersion": args.expect_version, "allowEmpty": args.allow_empty, **_note_input(ctx)}
+    answer = ctx.call("note/edit", body, idempotent=False)
     return ctx.done(answer, f"更新しました: {answer['data']['id']}  版 {answer['data']['version']}")
 
 
@@ -464,11 +464,17 @@ def cmd_translate(ctx: Context) -> int:
 
 def cmd_summarize(ctx: Context) -> int:
     args = ctx.args
-    prepared = _prepare(ctx, "summary", pages=args.pages)
+    if args.replace and args.no_wait:
+        # Running the command again after `job wait` would make another summary instead of saving this one.
+        raise CliError("--replace と --no-wait は一緒に指定できません。", code="usage")
+    prepared = _prepare(ctx, "summary", pages=args.pages, replace=args.replace)
     notes: list[str] = []
     if prepared["action"] == "none":
+        ignored = args.pages or args.full or args.model or args.effort
         ctx.out.emit({"id": prepared["id"], "noteId": prepared["noteId"], "status": "exists"},
-                     f"要約はすでにあります（ノート {prepared['noteId']}）。")
+                     f"要約はすでにあります（ノート {prepared['noteId']}）。作り直していません。作り直すには --replace を付けます。",
+                     warnings=["今ある要約ノートは作り直していません（指定は使っていません）。作り直すには --replace を付けてください。"]
+                     if ignored else [])
         return 0
     if prepared["action"] == "generate":
         body = {"pages": prepared["pages"], "full_document": args.full, "model": args.model, "effort": args.effort}
@@ -480,7 +486,7 @@ def cmd_summarize(ctx: Context) -> int:
         _run_ai_job(ctx, prepared["sha256"], "summary", body)
     elif args.pages or args.full or args.model or args.effort:
         notes = ["生成済みの要約を反映しました（ページ・モデルの指定は使っていません）。"]
-    answer = ctx.call("ai/save-summary", {"id": prepared["id"]})
+    answer = ctx.call("ai/save-summary", {"id": prepared["id"], "replace": args.replace})
     data = answer["data"]
     return ctx.done(answer, ("要約を作りました" if data["status"] == "created" else "要約はすでにあります") + f"（ノート {data['noteId']}）。", notes)
 
@@ -639,6 +645,20 @@ def cmd_job_list(ctx: Context) -> int:
     return 0
 
 
+JOB_GONE_HINT = ("ジョブはもう終わっています（実行中のジョブがある間、ウィンドウなしの sidecar は終了しません）。"
+                 "同じ translate／summarize コマンドをもう一度実行すると、結果を反映します。")
+
+
+def _job_session(ctx: Context) -> Session:
+    """The sidecar that may hold a job (none is started for it); without one, what to do instead."""
+    try:
+        return ctx.session(spawn=False)
+    except CliError as error:
+        if error.exit_code == EXIT_NO_SIDECAR and not getattr(ctx.connector, "explicit_url", None):
+            error.hint = JOB_GONE_HINT
+        raise
+
+
 def find_job(session: Session, spec: str) -> dict[str, Any]:
     """The job `spec` names: its ID, or the start of a running job's ID."""
     try:
@@ -648,12 +668,14 @@ def find_job(session: Session, spec: str) -> dict[str, Any]:
             raise
         running = [job for job in session.get("/api/jobs") if str(job.get("job_id", "")).startswith(spec)]
         if len(running) != 1:
-            raise CliError("ジョブが見つかりません: " + spec, code="not-found") from None
+            raise CliError("ジョブが見つかりません: " + spec, code="not-found",
+                           hint="終わったジョブの記録は sidecar が終了すると消えます。"
+                                "同じ translate／summarize コマンドをもう一度実行すると、結果を反映します。") from None
         return running[0]
 
 
 def cmd_job_show(ctx: Context) -> int:
-    job = find_job(ctx.session(spawn=False), ctx.args.job_id)
+    job = find_job(_job_session(ctx), ctx.args.job_id)
     ctx.out.emit(job, job_text(job))
     return 0
 
@@ -661,7 +683,7 @@ def cmd_job_show(ctx: Context) -> int:
 def cmd_job_wait(ctx: Context) -> int:
     """Wait for a job somebody else started (Ctrl+C stops the waiting, never the job); exit 0 when it succeeded.
     For a translation or summary job, run the same translate or summarize command after it to register."""
-    session = ctx.session(spawn=False)
+    session = _job_session(ctx)
     job = find_job(session, ctx.args.job_id)
     if job.get("running"):
         job = run_job(session, lambda _session: str(job["job_id"]), out=ctx.out, reconnects=0,
