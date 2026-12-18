@@ -100,6 +100,17 @@ def test_binary_resumable_chunking_hash_and_cold_retained_ids(context):
     with pytest.raises(ValueError, match='hash'): cold_storage.download_resource(metadata)
 
 
+def test_a_pdf_drive_relabelled_as_pdf_is_uploaded_and_received(context):
+    host, owner, _plan, admit, _put, http = context; admit(); storage = host.edit_storage(owner)
+    data = b'%PDF-1.7 synthetic paper'
+    metadata = {'id': str(uuid.uuid4()), 'mediaType': 'application/octet-stream', 'byteLength': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+    storage.save_resource(metadata, data, 'pdf-blob', 'pdf-resource-envelope')
+    assert http['files']['pdf-blob']['metadata']['mimeType'] == 'application/pdf'
+    cold_storage = host.edit_storage(owner)
+    assert cold_storage.pull()['resources'] == [metadata]
+    assert cold_storage.download_resource(metadata) == {'metadata': metadata, 'bytes': data}
+
+
 def test_scope_version_envelope_and_credential_lifetime_rejections(context):
     host, owner, _plan, admit, put, http = context; admit(); storage = host.edit_storage(owner)
     batch, peer = str(uuid.uuid4()), str(uuid.uuid4()); value = {'kind': 'import-receipt', 'batchId': batch, 'peerId': peer}

@@ -43,6 +43,11 @@ def http(monkeypatch):
                 'properties': {'papeer': 'canonical-provider-v1', 'providerKind': 'descriptor'}, **extra}
     state['metadata'] = metadata
     state['files']['folder'] = {'metadata': metadata('folder', mimeType='application/vnd.google-apps.folder', properties={}), 'bytes': b''}
+    def detected(value, raw):
+        # Real Drive replaces the generic type of an upload by the one it detects in the bytes.
+        if value.get('mimeType') == 'application/octet-stream' and raw.startswith(b'%PDF'):
+            return {**value, 'mimeType': 'application/pdf'}
+        return value
     def open_http(request, timeout):
         url = urlparse(request.full_url)
         assert url.scheme == 'https' and url.hostname == 'www.googleapis.com'
@@ -71,6 +76,7 @@ def http(monkeypatch):
             if len(raw) < session['size']:
                 raise HTTPError(request.full_url, 308, 'synthetic resumable', {'Range': f'bytes=0-{len(raw) - 1}'}, None)
             file_id = value['id']
+            value = detected(value, raw)
             state['files'][file_id] = {'metadata': metadata(file_id, **{key: item for key, item in value.items() if key != 'id'}, size=str(len(raw))), 'bytes': raw}
             state['created'][file_id] = state['created'].get(file_id, 0) + 1
             if file_id in state['lose']:
@@ -94,6 +100,7 @@ def http(monkeypatch):
             file_id = value['id']
             if file_id in state['files']:
                 raise HTTPError(request.full_url, 409, 'synthetic conflict', {}, None)
+            value = detected(value, raw)
             state['files'][file_id] = {'metadata': metadata(file_id, **{key: item for key, item in value.items() if key != 'id'}, size=str(len(raw))), 'bytes': raw}
             state['created'][file_id] = state['created'].get(file_id, 0) + 1
             if file_id in state['lose']:

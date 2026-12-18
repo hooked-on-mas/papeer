@@ -218,8 +218,10 @@ class _ProviderDriveStorage(DriveEditStorage):
         if metadata['byteLength'] > MAX_RESOURCE_BYTES: raise ValueError('drive-resource-budget')
         with self._guard():
             before = self._header(blob_id, 'edits-resource-v1')
-            if (before['properties'].get('sha256') != metadata['sha256'] or str(before.get('size')) != str(metadata['byteLength'])
-                    or before.get('mimeType') != 'application/octet-stream'): raise ValueError('resource-scope-or-version')
+            # Not the mimeType: Drive replaces application/octet-stream by the type it detects (a PDF becomes
+            # application/pdf). The content is what the size and the hash pin down.
+            if before['properties'].get('sha256') != metadata['sha256'] or str(before.get('size')) != str(metadata['byteLength']):
+                raise ValueError('resource-scope-or-version')
             raw = self._host._transport.resource_bytes(blob_id, metadata['byteLength'])
             after = self._header(blob_id, 'edits-resource-v1')
             if before != after or len(raw) != metadata['byteLength'] or hashlib.sha256(raw).hexdigest() != metadata['sha256']:
@@ -245,7 +247,9 @@ class _ProviderDriveStorage(DriveEditStorage):
         except DriveProviderHttpError as error:
             if error.status != 409: raise
         header = self._header(actual_id, props['papeer'])
-        if any(header.get(key) != expected[key] for key in ['name', 'parents', 'mimeType', 'properties']): raise ValueError('drive-immutable-metadata')
+        # A resource's mimeType is whatever Drive detected (see read_resource); a JSON envelope keeps its own.
+        keys = ['name', 'parents', 'properties'] + (['mimeType'] if media_type == 'application/json' else [])
+        if any(header.get(key) != expected[key] for key in keys): raise ValueError('drive-immutable-metadata')
         actual = self._host._transport.resource_bytes(actual_id, len(data))
         if header != self._header(actual_id, props['papeer']) or actual != data: raise ValueError('drive-immutable-changed')
         return actual_id
