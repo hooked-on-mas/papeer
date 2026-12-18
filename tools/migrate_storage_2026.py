@@ -409,22 +409,16 @@ def _export_resources(old_db: sqlite3.Connection, to_library: Path) -> tuple[dic
     dedup_reused = 0
     seen_digests: set[str] = set()
 
-    expected_by_key: dict[tuple[str, str], tuple[str, int]] = {}
-    for scope, res_id, payload in old_db.execute("SELECT scope, id, payload FROM edit_resources"):
-        meta = json.loads(payload)
-        expected_by_key[(scope, res_id)] = (meta["sha256"], int(meta["byteLength"]))
-
-    cur = old_db.execute("SELECT scope, resource_id, payload FROM edit_resource_bytes")
+    cur = old_db.execute("SELECT scope, sha256, payload FROM edit_resource_bytes")
     while True:
         row = cur.fetchone()
         if row is None:
             break
-        scope, resource_id, blob = row
+        scope, sha256, blob = row
         raw = bytes(blob)
         digest = hashlib.sha256(raw).hexdigest()
-        expected = expected_by_key.get((scope, resource_id))
-        if expected is not None and expected != (digest, len(raw)):
-            raise MigrationError(f"リソースの整合性エラー ({scope}, {resource_id}): expected={expected}, got={(digest, len(raw))}")
+        if digest != sha256:
+            raise MigrationError(f"リソースの整合性エラー ({scope}): expected={sha256}, got={digest}")
         outcome = files.write(digest, raw)
         if outcome == "exists":
             dedup_reused += 1

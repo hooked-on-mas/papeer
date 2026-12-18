@@ -41,7 +41,7 @@ def _create_legacy_v1_schema(db: sqlite3.Connection) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS edit_projection_pages (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_publications (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_resources (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
-    db.execute("CREATE TABLE IF NOT EXISTS edit_resource_bytes (scope TEXT NOT NULL,resource_id TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,resource_id))")
+    db.execute("CREATE TABLE IF NOT EXISTS edit_resource_bytes (scope TEXT NOT NULL,sha256 TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,sha256))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_checkpoints (scope TEXT NOT NULL,sha256 TEXT NOT NULL,PRIMARY KEY(scope,sha256))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_intents (scope TEXT NOT NULL,target TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,target))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_datasets (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
@@ -170,7 +170,7 @@ def _seed_library(
     res_meta = {"id": res_id, "sha256": pdf_sha, "mediaType": "application/pdf",
                 "byteLength": len(pdf_bytes), "pdfPages": [{"widthPt": 612, "heightPt": 792}]}
     db.execute("INSERT INTO edit_resources VALUES(?,?,?)", (scope, res_id, canonical_json(res_meta)))
-    db.execute("INSERT INTO edit_resource_bytes VALUES(?,?,?)", (scope, res_id, pdf_bytes))
+    db.execute("INSERT INTO edit_resource_bytes VALUES(?,?,?)", (scope, pdf_sha, pdf_bytes))
     _ = folders_for_cp
     return {"scope": scope, "libraryId": library_id, "docId": doc_id, "noteId": note_id, "sha256": pdf_sha, "resId": res_id}
 
