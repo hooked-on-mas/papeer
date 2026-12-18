@@ -9029,6 +9029,14 @@
             "type": "integer",
             "title": "Pending",
             "default": 0
+          },
+          "pcVersionDocuments": {
+            "items": {
+              "$ref": "#/components/schemas/CopyLibraryRef"
+            },
+            "type": "array",
+            "title": "Pcversiondocuments",
+            "default": []
           }
         },
         "type": "object",

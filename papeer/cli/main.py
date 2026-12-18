@@ -264,6 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "ライブラリの現在の内容を別のライブラリへ複製します", writes=True)
     child.add_argument("--from", dest="source", required=True, metavar="LIBRARY", help="複製元のライブラリ（ID・先頭一致・題名）")
     child.add_argument("--to", dest="target", required=True, metavar="LIBRARY", help="複製先のライブラリ（ID・題名）")
+    child.add_argument("--take-pc-version", action="store_true",
+                       help="複数の版がある資料は PC 側の版を写します（付けなければ一覧を出して止まります。使わなかった版は複製元に残ります）")
     child.add_argument("--timeout", type=float, metavar="SEC", default=commands.SYNC_TIMEOUT,
                        help=f"--sync のときに待つ最長の秒数（既定 {commands.SYNC_TIMEOUT:g}）")
     child = command(maint, "forget-library", commands.cmd_maint_forget_library,

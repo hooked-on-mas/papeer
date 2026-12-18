@@ -160,6 +160,7 @@ class MaintGcRequest(Request):
 class MaintCopyRequest(Request):
     source: str
     target: str
+    takePcVersion: bool = False
 
 
 class MaintForgetRequest(Request):
@@ -426,7 +427,7 @@ def maint_copy_library(body: MaintCopyRequest, authorization: str | None = Heade
     hub, connect = _drive_access()
     with commands_host.reading(authorization, body.source) as (source_row, source_repo):
         with commands_host.writing(authorization, body.target, hub=hub, connect=connect) as (target_row, target_repo):
-            copy.plan_copy(source_repo, target_repo)
+            copy.plan_copy(source_repo, target_repo, take_pc_version=body.takePcVersion)
 
     source_id, target_id = source_row["id"], target_row["id"]
     source_ref = {"id": source_id, "title": source_row["title"]}
@@ -435,7 +436,8 @@ def maint_copy_library(body: MaintCopyRequest, authorization: str | None = Heade
     def action(cancel, progress) -> dict[str, Any]:
         with commands_host.reading(authorization, source_id) as (_, src_repo):
             with commands_host.writing(authorization, target_id, hub=hub, connect=connect) as (_, tgt_repo):
-                result = copy.copy_library(src_repo, tgt_repo, cancel=cancel, progress=progress)
+                result = copy.copy_library(src_repo, tgt_repo, cancel=cancel, progress=progress,
+                                           take_pc_version=body.takePcVersion)
                 pending = len(tgt_repo.pending_records()) if target_row["storage"] == "google-drive" else 0
         if pending and connect is not None:
             try:

@@ -1707,6 +1707,11 @@ export interface components {
              * @default 0
              */
             pending?: number;
+            /**
+             * Pcversiondocuments
+             * @default []
+             */
+            pcVersionDocuments?: components["schemas"]["CopyLibraryRef"][];
         };
         /** Create */
         Create: {

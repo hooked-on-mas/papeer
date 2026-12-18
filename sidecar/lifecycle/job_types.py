@@ -110,6 +110,7 @@ class CopyResult(BaseModel):
     skipped: CopyCounts
     verified: bool
     pending: int = 0
+    pcVersionDocuments: list[CopyLibraryRef] = []  # --take-pc-version: documents that had several versions.
 
 
 # check: the connection's answer as one line of text.

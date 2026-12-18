@@ -797,7 +797,8 @@ def cmd_maint_copy_library(ctx: Context) -> int:
     def submit(session: Session) -> str:
         data = session.post(
             COMMANDS + "maint/copy-library",
-            {"source": args.source, "target": args.target},
+            {"source": args.source, "target": args.target,
+             **({"takePcVersion": True} if args.take_pc_version else {})},
             timeout=COMMAND_TIMEOUT,
             idempotent=True,
         )["data"]
@@ -828,6 +829,7 @@ def cmd_maint_copy_library(ctx: Context) -> int:
 
     def text() -> str:
         copied, skipped = data["copied"], data["skipped"]
+        taken = data.get("pcVersionDocuments") or []
         return "\n".join([
             f"複製元: {data['source']['title']} ({data['source']['id']})",
             f"複製先: {data['target']['title']} ({data['target']['id']})",
@@ -835,6 +837,8 @@ def cmd_maint_copy_library(ctx: Context) -> int:
             f"今回複製: フォルダー {copied['folders']} / 資料 {copied['items']} / リンク {copied['links']} "
             f"（スキップ: {skipped['folders']}/{skipped['items']}/{skipped['links']}）",
             f"検証: {'正常' if data.get('verified') else '未確認'}",
+            *([f"PC 側の版を写した資料: {len(taken)} 件（使わなかった版は複製元に残ります）"] if taken else []),
+            *(f"  - {doc['title']}（{doc['id']}）" for doc in taken),
         ])
 
     ctx.out.emit(data, text, sync=sync, warnings=warnings)

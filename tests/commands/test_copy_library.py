@@ -127,6 +127,7 @@ def test_copy_library_full_fidelity_citation_rewrite_and_no_duplicate_files(env)
         "copied": {"folders": 2, "items": 7, "links": 1},
         "skipped": {"folders": 0, "items": 0, "links": 0},
         "verified": True,
+        "pcVersionDocuments": [],
     }
     assert any("0/" in msg for msg in progress_msgs)
     assert _resources_dir() == before_files  # Plain SHA-256 files reused without duplicating bytes on disk.
@@ -393,3 +394,61 @@ def test_copy_library_cancel_is_resumable_and_route_runs_background_job(env):
     assert job["result"]["skipped"]["folders"] == 2
     assert job["result"]["skipped"]["items"] >= 1
     assert job["result"]["copied"]["items"] + job["result"]["skipped"]["items"] == 7
+
+
+def test_copy_library_take_pc_version_copies_the_pc_head_and_stays_correct_on_rerun(env):
+    src_repo, tgt_repo = _open_repos(env)
+    base_ver = src_repo.read_current([NOTE])[NOTE][0][0]
+    # The pulled iPad branch has the smaller ID, so only the ranking can make the PC branch win.
+    peer_batch, pc_batch = "00000001-0000-4000-8000-000000000002", "ffffff01-0000-4000-8000-000000000002"
+    for batch_id, text in ((peer_batch, "From iPad"), (pc_batch, "From PC")):
+        src_repo.commit_built(NOTE, lambda _c, batch_id=batch_id, text=text: {
+            "kind": "markdown", "id": batch_id, "libraryId": SOURCE_LIB, "targetId": NOTE,
+            "parents": [base_ver], "content": text, "imageResources": [],
+        })
+    with sqlite3.connect(env["storage"]) as db:
+        scope_ns = canonical_json([env["src_scope"]["accountId"], SOURCE_LIB, env["src_scope"]["epoch"]])
+        row = db.execute("SELECT receipt FROM edit_batches WHERE scope=? AND id=?", (scope_ns, peer_batch)).fetchone()
+        receipt = {**json.loads(row[0]), "upload": "accepted", "importedBy": []}
+        db.execute("UPDATE edit_batches SET receipt=? WHERE scope=? AND id=?",
+                   (canonical_json(receipt), scope_ns, peer_batch))
+        db.commit()
+    note_title = Catalog.load(src_repo).items[NOTE]["title"]
+
+    with pytest.raises(CommandError) as exc:
+        copy_cmd.copy_library(src_repo, tgt_repo)
+    assert exc.value.code == "conflict-unresolved"
+    assert note_title in str(exc.value) and NOTE in str(exc.value)
+    assert "--take-pc-version" in exc.value.hint and "バックアップ" in exc.value.hint
+    assert Catalog.load(tgt_repo).items == {}
+
+    # Stop in the middle, then finish through the route (the job's result keeps the list).
+    cancel = threading.Event()
+    calls = [0]
+
+    def on_progress(_msg: str) -> None:
+        calls[0] += 1
+        if calls[0] >= 3:
+            cancel.set()
+
+    with pytest.raises(Cancelled):
+        copy_cmd.copy_library(src_repo, tgt_repo, cancel=cancel, progress=on_progress, take_pc_version=True)
+    client: TestClient = env["client"]
+    start = client.post("/api/commands/maint/copy-library",
+                        json={"source": DEFAULT_TITLE, "target": TARGET_TITLE, "takePcVersion": True}, headers=AUTH)
+    assert start.status_code == 200, start.text
+    job_url = f"/api/jobs/{start.json()['data']['jobId']}"
+    deadline = time.monotonic() + 10.0
+    while (job := client.get(job_url, headers=AUTH).json())["running"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert job["status"] == "succeeded", job
+    assert job["result"]["pcVersionDocuments"] == [{"id": NOTE, "title": note_title}]
+    assert tgt_repo.read_current([NOTE])[NOTE][1][0]["content"] == "From PC"
+
+    again = copy_cmd.copy_library(src_repo, tgt_repo, take_pc_version=True)
+    assert again["copied"] == {"folders": 0, "items": 0, "links": 0}
+    assert again["pcVersionDocuments"] == [{"id": NOTE, "title": note_title}]
+    assert len(src_repo.read_current([NOTE])[NOTE][0]) == 2  # The source keeps both versions.
+    with pytest.raises(CommandError) as exc:  # Without the flag it still stops.
+        copy_cmd.copy_library(src_repo, tgt_repo)
+    assert exc.value.code == "conflict-unresolved"

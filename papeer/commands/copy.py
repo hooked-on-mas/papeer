@@ -157,12 +157,16 @@ def _check_source_contents(
     items: dict[str, dict[str, Any]],
     source_id: str,
     target_id: str,
-) -> dict[str, dict[str, Any]]:
+    *,
+    take_pc_version: bool,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
+    """(content to copy by item id, the documents whose PC-preferred version was taken out of several)."""
     non_attachment_ids = [iid for iid, item in items.items() if item["kind"] != "attachment"]
     current = source_repo.read_current(non_attachment_ids) if non_attachment_ids else {}
     conflicts: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     contents: dict[str, dict[str, Any]] = {}
+    taken: list[dict[str, str]] = []
 
     for iid in sorted(non_attachment_ids):
         item = items[iid]
@@ -172,20 +176,25 @@ def _check_source_contents(
             continue
         heads, states = found
         if len(heads) > 1:
-            conflicts.append({
-                "id": iid,
-                "title": item["title"],
-                "kind": item["kind"],
-                "currentVersions": list(heads),
-            })
-            continue
+            if not take_pc_version:
+                conflicts.append({
+                    "id": iid,
+                    "title": item["title"],
+                    "kind": item["kind"],
+                    "currentVersions": list(heads),
+                })
+                continue
+            states = [_rank_source_heads(source_repo, iid)[0][1]]
+            taken.append({"id": iid, "title": item["title"]})
         contents[iid] = _rewrite_content(states[0], source_id, target_id)
 
     if conflicts:
+        listed = "".join(f"\n  - {doc['title']}（{doc['id']}）" for doc in conflicts)
         raise CommandError(
             "conflict-unresolved",
-            f"複製元に複数の版がある資料が {len(conflicts)} 件あります（競合）。",
-            hint="複製元のライブラリで使う版を選んでから、もう一度実行してください。",
+            f"複製元に複数の版がある資料が {len(conflicts)} 件あります（競合）。{listed}",
+            hint="一覧を確かめてから --take-pc-version を付けて実行すると、PC 側の版を写します。"
+                 "使わなかった版は複製元のライブラリに残ります（切り替え前に PC が受け取っていた版はバックアップにもあります）。",
             details={"documents": conflicts},
         )
     if missing:
@@ -195,7 +204,7 @@ def _check_source_contents(
             hint="複製元のライブラリを同期してから、もう一度実行してください。",
             details={"missing": missing},
         )
-    return contents
+    return contents, taken
 
 
 def _collect_all_resources(
@@ -323,7 +332,7 @@ def _compare_target_and_resources(
     }
 
 
-def plan_copy(source_repo: Any, target_repo: Any) -> dict[str, Any]:
+def plan_copy(source_repo: Any, target_repo: Any, *, take_pc_version: bool = False) -> dict[str, Any]:
     """Validate source & target libraries and compute what needs to be copied (never writes)."""
     if source_repo.scope == target_repo.scope:
         raise CommandError("usage", "同じライブラリには複製できません。")
@@ -338,7 +347,8 @@ def plan_copy(source_repo: Any, target_repo: Any) -> dict[str, Any]:
     planned_folders = _order_folders(merged["folders"])
     planned_items = _order_items(merged["items"])
     planned_links = [merged["links"][k] for k in sorted(merged["links"])]
-    planned_contents = _check_source_contents(source_repo, merged["items"], source_id, target_id)
+    planned_contents, pc_version_documents = _check_source_contents(
+        source_repo, merged["items"], source_id, target_id, take_pc_version=take_pc_version)
     all_resource_ids = _collect_all_resources(merged["items"], planned_contents)
 
     diff = _compare_target_and_resources(
@@ -359,6 +369,7 @@ def plan_copy(source_repo: Any, target_repo: Any) -> dict[str, Any]:
         "planned_contents": planned_contents,
         "planned_links": planned_links,
         "all_resource_ids": all_resource_ids,
+        "pc_version_documents": pc_version_documents,
         **diff,
     }
 
@@ -618,6 +629,7 @@ def execute_copy(
             "links": len(plan["skip_links"]),
         },
         "verified": True,
+        "pcVersionDocuments": plan["pc_version_documents"],
     }
 
 
@@ -627,7 +639,11 @@ def copy_library(
     *,
     cancel: Any = None,
     progress: Callable[[str], None] | None = None,
+    take_pc_version: bool = False,
 ) -> dict[str, Any]:
-    """Validate, copy missing live state from `source_repo` to `target_repo`, and verify."""
-    plan = plan_copy(source_repo, target_repo)
+    """Validate, copy missing live state from `source_repo` to `target_repo`, and verify.
+
+    A document with several versions stops the copy, unless `take_pc_version`: then the version
+    `_rank_source_heads` puts first is copied."""
+    plan = plan_copy(source_repo, target_repo, take_pc_version=take_pc_version)
     return execute_copy(source_repo, target_repo, plan, cancel=cancel, progress=progress)
