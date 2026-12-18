@@ -57,6 +57,16 @@ def _rank_source_heads(source_repo: Any, source_id: str) -> list[tuple[str, dict
     return pairs
 
 
+def _unsent_state(source_repo: Any, source_id: str) -> dict[str, Any] | None:
+    """The only version this PC has not sent yet, or None. Any other version may be another device's:
+    a receipt does not say which device wrote it."""
+    receipts = {r["id"]: r for r in source_repo.read(source_id)["receipts"]}
+    heads, states = source_repo.read_current([source_id])[source_id]
+    unsent = [state for head, state in zip(heads, states, strict=True)
+              if receipts.get(head, {}).get("upload") == "pending"]
+    return unsent[0] if len(unsent) == 1 else None
+
+
 def _active_deleted_ids(state: dict[str, Any]) -> set[str]:
     return {iid for rec in state.get("deletions", ()) if rec.get("active") for iid in rec.get("itemIds", ())}
 
@@ -176,7 +186,8 @@ def _check_source_contents(
             continue
         heads, states = found
         if len(heads) > 1:
-            if not take_pc_version:
+            unsent = _unsent_state(source_repo, iid) if take_pc_version else None
+            if unsent is None:
                 conflicts.append({
                     "id": iid,
                     "title": item["title"],
@@ -184,7 +195,7 @@ def _check_source_contents(
                     "currentVersions": list(heads),
                 })
                 continue
-            states = [_rank_source_heads(source_repo, iid)[0][1]]
+            states = [unsent]
             taken.append({"id": iid, "title": item["title"]})
         contents[iid] = _rewrite_content(states[0], source_id, target_id)
 
@@ -193,7 +204,8 @@ def _check_source_contents(
         raise CommandError(
             "conflict-unresolved",
             f"複製元に複数の版がある資料が {len(conflicts)} 件あります（競合）。{listed}",
-            hint="一覧を確かめてから --take-pc-version を付けて実行すると、PC 側の版を写します。"
+            hint="一覧を確かめてから --take-pc-version を付けて実行すると、PC で未送信の版が1つだけの資料はその版を写します。"
+                 "それでも残る資料は、どれがどの端末の版か決められないので、複製元の版を選んでから実行します。"
                  "使わなかった版は複製元のライブラリに残ります（切り替え前に PC が受け取っていた版はバックアップにもあります）。",
             details={"documents": conflicts},
         )
@@ -644,6 +656,6 @@ def copy_library(
     """Validate, copy missing live state from `source_repo` to `target_repo`, and verify.
 
     A document with several versions stops the copy, unless `take_pc_version`: then the version
-    `_rank_source_heads` puts first is copied."""
+    this PC has not sent is copied, if there is exactly one."""
     plan = plan_copy(source_repo, target_repo, take_pc_version=take_pc_version)
     return execute_copy(source_repo, target_repo, plan, cancel=cancel, progress=progress)

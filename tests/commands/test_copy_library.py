@@ -422,6 +422,19 @@ def test_copy_library_take_pc_version_copies_the_pc_head_and_stays_correct_on_re
     assert "--take-pc-version" in exc.value.hint and "バックアップ" in exc.value.hint
     assert Catalog.load(tgt_repo).items == {}
 
+    # Once the PC's version has been sent, nothing says which version is the PC's: still stopped.
+    with sqlite3.connect(env["storage"]) as db:
+        before = db.execute("SELECT receipt FROM edit_batches WHERE scope=? AND id=?", (scope_ns, pc_batch)).fetchone()[0]
+        db.execute("UPDATE edit_batches SET receipt=? WHERE scope=? AND id=?",
+                   (canonical_json({**json.loads(before), "upload": "accepted"}), scope_ns, pc_batch))
+        db.commit()
+    with pytest.raises(CommandError) as exc:
+        copy_cmd.copy_library(src_repo, tgt_repo, take_pc_version=True)
+    assert exc.value.code == "conflict-unresolved"
+    with sqlite3.connect(env["storage"]) as db:
+        db.execute("UPDATE edit_batches SET receipt=? WHERE scope=? AND id=?", (before, scope_ns, pc_batch))
+        db.commit()
+
     # Stop in the middle, then finish through the route (the job's result keeps the list).
     cancel = threading.Event()
     calls = [0]
