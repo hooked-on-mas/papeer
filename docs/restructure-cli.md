@@ -270,7 +270,7 @@ Python が作る batch は保存時に既存の契約検査と `EditGraph` を�
 
 ### 5.1 移行ツール `tools/migrate_storage_2026.py`（一時スクリプト。アプリには入れない）
 
-引数: `--from-root DIR`（旧の `Papeer`・`.Papeer-shared-app`・`PapeerSync` がある場所。既定なし）、`--to-home DIR`（空のフォルダー。インストーラーが新版を自動起動して作る `device\instances\` と `logs\` だけはあってよい）、`--with-credentials`（Google 認証も写す。本番の切り替えだけ）、`--dry-run`。
+引数: `--from-root DIR`（旧の `Papeer`・`.Papeer-shared-app`・`PapeerSync` がある場所。既定なし）、`--to-home DIR`（空のフォルダー。インストーラーが新版を自動起動して作る `device\instances\` と `logs\` だけはあってよい）、`--with-credentials`（Google 認証も写す。本番の切り替えだけ）、`--dry-run`。`--from-root`・`--to-home` に `%` が残っていたら拒む（PowerShell は `%LOCALAPPDATA%` を展開しない）。
 
 1. 旧の sidecar が動いていないこと（本番の切り替え＝`--from-root` が実際の `%LOCALAPPDATA%` のときだけ。旧 instances の案内 JSON を読むだけで、その pid が生きていないこと、`papeer-sidecar.exe` のプロセスが無いこと。旧ロックは取らない＝旧フォルダーにファイルを作らない。複製を使うリハーサルでは、普段のアプリを動かしたままでよい）、新しい場所に sidecar がいないこと、空き容量（旧 BLOB の合計＋1 GB）を確かめる。旧の `storage-location.json` があればそれに従って旧データを探す。
 2. 旧 DB は WAL モード。`content.sqlite3-wal` が無いか 0 バイトであることを前提にする（違えば利用者にアプリを1回起動して閉じてもらう）。そのうえで読み取り専用（`mode=ro`）で開く。`immutable=1` は使わない（未反映の WAL を黙って無視するため）。約束は「**旧 DB の中身を変えない**」（`-shm` などの付属ファイルができることはある）。旧フォルダーにそれ以外は書かない。
@@ -279,7 +279,7 @@ Python が作る batch は保存時に既存の契約検査と `EditGraph` を�
 5. device: 旧 `Papeer\settings.json` と `PapeerSync\device-settings.json` を `device\settings.json` に統合、prompts（あれば）と tessdata をコピー。認証は `--with-credentials` のときだけ。instances・logs・font-cache（作り直せる）・旧の `<libkey>.*`（旧ライブラリ用）は写さない。
    ai: `.Papeer-shared-app\ai-cache\<sha>\` があれば `ai-work\<sha>\` へ全部コピー（既訳ページの引き継ぎはここにしか無い。`translation_run.py` の `_reuse_saved_translations`・`_keep_earlier_pages`）。`original.pdf` は `resources` へのハードリンクにする。空き容量の確認（手順 1）にこの分も足す。
 6. 検証（失敗したら新しいフォルダーを消して終了）: 表ごと・スコープごとの行数一致、`edit_resources` の全行のファイルの大きさと SHA-256、各ライブラリの全資料の現在の版を新旧で読み比べ（`EditGraph` の snapshot を正規化して比較）、`integrity_check`。結果を `<to-home>\migration-report.json` に。
-7. `--dry-run` はライブラリごとの一覧（題名・種類・資料数・未送信数・競合・大きさ・最後の編集日時）を出すだけ。利用者の判断材料にする（最近の編集が「ライブラリ」側にあり、「移行済みライブラリ（ローカル）」側でないことも確かめる）。
+7. `--dry-run` はライブラリごとの一覧（題名・種類・資料数・未送信数・競合・大きさ・注釈を作った最新の日時 `latestAnnotationCreatedAt`）を出すだけ。旧データに日時はほかに無いので、これは最後の編集日時ではない（取り込み・フォルダー操作・ペン・ノートの編集だけなら null）。利用者の判断材料にする（最近の作業が「ライブラリ」側で、「移行済みライブラリ（ローカル）」側でないことは、利用者の記憶と資料数・未送信数でも確かめる）。
 
 戻し方: 旧フォルダーは変わらないので、新しいフォルダーを消して旧版を入れ直せば元どおり（旧版 0.2.0 のインストーラーを残しておく）。Drive 上の新ライブラリは別に消す。
 
@@ -296,23 +296,50 @@ Python が作る batch は保存時に既存の契約検査と `EditGraph` を�
 - 方針: PC の「ライブラリ」（Drive スコープ。未送信 224 件を含む）を正とする。中身を新しい空の Drive ライブラリへ写し、PC と iPad をそちらへ接続し直す。
 - `maint copy-library --from A --to B`: フォルダー、資料（PDF・手書きノート・Markdown・添付）、所有関係、リンク、タグ、既読、書誌、各資料の現在の内容（注釈・訳文・画像を含む）を publication で写す。削除済みは写さない。編集の履歴（Undo の記録）は写さない。所有者を先に作る。Markdown の引用 URI のライブラリ ID を B に書き換える。ファイルは同じ中身なので増えない。
 - A のライブラリ一覧の版が2つ以上（PC と iPad が別々に追加した、など）なら、**全部の版の資料・フォルダーの和集合**を写す。同じ ID で中身が違えば PC 側の版を使い、どれかの版で削除されていても写す（消すのは後で利用者が）。アプリの「表示する版を選ぶ」で先に直さない（片方の追加が落ちる）。
-- 資料1つの版が2つ以上なら止めて一覧を出す（旧ライブラリでは PC と iPad が同じ資料を持たないので通常起きない。起きたら利用者と相談）。
+- 資料1つの版が2つ以上なら止めて一覧を出す（旧ライブラリでは PC と iPad が同じ資料を持たないので通常起きない。起きたら利用者と相談し、よければ `--take-pc-version` で PC 側の版を写す。結果に対象の資料が出て、使わなかった版は旧ライブラリに残る）。
 - 途中で止まったら（ウィンドウがライブラリを切り替えて借りた許可が切れた、ヘッドレスがウィンドウに引き継いでジョブが止まった、など）同じコマンドをもう一度実行すれば続きから写す。B に同じ ID が既にあり内容（snapshot）が同じなら飛ばし、違えば止めて一覧を出す（同じ ID の再保存は repository が拒むため）。
 - 最後に資料ごとの内容を比べる検証を行い、結果を出す。
 - iPad 側の旧ライブラリの片付け方は切り替え時に利用者が決める（§7）。
 
 ### 5.4 切り替えの手順（Stage 5。各手順の前に利用者の了解を取る）
 
+先に知っておくこと: 旧「ライブラリ」の一覧の版が2つ（PC と iPad で別々に変えた）なら、片方で削除した資料も新ライブラリに戻る（手順 7 が和集合を写すため）。戻ったものは新ライブラリで削除し直す。
+
+コマンドは PowerShell で打つ（`%LOCALAPPDATA%` は展開されないので `$env:LOCALAPPDATA` と書く）。移行ツールはこのリポジトリの直下で `uv run python` から動かす。インストール版の `papeer-cli` は PATH に無ければフルパスで呼ぶ（環境変数 `PAPEER_HOME` を設定した窓は使わない）。窓を開くたびに:
+
+```powershell
+$cli = "$env:LOCALAPPDATA\Papeer\sidecar\papeer-cli.exe"
+```
+
 1. [利用者] iPad をオンラインにしてアプリを開き、未送信が 0 になったのを確かめる。以後、終わるまで iPad で書かない。
-2. [利用者] PC のアプリを閉じる。新しいバックアップ `%LOCALAPPDATA%\PapeerBackup-<日付>-cutover\` に `.Papeer-shared-app`・`PapeerSync`・`Papeer\settings.json`・`Papeer\library.sqlite3`・`Papeer\papers\*\glossary.json`（旧用語集とチャット履歴の唯一の置き場）を写す（作業側が手順を示し、写したことを一緒に確かめる）。
+2. [利用者] PC のアプリを閉じる。新しいバックアップ `$env:LOCALAPPDATA\PapeerBackup-<日付>-cutover\` に `.Papeer-shared-app`・`PapeerSync`・`Papeer\settings.json`・`Papeer\library.sqlite3`・`Papeer\papers\*\glossary.json`（旧用語集とチャット履歴の唯一の置き場）を写す（作業側が手順を示し、写したことを一緒に確かめる）。
+   続けて、**手順 3 で旧アプリを上書きする前に**下見（何も書かない）をする:
+   ```powershell
+   uv run python tools/migrate_storage_2026.py --from-root $env:LOCALAPPDATA --to-home "$env:LOCALAPPDATA\PapeerData" --dry-run
+   ```
+   「未反映の WAL」で止まったら、**旧**アプリを起動して閉じ、バックアップを取り直してから下見をやり直す（手順 3 の後では直せない）。
 3. 新版をビルドし、通常のインストーラーで上書きインストール（アプリはまだ使わない。インストーラーが自動で起動したら閉じる。新版は移行前の起動を止める）。
-4. `migrate_storage_2026.py --from-root %LOCALAPPDATA% --to-home %LOCALAPPDATA%\PapeerData --with-credentials`。検証レポートを利用者と見る。
-5. `papeer-cli sync --pull-only --library <旧ライブラリ>` で iPad の書き込みを受け取る（旧フォルダーへは何も送らない）。`papeer-cli status` で版の数を見る。一覧の版が2つでもアプリで直さない（手順 7 が和集合を写す）。
+4. 移行して、検証レポートを利用者と見る:
+   ```powershell
+   uv run python tools/migrate_storage_2026.py --from-root $env:LOCALAPPDATA --to-home "$env:LOCALAPPDATA\PapeerData" --with-credentials
+   ```
+5. iPad の書き込みを受け取り（旧フォルダーへは何も送らない。終了コード 6 なら繰り返す）、版の数を見る:
+   ```powershell
+   & $cli sync --pull-only --library "<旧ライブラリ>"
+   & $cli status
+   ```
+   この後の `status`・`ls` は旧ライブラリの競合を「アプリで直してください」と警告するが、**一覧の版の競合は直さない**（手順 7 が和集合を写す）。資料の版の競合は手順 7 で扱う。
 6. [利用者] アプリを起動し、新しい Drive ライブラリを作る（名前は §7 の質問）。**以後、新版のアプリで旧ライブラリを開かない**（開くと 5 秒ごとの送信が未送信 224 件・約 2 GB を旧フォルダーへ送り、旧ライブラリに参加したままの iPad がそれを受け取る）。
-7. アプリで新ライブラリを開いたまま、`papeer-cli maint copy-library --from <旧> --to <新>` → 検証 → `papeer-cli sync --library <新> --timeout 14400`（約 2 GB。時間切れの終了コード 6 なら、未送信 0 になるまで同じコマンドを繰り返す）。
+7. アプリで新ライブラリを開いたまま写し（検証まで行う）、送る（約 2 GB。時間切れの終了コード 6 なら、未送信 0 になるまで `sync` を繰り返す）:
+   ```powershell
+   & $cli maint copy-library --from "<旧ライブラリ>" --to "<新ライブラリ>"
+   & $cli sync --library "<新ライブラリ>" --timeout 14400
+   ```
+   - 版が2つ以上の資料があると、`copy-library` は何も書かず一覧を出して止まる（`conflict-unresolved`）。利用者と一覧を見て、よければ同じコマンドに `--take-pc-version` を付ける（PC 側の版を写し、結果に対象が出る。使わなかった版は旧ライブラリに残る。手順 2 より前に PC が受け取っていた版はバックアップにもある）。以後の再実行にも付ける。
+   - 途中で止まったら同じコマンドを再実行する（続きから写す）。アプリが別のライブラリを開いていると終了コード 8 になるので、新ライブラリを開くか、アプリを閉じてから再実行する。
 8. [利用者] PC で新ライブラリを開いて確認。iPad は本体の空き容量（約 2 GB＋余裕）とアプリの保存容量表示を確かめてから、新ライブラリに参加して確認。
 9. [利用者] 1〜2週間、新ライブラリで普段使い（実機確認＝最終）。
-10. 承認を得て片付け: PC の旧スコープを `maint forget-library` → `maint gc`、旧 Drive フォルダー（利用者が Drive で）、§5.5 の旧フォルダーとバックアップ（最新の cutover バックアップは残す）。
+10. 承認を得て片付け: PC の旧スコープを `maint forget-library` → `maint gc`、旧 Drive フォルダー（利用者が Drive で）、§5.5 の旧フォルダーとバックアップ（最新の cutover バックアップは残す）。`--take-pc-version` で使わなかった版が要るなら、片付ける前に取り出す。
 
 ### 5.5 利用者の承認が必要な操作
 

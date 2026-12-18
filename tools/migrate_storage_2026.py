@@ -3,6 +3,8 @@
 Usage:
     uv run python tools/migrate_storage_2026.py --from-root DIR --to-home DIR [--with-credentials] [--dry-run]
 
+In PowerShell write the folders with $env:LOCALAPPDATA (an argument that still holds "%" is refused).
+
 Safety guarantees:
 - Never opens or modifies real user data unless explicitly passed as --from-root.
 - Opens the legacy database strictly read-only (`?mode=ro`, never `immutable=1`) after checking WAL is clean.
@@ -349,12 +351,22 @@ def summarize_legacy(old_db: sqlite3.Connection) -> list[dict[str, Any]]:
                 conflicts += 1
 
         pending_uploads = 0
-        latest_edit: str | None = None
+        # The only time the old data records is when an annotation was made (batches and receipts carry none).
+        latest_annotation: str | None = None
 
-        def note_ts(value: Any) -> None:
-            nonlocal latest_edit
-            if isinstance(value, str) and value and (latest_edit is None or value > latest_edit):
-                latest_edit = value
+        def scan_annotations(value: Any) -> None:
+            """Every annotation anywhere in a stored batch or root (page, document and resolution batches)."""
+            nonlocal latest_annotation
+            if isinstance(value, dict):
+                metadata = value.get("metadata")
+                if value.get("kind") in ("sticky", "highlight") and isinstance(metadata, dict):
+                    created = metadata.get("createdAt")
+                    if isinstance(created, str) and (latest_annotation is None or created > latest_annotation):
+                        latest_annotation = created
+                value = list(value.values())
+            if isinstance(value, list):
+                for child in value:
+                    scan_annotations(child)
 
         for (payload, receipt_payload) in old_db.execute(
             "SELECT payload, receipt FROM edit_batches WHERE scope=?",
@@ -363,19 +375,9 @@ def summarize_legacy(old_db: sqlite3.Connection) -> list[dict[str, Any]]:
             receipt = json.loads(receipt_payload)
             if storage == "google-drive" and receipt.get("upload") != "accepted":
                 pending_uploads += 1
-            batch = json.loads(payload)
-            if batch.get("kind") == "page":
-                for change in batch.get("changes", []):
-                    ann = change.get("annotation") if isinstance(change, dict) else None
-                    if isinstance(ann, dict) and isinstance(ann.get("metadata"), dict):
-                        note_ts(ann["metadata"].get("createdAt"))
+            scan_annotations(json.loads(payload))
         for (root_payload,) in old_db.execute("SELECT payload FROM edit_roots WHERE scope=?", (scope,)):
-            root_obj = json.loads(root_payload)
-            if root_obj.get("kind") == "document":
-                for page in root_obj.get("pages", []):
-                    for ann in page.get("annotations", []):
-                        if isinstance(ann, dict) and isinstance(ann.get("metadata"), dict):
-                            note_ts(ann["metadata"].get("createdAt"))
+            scan_annotations(json.loads(root_payload))
 
         res_count = 0
         res_bytes = 0
@@ -396,7 +398,7 @@ def summarize_legacy(old_db: sqlite3.Connection) -> list[dict[str, Any]]:
             "conflicts": conflicts,
             "resourceCount": res_count,
             "resourceBytes": res_bytes,
-            "lastEditedAt": latest_edit,
+            "latestAnnotationCreatedAt": latest_annotation,
         })
     summaries.sort(key=lambda s: (s["title"], s["libraryId"]))
     return summaries
@@ -716,6 +718,12 @@ def _cleanup_failed_target(to_home: Path) -> None:
 
 def migrate(*, from_root: Path, to_home: Path, with_credentials: bool = False, dry_run: bool = False) -> dict[str, Any]:
     started = time.monotonic()
+    for option, folder in (("--from-root", from_root), ("--to-home", to_home)):
+        if "%" in str(folder):
+            raise MigrationError(
+                f"{option} に % が残っています: {folder}（PowerShell は %LOCALAPPDATA% を展開しません。"
+                "$env:LOCALAPPDATA と書いてください）"
+            )
     loc = _discover_legacy(from_root)
     _check_no_running_legacy_sidecar(loc)
     _check_wal_clean(loc.legacy_db)
@@ -790,7 +798,7 @@ def migrate(*, from_root: Path, to_home: Path, with_credentials: bool = False, d
 
 def run_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Migrate legacy Papeer storage to PAPEER_HOME v2.")
-    parser.add_argument("--from-root", type=Path, required=True, help="旧データ親フォルダー（例: %%LOCALAPPDATA%%）")
+    parser.add_argument("--from-root", type=Path, required=True, help="旧データ親フォルダー（PowerShell の例: $env:LOCALAPPDATA）")
     parser.add_argument("--to-home", type=Path, required=True, help="新しい PAPEER_HOME フォルダー")
     parser.add_argument("--with-credentials", action="store_true", help="Google 認証ファイルも移行する")
     parser.add_argument("--dry-run", action="store_true", help="書き込まず旧ライブラリの一覧と見積もりだけ表示")

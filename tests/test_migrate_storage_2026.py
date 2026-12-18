@@ -33,12 +33,13 @@ def _make_pdf_bytes(text: str) -> bytes:
 
 
 def _create_legacy_v1_schema(db: sqlite3.Connection) -> None:
-    """Create legacy v1 tables including edit_resource_bytes and BLOB canonical_provider_resource_bytes."""
+    """The tables and indexes of the old version (21d9684c), with its BLOB columns."""
     initialize_canonical_metadata(db)
     db.execute("CREATE TABLE IF NOT EXISTS edit_roots (scope TEXT NOT NULL,target TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,target))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_batches (scope TEXT NOT NULL,id TEXT NOT NULL,target TEXT NOT NULL,payload TEXT NOT NULL,receipt TEXT NOT NULL,history TEXT,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_projections (scope TEXT NOT NULL,target TEXT NOT NULL,version TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,target,version))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_projection_pages (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
+    db.execute("CREATE INDEX IF NOT EXISTS edit_batch_target ON edit_batches(scope,target)")
     db.execute("CREATE TABLE IF NOT EXISTS edit_publications (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_resources (scope TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(scope,id))")
     db.execute("CREATE TABLE IF NOT EXISTS edit_resource_bytes (scope TEXT NOT NULL,sha256 TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,sha256))")
@@ -252,10 +253,24 @@ def test_dry_run_reports_libraries_without_writing_to_home(tmp_path):
     assert libs["ローカル本棚"]["storage"] == "local"
     assert libs["ローカル本棚"]["items"] == 2
     assert libs["ローカル本棚"]["pendingUploads"] == 0
-    assert libs["ローカル本棚"]["lastEditedAt"] == "2026-12-11T09:30:00Z"
+    assert libs["ローカル本棚"]["latestAnnotationCreatedAt"] == "2026-12-11T09:30:00Z"
     assert libs["開発 Drive本棚"]["storage"] == "google-drive"
     assert libs["開発 Drive本棚"]["pendingUploads"] == 1
-    assert libs["開発 Drive本棚"]["lastEditedAt"] == "2026-12-11T09:30:00Z"
+    assert libs["開発 Drive本棚"]["latestAnnotationCreatedAt"] == "2026-12-11T09:30:00Z"
+
+
+@pytest.mark.parametrize("option", ["--from-root", "--to-home"])
+def test_unexpanded_percent_variable_is_refused_before_anything_is_made(tmp_path, monkeypatch, capsys, option):
+    fix = _build_legacy_fixture(tmp_path / "legacy")
+    monkeypatch.chdir(tmp_path)  # PowerShell hands "%LOCALAPPDATA%\\PapeerData" over as a relative folder name.
+    folders = {"--from-root": str(fix["from_root"]), "--to-home": str(tmp_path / "home")}
+    folders[option] = "%LOCALAPPDATA%\\PapeerData"
+    args = [value for pair in folders.items() for value in pair]
+    before = sorted(tmp_path.rglob("*"))
+    assert migrator.run_cli(args) == 1
+    assert migrator.run_cli([*args, "--dry-run"]) == 1
+    assert f"{option} に % が残っています" in capsys.readouterr().err
+    assert sorted(tmp_path.rglob("*")) == before
 
 
 def test_cutover_sibling_target_inside_from_root_and_boundary_rejections(tmp_path):
@@ -370,6 +385,7 @@ def test_full_migration_dedups_hardlinks_ai_work_and_opens_with_cli(tmp_path, mo
         assert db.execute("PRAGMA user_version").fetchone()[0] == 2
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "edit_resource_bytes" not in tables
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='edit_batch_target'").fetchone()
         prov_cols = [r[1] for r in db.execute("PRAGMA table_info(canonical_provider_resource_bytes)")]
         assert prov_cols == ["owner", "request_id", "resource_id", "sha256"]
 
