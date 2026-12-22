@@ -50,14 +50,18 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
   };
   const startHealth = () => {
     if (healthTimer || !currentGrant || !invalidationListeners.size) return;
+    let healthFailures = 0;
     healthTimer = setInterval(() => {
       if (healthFlight || !currentGrant) return;
       const grant = currentGrant, saved = grants.get(grant); if (!saved?.active) return;
       healthFlight = true;
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
       void bridge.call(prefix + 'health', {}, controller.signal, saved).then(value => {
+        healthFailures = 0;
         if (currentGrant === grant && obj(value).active !== true) invalidateOperation(saved.operationId);
-      }).catch(() => { if (currentGrant === grant) invalidateOperation(saved.operationId); }).finally(() => { clearTimeout(timer); healthFlight = false; });
+      }).catch(() => {
+        if (currentGrant === grant && ++healthFailures >= 3) invalidateOperation(saved.operationId);
+      }).finally(() => { clearTimeout(timer); healthFlight = false; });
     }, 2000);
   };
   const cancelPending = async () => {

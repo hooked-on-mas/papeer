@@ -21,7 +21,7 @@ from papeer.infra.errors import AppError
 from papeer.infra.paths import app_env
 from sidecar import deps
 from sidecar.lifecycle import instance
-from sidecar.errors import AnswerUnexpectedErrors, error_response, log_to_file, where
+from sidecar.errors import AnswerUnexpectedErrors, error_response, log, log_to_file, where
 from sidecar.lifecycle.instance import TrackActivity
 from sidecar.routes import ai, bootstrap, commands, edits, provider_owner, settings, system
 from sidecar.host.canonical_host import AuthorityError
@@ -55,6 +55,7 @@ app = FastAPI(
 @app.exception_handler(AuthorityError)
 async def canonical_authority_error(request: Request, error: AuthorityError):
     # Do not expose bearer, lease, admission or stored content in errors.
+    log.warning('canonical authority denied (%s): %s', where(request.scope), str(error)[:120])
     return JSONResponse(status_code=403, content={'detail':'canonical-authority-denied'}, headers={'Cache-Control':'no-store'})
 
 class CanonicalNoStore:

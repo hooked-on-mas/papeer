@@ -303,7 +303,9 @@ class GoogleDriveProviderHost:
             raw = self._receiver().bytes(file_id, EDIT_LIMITS['providerDescriptorBytes'])
             after, folder_after = self._metadata(file_id), self._metadata(folder_id, False)
             digest = hashlib.sha256(raw).hexdigest()
-            if before != after or folder != folder_after or len(raw) != int(size):
+            same_folder = ({key: value for key, value in folder.items() if key != 'version'}
+                           == {key: value for key, value in folder_after.items() if key != 'version'})
+            if before != after or not same_folder or len(raw) != int(size):
                 raise ValueError('drive-descriptor-version-changed')
             if 'sha256Checksum' in before and before['sha256Checksum'] != digest:
                 raise ValueError('drive-descriptor-checksum')

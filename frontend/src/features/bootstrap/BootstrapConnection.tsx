@@ -128,7 +128,8 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   // Outside the chooser the passphrase helps only a library already opened offline.
   const showOffline = showChooserOffline && (picking ? place === 'offline'
     : !!offlineState?.offlineActive || offlineState?.phase === 'unlocked' || !!offlineState?.busy || !!offlineState?.error);
-  const driveRecovery = state.phase === 'recovery-required' && storageKind === 'google-drive' && !!provider && !!providerState && !providerConnected;
+  const driveRecovery = state.phase === 'recovery-required' && storageKind === 'google-drive' && !!provider && !!providerState && (!providerConnected || providerState.busy);
+  const driveReopening = driveRecovery && !!providerState?.busy && providerState.phase === 'opening';
   const goTo = (next: Place) => { setOfflineRequested(next === 'offline'); setChoice(next); };
   const localCount = state.discovery?.libraries.length ?? 0;
   const storageLabel = offlineRuntime
@@ -241,8 +242,8 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
           <Button type="button" className="w-full" disabled={providerBlocks} onClick={startLocal}>{LOCAL_START_LABEL}</Button>
         </div>}
         {driveRecovery && provider && providerState ? <div className="space-y-3">
-          <h1 className="text-base font-semibold">Google への再接続が必要です</h1>
-          <p className="text-sm text-muted-foreground">Google Drive との接続が切れたため、開いていたライブラリを止めています。編集中の内容と未送信の変更はこの端末に残っています。前と同じ Google アカウントで再接続すると、続きから使えます。</p>
+          <h1 className="text-base font-semibold">{driveReopening ? 'Google Drive に再接続しています…' : 'Google への再接続が必要です'}</h1>
+          <p className="text-sm text-muted-foreground">{driveReopening ? 'Google Drive との接続を確認し、開いていたライブラリを再開しています。' : 'Google Drive との接続が切れたため、開いていたライブラリを止めています。編集中の内容と未送信の変更はこの端末に残っています。前と同じ Google アカウントで再接続すると、続きから使えます。'}</p>
           {(!offlineRuntime || reconnectRequested) && <ProviderConnectionPanel controller={provider} state={providerState} bare reconnect />}
         </div> : state.phase === 'recovery-required' && <div className="space-y-3">
           <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{state.error === 'migration-required' ? '旧形式のデータが残っているため開けません。移行ツール（tools/migrate_storage_2026.py）を実行してから開き直してください。' : '保存先を確認できません。接続と保存データを確認してください。'}{state.error && <span data-recovery-detail className="mt-1 block break-all text-xs opacity-80">（詳細: {state.error.slice(0, 160)}）</span>}</p>

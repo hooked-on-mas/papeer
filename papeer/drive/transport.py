@@ -2,9 +2,11 @@
 
 No UI input selects the token, principal, origin, fetch client or permission evidence.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, suppress, nullcontext
 import json
 import http.client
+import logging
+import re
 import secrets
 import socket
 import ssl
@@ -18,13 +20,45 @@ from papeer.drive.client import Drive
 API = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files'
 LIST_PAGE_BYTES = 8 * 1024 * 1024
+_TRANSIENT_403_REASONS = frozenset({'rateLimitExceeded', 'userRateLimitExceeded', 'backendError'})
+_REASON_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+_log = logging.getLogger('papeer.sidecar')
+
+
+def _http_error_reason(error: HTTPError) -> str | None:
+    if error.fp is None:
+        return None
+    try:
+        raw = error.read(16384)
+        body = json.loads(raw.decode('utf8', errors='strict'))
+        errors = body.get('error', {}).get('errors', []) if isinstance(body, dict) and isinstance(body.get('error'), dict) else []
+        if isinstance(errors, list):
+            for entry in errors:
+                reason = entry.get('reason') if isinstance(entry, dict) else None
+                if isinstance(reason, str) and _REASON_PATTERN.fullmatch(reason):
+                    return reason
+    except (OSError, ValueError, UnicodeError):
+        return None
+    finally:
+        with suppress(Exception):
+            error.close()
+    return None
 
 
 class DriveProviderHttpError(ValueError):
-    def __init__(self, status, acknowledged_range=None):
+    def __init__(self, status, acknowledged_range=None, reason=None):
         self.status = status
         self.acknowledged_range = acknowledged_range
+        self.reason = reason
         super().__init__(f'drive-provider-http-{status}')
+
+    @property
+    def transient(self) -> bool:
+        return (
+            self.status == 429
+            or 500 <= self.status <= 599
+            or (self.status == 403 and self.reason in _TRANSIENT_403_REASONS)
+        )
 
 
 def _google_url(url):
@@ -140,10 +174,13 @@ class GoogleDriveProviderTransport(Drive):
                         if ticket is not None: ticket.check()
             except HTTPError as error:
                 if ticket is not None: ticket.check()
-                if error.code == 401 or (error.code == 403 and urlparse(url).path == '/drive/v3/about'):
+                reason = _http_error_reason(error) if error.code in (401, 403, 429) else None
+                if error.code in (401, 403, 429) or 500 <= error.code <= 599:
+                    _log.warning('drive http %s on %s (reason=%s)', error.code, urlparse(url).path, reason or '-')
+                if error.code == 401 or (error.code == 403 and urlparse(url).path == '/drive/v3/about' and reason not in _TRANSIENT_403_REASONS):
                     self.assert_current()
                     self._denied()
-                raise DriveProviderHttpError(error.code, error.headers.get('Range') if error.code == 308 else None) from None
+                raise DriveProviderHttpError(error.code, error.headers.get('Range') if error.code == 308 else None, reason=reason) from None
             except (URLError, TimeoutError, OSError, http.client.HTTPException):
                 if ticket is not None: ticket.check()
                 raise ValueError('drive-provider-network') from None

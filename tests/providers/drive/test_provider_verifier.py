@@ -157,6 +157,46 @@ def test_real_receiver_http_owner_version_bytes_and_commit_guard(http):
         host.close()
 
 
+def test_descriptor_tolerates_folder_version_bump_but_rejects_folder_name_or_descriptor_change(http, monkeypatch):
+    host, principal = connected()
+    try:
+        scope, raw = sample_descriptor()
+        http['files']['descriptor'] = {
+            'metadata': http['metadata']('descriptor', size=str(len(raw)), sha256Checksum=hashlib.sha256(raw).hexdigest()),
+            'bytes': raw,
+        }
+        original_open = transport._open
+        folder_reads = 0
+
+        def bump_folder_version(request, timeout):
+            nonlocal folder_reads
+            if '/files/folder?' in request.full_url:
+                folder_reads += 1
+                if folder_reads == 2:
+                    http['files']['folder']['metadata']['version'] = '9007199254740999'
+            return original_open(request, timeout)
+
+        monkeypatch.setattr(transport, '_open', bump_folder_version)
+        summary = host.descriptor(principal, 'descriptor')
+        assert summary['scope'] == scope and summary['folderId'] == 'folder'
+
+        folder_reads = 0
+
+        def rename_folder(request, timeout):
+            nonlocal folder_reads
+            if '/files/folder?' in request.full_url:
+                folder_reads += 1
+                if folder_reads == 2:
+                    http['files']['folder']['metadata']['name'] = 'Renamed folder'
+            return original_open(request, timeout)
+
+        monkeypatch.setattr(transport, '_open', rename_folder)
+        with pytest.raises(ValueError, match='drive-descriptor-version-changed'):
+            host.descriptor(principal, 'descriptor')
+    finally:
+        host.close()
+
+
 def test_about403_locks_authenticated_receiver(http):
     host, principal = connected()
     try:

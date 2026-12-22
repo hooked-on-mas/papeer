@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Cloud, RefreshCw } from 'lucide-react';
+import { Cloud, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { pyStrip } from '../../../lib/pyWhitespace.ts';
 import { LibraryRows, NewLibraryForm } from '../LibraryRows.tsx';
@@ -47,7 +47,7 @@ export function ProviderConnectionPanel({ controller, state, disabled = false, b
       <h2>Google Drive</h2>
     </div>}
     {!state.connected && !reconnect && <p className="text-xs text-muted-foreground">iPad・PC など別の端末と同じライブラリを同期できます。</p>}
-    {state.busy && <p role="status" className="text-xs text-muted-foreground">{busyMessage}</p>}
+    {state.busy && <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 shrink-0 animate-spin" />{busyMessage}</p>}
     {(error || actionError) && <p role="alert" className="text-xs text-destructive">{error || '操作を完了できませんでした。もう一度確認してください。'}</p>}
     {leaveRefused && <p role="alert" className="text-xs text-destructive">入力を確定または取り消し、保存状況を確認してから接続を終了してください。</p>}
 

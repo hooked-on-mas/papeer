@@ -353,3 +353,52 @@ test('a failed Google sign-in window says what happened instead of blaming the a
   assert.match(h.session.getSnapshot().error, /同じアカウントで再確認/, 'unknown failures keep the account hint');
   await h.session.close();
 });
+
+test('afterConnected keeps connected false until retained open or initial listing finishes', async () => {
+  // Retained Google Drive reconnect: stay connected=false, phase='opening', busy=true while reopening.
+  const retained = harness(), requestId = crypto.randomUUID();
+  retained.setRetained({ kind: 'google-drive', requestId, locked: true });
+  const openEntered = deferred<void>(), openGate = deferred<boolean>();
+  const originalOpen = retained.bridge.openInstalled;
+  retained.bridge.openInstalled = async (...args) => {
+    openEntered.resolve();
+    if (!await openGate.promise) return false;
+    return originalOpen(...args);
+  };
+  await retained.session.prepare();
+  const reconnecting = retained.session.connect();
+  await openEntered.promise;
+  assert.deepEqual(
+    { connected: retained.session.getSnapshot().connected, phase: retained.session.getSnapshot().phase, busy: retained.session.getSnapshot().busy },
+    { connected: false, phase: 'opening', busy: true },
+  );
+  openGate.resolve(true);
+  await reconnecting;
+  assert.equal(retained.session.getSnapshot().connected, true);
+  assert.equal(retained.session.getSnapshot().phase, 'ready');
+  assert.equal(retained.session.getSnapshot().busy, false);
+  await retained.session.close();
+
+  // Initial connect without retained runtime: stay connected=false, phase='choosing', busy=true while listing.
+  const initial = harness();
+  const listEntered = deferred<void>(), listGate = deferred<void>();
+  const originalList = initial.facade.list;
+  initial.facade.list = async (...args) => {
+    listEntered.resolve();
+    await listGate.promise;
+    return originalList(...args);
+  };
+  await initial.session.prepare();
+  const connecting = initial.session.connect();
+  await listEntered.promise;
+  assert.deepEqual(
+    { connected: initial.session.getSnapshot().connected, phase: initial.session.getSnapshot().phase, busy: initial.session.getSnapshot().busy },
+    { connected: false, phase: 'choosing', busy: true },
+  );
+  listGate.resolve();
+  await connecting;
+  assert.equal(initial.session.getSnapshot().connected, true);
+  assert.equal(initial.session.getSnapshot().phase, 'choosing');
+  assert.equal(initial.session.getSnapshot().choices.length, 1);
+  await initial.session.close();
+});

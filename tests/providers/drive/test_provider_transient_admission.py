@@ -1,4 +1,6 @@
-from urllib.error import HTTPError
+from io import BytesIO
+import json
+from urllib.error import HTTPError, URLError
 import pytest
 from test_provider_data_plane import context  # noqa: F401
 from test_provider_verifier import http as google_http  # noqa: F401
@@ -7,6 +9,89 @@ from sidecar.host.canonical_host import AuthorityError
 from sidecar.provider.operations import ProviderOperations
 from sidecar.provider.sync_once import sync_once
 from papeer.store.repository import SqliteEditRepository
+
+
+def _google_http_error(url, status, reason):
+    body = json.dumps({'error': {'code': status, 'errors': [{'reason': reason}]}}).encode('utf8')
+    return HTTPError(url, status, 'error', {}, BytesIO(body))
+
+
+@pytest.mark.parametrize('reason', ['userRateLimitExceeded', 'rateLimitExceeded', 'backendError'])
+def test_403_rate_limit_preserves_admitted_owner_and_host(context, monkeypatch, reason):  # noqa: F811 - imported pytest fixture
+    host, owner, plan, admit, _put, _http = context; admit()
+    scope = plan['intent']['scope']; operations = ProviderOperations(owner._registry, host)
+    selected = plan['descriptor']['id']; summary = host.descriptor(owner._principal, selected)
+    token = operations._retain(owner, owner._authorization, owner._lease_id, owner._principal, selected, summary)
+    owner._registry.admit_provider(owner._authorization, owner._lease_id, owner, scope)
+    initial_open = transport._open
+
+    def rate_limited(request, timeout):
+        raise _google_http_error(request.full_url, 403, reason)
+
+    monkeypatch.setattr(transport, '_open', rate_limited)
+    with pytest.raises(transport.DriveProviderHttpError, match='drive-provider-http-403') as exc_info:
+        operations.resolve(token, owner._authorization, owner._lease_id)
+    assert exc_info.value.reason == reason
+    assert exc_info.value.transient is True
+    owner.assert_current()
+    with pytest.raises(transport.DriveProviderHttpError, match='drive-provider-http-403'):
+        owner.assert_admitted()
+    # Recovering from the transient 403 allows both resolve and transfer again.
+    monkeypatch.setattr(transport, '_open', initial_open)
+    assert operations.resolve(token, owner._authorization, owner._lease_id) is owner
+    assert owner.assert_admitted() == scope
+    assert isinstance(host.edit_storage(owner).pull(), dict)
+
+
+def test_403_rate_limit_on_about_does_not_invalidate_host(context, monkeypatch):  # noqa: F811 - imported pytest fixture
+    host, owner, _plan, admit, _put, _http = context; admit()
+    initial_open = transport._open
+
+    def rate_limited_about(request, timeout):
+        if request.full_url.endswith('/about?fields=user(permissionId)'):
+            raise _google_http_error(request.full_url, 403, 'userRateLimitExceeded')
+        return initial_open(request, timeout)
+
+    monkeypatch.setattr(transport, '_open', rate_limited_about)
+    with pytest.raises(transport.DriveProviderHttpError, match='drive-provider-http-403'):
+        host.current()
+    monkeypatch.setattr(transport, '_open', initial_open)
+    assert host.current() == owner._principal
+    owner.assert_current()
+
+
+def test_403_permission_reason_still_retires_owner_and_host(context, monkeypatch):  # noqa: F811 - imported pytest fixture
+    host, owner, _plan, admit, _put, _http = context; admit()
+    initial_open = transport._open
+
+    def denied_about(request, timeout):
+        if '/about' in request.full_url:
+            raise _google_http_error(request.full_url, 403, 'insufficientFilePermissions')
+        return initial_open(request, timeout)
+
+    monkeypatch.setattr(transport, '_open', denied_about)
+    with pytest.raises(transport.DriveProviderHttpError) as exc_info:
+        host.current()
+    assert exc_info.value.transient is False
+    with pytest.raises((AuthorityError, ValueError), match='provider-operation-invalid|drive-provider-auth-changed'):
+        owner.assert_current()
+
+
+def test_network_error_in_operations_resolve_does_not_revoke_token(context, monkeypatch):  # noqa: F811 - imported pytest fixture
+    host, owner, plan, admit, _put, _http = context; admit()
+    operations = ProviderOperations(owner._registry, host)
+    selected = plan['descriptor']['id']; summary = host.descriptor(owner._principal, selected)
+    token = operations._retain(owner, owner._authorization, owner._lease_id, owner._principal, selected, summary)
+    initial_open = transport._open
+
+    def offline(request, timeout):
+        raise URLError('temporary network down')
+
+    monkeypatch.setattr(transport, '_open', offline)
+    with pytest.raises(ValueError, match='drive-provider-network'):
+        operations.resolve(token, owner._authorization, owner._lease_id)
+    monkeypatch.setattr(transport, '_open', initial_open)
+    assert operations.resolve(token, owner._authorization, owner._lease_id) is owner
 
 @pytest.mark.parametrize('failure', ['503', '429'])
 def test_transient_descriptor_outage_preserves_admitted_owner_and_requires_fresh_transfer(context, monkeypatch, failure):  # noqa: F811 - imported pytest fixture

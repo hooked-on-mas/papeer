@@ -189,14 +189,18 @@ export class ProviderConnectionSession implements ProviderConnectionController {
   };
 
   private async afterConnected(facade: ProviderOwnerFacade, grant: ProviderGrant, frame: Frame): Promise<void> {
-    this.grant = grant; this.publish({ connected: true });
+    this.grant = grant;
     const retained = this.bridge.retained();
     if (retained?.kind === 'google-drive') {
       if (!retained.requestId) throw new Error('provider-retained-request-missing');
+      this.publish({ phase: 'opening' });
       const target = await facade.openInstalled(grant, retained.requestId, frame.signal); if (!frame.alive()) return;
       if (target.requestId !== retained.requestId || !await this.bridge.openInstalled(target, frame.signal)) throw new Error('provider-retained-open-refused');
       if (!frame.alive()) return;
       facade.lastLibrary?.remember(grant);
+      this.publish({ connected: true, phase: 'ready', error: '' });
+    } else {
+      this.publish({ phase: 'choosing' });
     }
     const recoveries = await facade.recoveries(grant, frame.signal); if (!frame.alive()) return;
     this.backlog = recoveries.map(request => Object.freeze({ ...request }));
@@ -208,7 +212,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
       if (outcome.status !== 'not-found') this.requestStatus(outcome.status);
     }
     const choices = await facade.list(grant, frame.signal); if (!frame.alive()) return;
-    this.publish({ choices: Object.freeze(choices.map(choice => Object.freeze({ ...choice }))),
+    this.publish({ connected: true, choices: Object.freeze(choices.map(choice => Object.freeze({ ...choice }))),
       phase: this.bridge.retained()?.kind === 'google-drive' ? 'ready' : 'choosing', error: '' });
     await this.reopenLast(facade, grant, choices, frame);
   }

@@ -1,9 +1,12 @@
 """One host-held provider operation backed by the existing SQLite authority."""
 from contextlib import contextmanager
 from copy import deepcopy
+import logging
 import threading
 from typing import cast
 from sidecar.host.canonical_host import AuthorityError, _current_grant, _existing, _schema_state
+
+_log = logging.getLogger('papeer.sidecar')
 
 
 class ProviderCommitUnknown(AuthorityError):
@@ -67,12 +70,14 @@ class ProviderOperationOwner:
             from papeer.drive.auth import _OAuthFailure
             from papeer.drive.request_group import ProviderRequestCancelled
             from papeer.drive.transport import DriveProviderHttpError
-            transient_http = isinstance(error, DriveProviderHttpError) and (error.status == 429 or 500 <= error.status <= 599)
+            transient_http = isinstance(error, DriveProviderHttpError) and error.transient
             transient_network = (
                 (isinstance(error, ValueError) and str(error) == 'drive-provider-network')
                 or (isinstance(error, _OAuthFailure) and error.code == 'network_error')
             )
             if not isinstance(error, ProviderRequestCancelled) and not transient_http and not transient_network:
+                detail = str(error)[:120] if isinstance(error, (ValueError, AuthorityError)) else ''
+                _log.warning('provider owner invalidated: %s(%s)', type(error).__name__, detail)
                 self._invalid.set()
             raise
 

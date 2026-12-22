@@ -117,3 +117,47 @@ test('revocation while a pass and a queued tail are pending sends no later pass'
   f.owner.invalidateOperation('operation'); f.pending[0].resolve(idle); await result; await settle();
   t.mock.timers.tick(30000); await settle(); assert.equal(f.pending.length, 1);
 });
+
+test('health poll tolerates up to two transient failures, resets on success, and invalidates on three or active=false', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const revoked = [];
+  let healthResponses = [];
+  const bridge = {
+    async call(route, _body, _signal, grant) {
+      const name = route.split('/').at(-1);
+      if (name === 'connect') return {};
+      if (name === 'status') return { connecting: false };
+      if (name === 'finish-connect') return { leaseId: 'lease', operationId: 'operation' };
+      if (name === 'health') {
+        assert.equal(grant.active, true);
+        const next = healthResponses.shift();
+        if (next instanceof Error) throw next;
+        return next ?? { active: true };
+      }
+      throw new Error('unexpected ' + route);
+    },
+    admission: () => 'private-admission', revoke: grant => revoked.push(grant),
+    disconnect: async () => {}, cancelAttempt: async () => {},
+    resumeRetained: async () => {}, settleResume: async () => {}, discardResumed: async () => {}, installed: value => value,
+  };
+  const owner = createDesktopProviderOwner(bridge), signal = new AbortController().signal;
+  const unsub = owner.subscribeInvalidation(() => {});
+  t.after(unsub);
+  await owner.connect(signal);
+
+  // Two transient errors do not invalidate; a healthy response resets the counter.
+  healthResponses = [new Error('timeout-1'), new Error('timeout-2'), { active: true }, new Error('timeout-3'), new Error('timeout-4')];
+  for (let i = 0; i < 5; i++) { t.mock.timers.tick(2000); await settle(); }
+  assert.equal(revoked.length, 0);
+
+  // Third consecutive error invalidates.
+  healthResponses = [new Error('timeout-5')];
+  t.mock.timers.tick(2000); await settle();
+  assert.equal(revoked.length, 1);
+
+  // Explicit { active: false } invalidates immediately on the first poll.
+  await owner.connect(signal);
+  healthResponses = [{ active: false }];
+  t.mock.timers.tick(2000); await settle();
+  assert.equal(revoked.length, 2);
+});
