@@ -61,13 +61,7 @@ def domains_answer(data: str) -> str:
 
 def review_answer(data: str) -> str:
     """A summary review (papeer.ai.summary.review) that accepts the article as it is."""
-    request = json.loads(data)
-    if request.get("phase") != "acceptance_audit":
-        return '{"edits": []}'
-    unit = next(unit for unit in request["source_pages"] if unit["page"] in request["review_pages"])
-    return json.dumps({"edits": [], "checked_pages": request["review_pages"], "coverage": [{
-        "kind": "result", "page": unit["page"], "evidence_id": "", "evidence": unit["text"][:100],
-        "article_excerpt": request["article"][:100]}]}, ensure_ascii=False)
+    return '{"edits": []}'
 
 
 def summary_answer(data: str) -> str:

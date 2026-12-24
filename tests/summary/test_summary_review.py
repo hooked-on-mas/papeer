@@ -122,7 +122,9 @@ def test_review_rejects_section_rewrites_and_covers_all_source_chunks():
     _, report = review_article("Whole draft", IDENTITY, sources, Provider(), threading.Event(),
                                lambda _: None, lambda text: text)
     assert len(requests) == 3
-    assert [{"page": p["page"], "text": p["text"]} for request in requests for p in request["source_pages"]] == sources
+    assert [request["review_pages"] for request in requests] == [[1], [2], [3]]
+    # Each chunk also reads its neighboring pages as context.
+    assert [[p["page"] for p in request["source_pages"]] for request in requests] == [[1, 2], [1, 2, 3], [2, 3]]
     assert all(request["article"] == "Whole draft" for request in requests)
     assert report["source_pages"] == [1, 2, 3]
 

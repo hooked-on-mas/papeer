@@ -31,6 +31,23 @@ REVIEW_SCHEMA = {
                        "page": {"type": "integer"}}}}}}
 
 
+def _context(sources: list[dict], pages: set[int]) -> list[dict]:
+    # Include complete cited pages and their neighbors, not just a short supporting
+    # quote. This prevents equating an illustrative figure with a separate sample test.
+    nearby = pages | {page + delta for page in pages for delta in (-1, 1)}
+    return [{"page": unit["page"], "text": unit["text"]} for unit in sources if unit["page"] in nearby]
+
+
+def _paragraph_pages(article: str, pages: set[int]) -> set[int]:
+    """A comparison can cite its other experiment far outside the current chunk."""
+    linked = set(pages)
+    for paragraph in article.split("\n\n"):
+        cited = {int(page) for _, page in CITATION.findall(paragraph)}
+        if cited & pages:
+            linked.update(cited)
+    return linked
+
+
 def normalize_citation_code(article: str) -> str:
     """A citation is UI, never code; repair only code spans consisting entirely of citations."""
     article = re.sub(r"`(\[p\.\d+\]\(papeer://[0-9a-f]{32}/\d+\)(?:\s+\[p\.\d+\]\(papeer://[0-9a-f]{32}/\d+\))*)`",
@@ -83,9 +100,9 @@ def review_article(article: str, paper_id: str, source_units: list[dict], provid
                    validate: Callable[[str], list[str]] | None = None) -> tuple[str, dict]:
     """One review pass over every original page, not the potentially lossy research notes.
 
-    Edits are local and must quote both the draft and the source. Invalid locations/quotes fail the
-    job after a bounded retry; semantically rejected edits stay unapplied. The caller audits the
-    complete revised article before publication.
+    Each chunk is the primary scope (review_pages); neighboring and same-paragraph cited pages are
+    supplied as context. Edits are local and must quote both the draft and the source. Invalid
+    locations/quotes fail the job after a bounded retry; semantically rejected edits stay unapplied.
     """
     from papeer.pdf.pdf_engine import batches
 
@@ -98,8 +115,9 @@ def review_article(article: str, paper_id: str, source_units: list[dict], provid
     for index, chunk in enumerate(chunks):
         check_cancel(cancel)
         progress(f"原文とサマリーを照合 {index + 1}/{len(chunks)}")
-        sources = indexed_sources([{"page": x["page"], "text": x["text"]} for x in chunk])
-        request = {"paper_id": paper_id, "article": article, "source_pages": sources}
+        pages = {x["page"] for x in chunk}
+        sources = indexed_sources(_context(source_units, _paragraph_pages(article, pages)))
+        request = {"paper_id": paper_id, "article": article, "review_pages": sorted(pages), "source_pages": sources}
         for attempt in range(2):
             check_cancel(cancel)
             data = json.dumps(request, ensure_ascii=False)
