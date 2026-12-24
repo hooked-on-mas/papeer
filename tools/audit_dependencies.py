@@ -30,6 +30,13 @@ ROOT = Path(__file__).resolve().parents[1]
 ECOSYSTEMS = ("python", "javascript", "rust")
 # Pinned so that an audit never runs an unreviewed release of the auditing tool itself; raise it by hand.
 PIP_AUDIT = "2.10.1"
+# Python advisories accepted by the owner while no fixed release exists; every other one still fails the
+# audit. Remove an entry as soon as a fixed version is out, and never add one without asking.
+ACCEPTED_PYTHON = (
+    # Pillow <= 13.0.0: ImageMath's integer divide / modulo crashes on INT32_MIN and -1. Neither Papeer nor
+    # its dependencies call ImageMath, and the Web version holds no Pillow. Accepted 2026-12-24.
+    "CVE-2026-137940",
+)
 
 # (command, cwd, capture output?) -> (exit code, captured stdout+stderr or "")
 Runner = Callable[[list[str], Path, bool], tuple[int, str]]
@@ -74,7 +81,8 @@ def audit_python(root: Path, runner: Runner, which: Which) -> Result:
             return Result("python", "found", "uv export に失敗しました（上の出力を確認してください）")
         # --disable-pip: audit the pinned list as is, without installing or resolving anything.
         code, _ = runner([uvx, f"pip-audit@{PIP_AUDIT}", "--requirement", str(requirements), "--disable-pip",
-                          "--progress-spinner", "off"], root, False)
+                          "--progress-spinner", "off",
+                          *(part for name in ACCEPTED_PYTHON for part in ("--ignore-vuln", name))], root, False)
     return _finish("python", code, "pip-audit")
 
 

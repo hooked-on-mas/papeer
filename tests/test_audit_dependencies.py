@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.audit_dependencies import ECOSYSTEMS, PIP_AUDIT, audit, main
+from tools.audit_dependencies import ACCEPTED_PYTHON, ECOSYSTEMS, PIP_AUDIT, audit, main
 
 ROOT = Path("C:/repo")
 TOOLS = {"uv": "C:/bin/uv.exe", "uvx": "C:/bin/uvx.exe", "pnpm": "C:/bin/pnpm.CMD", "cargo": "C:/bin/cargo.exe"}
@@ -38,6 +38,9 @@ def test_every_check_runs_on_the_lock_files():
     export, pip_audit, pnpm, cargo_version, cargo = commands
     assert export[:3] == ["C:/bin/uv.exe", "export", "--frozen"] and "--all-groups" in export
     assert pip_audit[:2] == ["C:/bin/uvx.exe", f"pip-audit@{PIP_AUDIT}"] and "--disable-pip" in pip_audit
+    # Only the advisories the owner accepted are left out, each by its own name.
+    assert [pip_audit[at + 1] for at, part in enumerate(pip_audit) if part == "--ignore-vuln"] == list(ACCEPTED_PYTHON)
+    assert ACCEPTED_PYTHON == ("CVE-2026-137940",)
     assert pip_audit[pip_audit.index("--requirement") + 1] == export[-1]
     assert not Path(export[-1]).exists()  # The exported list lives in a temporary folder.
     assert pnpm == ["C:/bin/pnpm.CMD", "audit"] and tools.calls[2][1] == ROOT / "frontend"

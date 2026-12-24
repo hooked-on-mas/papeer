@@ -309,10 +309,10 @@ def test_migration_safety_guards_wal_target_live_sidecar_and_rollback(tmp_path, 
 
     # 3. Live platform check detects active sidecar PID read-only without creating files in from_root.
     monkeypatch.setenv("LOCALAPPDATA", str(fix["from_root"]))
-    monkeypatch.setattr("sys.platform", "win32")
     (fix["legacy_device"] / "instances" / "live.json").write_text(json.dumps({"pid": os.getpid()}), "utf-8")
     before_files = sorted(p.relative_to(fix["from_root"]) for p in fix["from_root"].rglob("*"))
-    with pytest.raises(migrator.MigrationError, match="sidecar"):
+    with monkeypatch.context() as windows, pytest.raises(migrator.MigrationError, match="sidecar"):
+        windows.setattr("sys.platform", "win32")  # Only here: the locks taken below are the real platform's.
         migrator.migrate(from_root=fix["from_root"], to_home=to_home)
     after_files = sorted(p.relative_to(fix["from_root"]) for p in fix["from_root"].rglob("*"))
     assert before_files == after_files

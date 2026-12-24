@@ -54,7 +54,8 @@ def test_native_authority_library_resolution_disk_cold_retry_preserves_full_snap
         with (proof / (phase + '.capture.json')).open('xb') as stream:
             stream.write((json.dumps(capture, indent=2) + '\n').encode('utf8'))
         assert code == 0, f'{phase} failed; raw logs retained at {proof}'
-        assert stderr.read_bytes() == b''
+        # The refusals this worker provokes are logged; nothing else may be.
+        assert all(line.startswith(b'canonical authority denied (POST /api/edits/') for line in stderr.read_bytes().splitlines())
         state = json.loads(output.read_bytes())
         assert state['phase'] == phase and isinstance(state['ownPid'], int) and state['ownPid'] > 0
         assert len(state['denied']) == 12 and set(state['denied'].values()) == {403}

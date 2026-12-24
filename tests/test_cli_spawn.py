@@ -64,6 +64,16 @@ def wait_for(condition, timeout: float, what: str):
         time.sleep(0.1)
 
 
+def has_ended(info: discovery.InstanceInfo) -> bool:
+    if os.name != "nt":
+        # Started by this very process, it stays listed after its end until it is waited for.
+        try:
+            os.waitpid(info.pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+    return not discovery.holder_alive_hint(info)
+
+
 def assert_lock_is_free(root: Path, timeout: float = 5.0) -> None:
     """The library's lock can be taken (a sidecar that has just left may hold it a moment longer: on Windows
     the handle goes when the process has really ended), within `timeout` seconds."""
@@ -100,7 +110,7 @@ def test_the_cli_starts_a_headless_sidecar_and_it_leaves_by_itself(tmp_path, mon
         assert info is not None and info.launcher == "cli" and info.token and len(info.token) == 64
         # Nothing is asked of it any more: it removes its file and frees the library on its own.
         wait_for(lambda: discovery.read_instance(root) is None, 40, "the sidecar to leave")
-        wait_for(lambda: not discovery.holder_alive_hint(info), 20, "its process to end")
+        wait_for(lambda: has_ended(info), 20, "its process to end")
         assert_lock_is_free(root)
     finally:
         end_sidecar(root)

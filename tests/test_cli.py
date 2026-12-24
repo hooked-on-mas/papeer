@@ -773,7 +773,9 @@ def test_maint_copy_library_and_forget_library_cli_commands(quick):
     assert payload["data"] == copy_result
     assert payload["sync"] == {"state": "uploaded", "pending": 0}
     assert transport.bodies("POST", "/api/commands/maint/copy-library") == [{"source": "旧ライブラリ", "target": "新ライブラリ"}]
-    assert transport.bodies("POST", "/api/commands/sync") == [{"library": "b", "timeout": 600.0, "pullOnly": False}]
+    # What is left of the 600 seconds, by a clock that has already moved.
+    assert transport.bodies("POST", "/api/commands/sync") == [
+        {"library": "b", "timeout": pytest.approx(600.0, abs=30), "pullOnly": False}]
     assert run(["maint", "copy-library", "--from", "a", "--to", "b", "--timeout", "0"], transport)[0] == 2
 
     taken = FakeTransport({
