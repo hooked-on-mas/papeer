@@ -2,6 +2,7 @@ import { authToken, backendUrl } from '../../api/connection.ts';
 import { createDesktopProviderOffline, NativeOfflineRejected } from './provider/offline/providerOffline.ts';
 import { createDesktopProviderOwner } from './provider/providerOwner.ts';
 import { createDesktopEditRepository } from './editRepository.ts';
+import { lastDeviceCopy } from '../browser/provider/lastDeviceCopy.ts';
 import { BrowserMarkdownDraftPort } from '../browser/canonicalMarkdownDrafts.ts';
 import { BrowserAnnotationAppendDraftPort } from '../browser/annotationAppendDrafts.ts';
 import { BrowserReaderStatePort } from '../browser/readerState.ts';
@@ -20,8 +21,8 @@ import { RuntimeIoGate, type RuntimeIoGateHooks } from '../../runtime/lifecycle/
 import { admissionHeader, authorizationHeader, bootstrapRoutes as routes, hostLeaseHeader, type BootstrapBody, type BootstrapPath, type ContextWire, type DiscoveryWire, type InspectWire, type RevalidateWire } from './canonicalBootstrapWire.ts';
 
 type Lease = { id: string; active: boolean };
-type Handle = { id: string; provider?: boolean; offline?: boolean };
-type Proof = { lease: Lease; admission: string; fingerprint: string; scope: EditScope; peerId: string; provider?: boolean; offline?: boolean };
+type Handle = { id: string; provider?: boolean; offline?: boolean; copy?: boolean };
+type Proof = { lease: Lease; admission: string; fingerprint: string; scope: EditScope; peerId: string; provider?: boolean; offline?: boolean; copy?: boolean };
 type DesktopBinding = { lease: Lease };
 type DesktopOperation = { lease: Lease; admission: string; signal: AbortSignal };
 
@@ -121,7 +122,10 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
           throw new Error('offline-request-failed');
         }
         if (providerOperation && (response.status === 401 || detail === 'canonical-authority-denied')) provider.invalidateOperation(providerOperation);
-        else if (response.status === 401 || (detail === 'canonical-authority-denied' && !(path === routes.release && response.status === 403))) invalidate();
+        else if (response.status === 401 || (detail === 'canonical-authority-denied' && !(path === routes.release && response.status === 403))) {
+          // Its lease ends with all the others; still held, the ended connection would keep a new one from being made.
+          provider.invalidateOperation(); invalidate();
+        }
         throw new Error('native-request-failed');
       }
       if (closed || (lease && !lease.active)) throw new Error('host-unavailable');
@@ -135,13 +139,13 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
     if (typeof id !== 'string' || !id) throw new Error('invalid-lease-response');
     const object = Object.freeze({}) as HostLease, lease = { id, active:true }; leases.set(object,lease); liveLeases.add(lease); return object;
   }
-  function makeProof(lease: Lease, value: InspectWire, provider = false): ActiveLibraryProof {
+  function makeProof(lease: Lease, value: InspectWire, provider = false, copy = false): ActiveLibraryProof {
     if (!value || typeof value.admissionId !== 'string' || !value.admissionId || !validScope(value.scope) || !validId(value.peerId) || typeof value.fingerprint !== 'string' || value.fingerprint.length !== 64 || !/^[0-9a-f]{64}$/.test(value.fingerprint)) throw new Error('invalid-admission-response');
     validateStructure(editSchema, 'DatasetScope', value.scope);
     const scope = Object.freeze({ ...value.scope }); const object = Object.freeze({ scope }) as ActiveLibraryProof;
     const offlineMode = value.authorizationMode === 'provider-offline';
     if ((offlineMode && !provider) || (provider && value.authorizationMode === 'local') || (!provider && value.authorizationMode === 'provider-online')) throw new Error('invalid-admission-response');
-    proofs.set(object,{ lease, admission:value.admissionId, fingerprint:value.fingerprint, scope, peerId:value.peerId, provider, offline:offlineMode }); return object;
+    proofs.set(object,{ lease, admission:value.admissionId, fingerprint:value.fingerprint, scope, peerId:value.peerId, provider, offline:offlineMode, copy }); return object;
   }
   async function verify(proof: Proof, signal: AbortSignal) {
     const response = admission(await bootstrap(routes.revalidate,{},signal,proof.lease,proof.admission),false);
@@ -265,6 +269,23 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
     getProvider() { return provider; },
     getOffline() { return offline; },
     providerOffline(value) { return !!knownProof(value).offline; },
+    async deviceCopies(signal) {
+      // A lease of its own: neither the end of the Google session nor a passphrase lock reaches it.
+      const local = context(await bootstrap(routes.readContext, {}, signal));
+      if (local.status !== 'ready') return [];
+      const lease = newLease(local.leaseId);
+      const result = object(await wire('/api/edits/provider-owner/offline/device-copies', {}, signal, leaseOf(lease)), 'invalid-device-copies');
+      if (!Array.isArray(result.libraries)) throw new Error('invalid-device-copies');
+      return result.libraries.map((entry: unknown) => {
+        const item = object(entry, 'invalid-device-copies');
+        if (item.authorizationMode !== 'provider-offline' || item.leaseId !== local.leaseId || !validId(item.requestId) || typeof item.title !== 'string') throw new Error('invalid-device-copies');
+        const handle = Object.freeze({}) as LibraryHandle;
+        handles.set(handle, { id:textProviderId(item.handleId), provider:true, offline:true, copy:true });
+        return { lease, handle, requestId:item.requestId, title:item.title };
+      });
+    },
+    providerDeviceCopy(value) { return !!knownProof(value).copy; },
+    deviceCopyMemory: lastDeviceCopy,
     storageKind(value) { return knownProof(value).provider ? 'google-drive' : 'local'; },
     openReplication(value, signal) { if (knownProof(value).offline) throw new Error('provider-offline-transfer-denied'); return provider.openCurrentReplication(value, signal); },
     async readHold() {
@@ -303,7 +324,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       const lease = leaseOf(value), saved = handles.get(handle); if (!saved) throw new Error('invalid-handle');
       const result = admission(await bootstrap(routes.inspect,{ handleId:saved.id },signal,lease),true);
       if (saved.offline && result.authorizationMode !== 'provider-offline') throw new Error('invalid-offline-admission');
-      return makeProof(lease,result,!!saved.provider);
+      return makeProof(lease,result,!!saved.provider,!!saved.copy);
     },
     async revalidate(value,signal) { await verify(proofOf(value),signal); },
     sameAdmission(previous,next) { const a = proofOf(previous,false), b = proofOf(next); return a.fingerprint === b.fingerprint && sameScope(a.scope,b.scope); },

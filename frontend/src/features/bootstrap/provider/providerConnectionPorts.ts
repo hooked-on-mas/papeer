@@ -51,6 +51,8 @@ export interface ProviderConnectionBridge {
   openInstalled(target: ProviderInstalledLibrary, signal: AbortSignal, beforeActivate?: () => Promise<void>): Promise<boolean>;
   /** Whether the connection section should open and prepare itself at startup. */
   hasSaved?(): boolean;
+  /** False while the page is hidden away and its connection is kept for the return. */
+  pageAvailable?(): boolean;
   prepareDisconnect(): Promise<ScopeLeaveResult>;
 }
 

@@ -84,7 +84,7 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
     if (!cache) notify();
   });
   const assertOpen = () => { if (closed) throw new Error('provider-host-closed'); };
-  const acquire = (signal: AbortSignal, mode: 'online' | 'existing-only' = 'online') => acquiring ??= (async () => {
+  const openCache = (signal: AbortSignal, mode: 'online' | 'existing-only') => acquiring ??= (async () => {
     assertOpen(); cache = await acquireCloudProviderCache(signal, mode);
     if (closed) { await cache.close(); throw new Error('provider-host-closed'); }
     driver = assembleBrowserBootstrapHostDriver(cache.authority, {
@@ -96,6 +96,18 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
     activation = new ProviderActivation(cache.authority, issuer, inspection);
     unsubscribeAuthority = cache.authority.subscribe(notify);
   })().catch(error => { acquiring = undefined; throw error; });
+  const acquire = async (signal: AbortSignal, mode: 'online' | 'existing-only' = 'online') => {
+    // An opening that may not create the cache must not answer for one that may.
+    if (mode === 'online' && acquiring && !cache) await acquiring.catch(() => undefined);
+    return openCache(signal, mode);
+  };
+  /** A grant outlives the authority it was issued under when a check of the remote side failed; forget it then. */
+  const liveGrant = () => {
+    if (!activeGrant) return false;
+    // Its lease is part of it: the account alone can still be the right one.
+    try { parts().issuer.currentOwner(activeGrant, new AbortController().signal); return true; }
+    catch { issuer?.disconnect(activeGrant); if (admitted?.grant === activeGrant) admitted = undefined; activeGrant = undefined; return false; }
+  };
   const parts = () => {
     assertOpen(); if (!cache || !driver || !issuer || !preparation || !activation) throw new Error('provider-host-not-ready');
     return { cache, driver, issuer, preparation, activation };
@@ -231,9 +243,10 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
       },
       forget: forgetLastLibrary,
     }),
+    canReconnectSaved: () => google.hasSavedToken(),
     async reconnectSaved(signal) {
       assertOpen();
-      if (activeGrant || admitted || parked || connecting || offlineUnlocking || offlineBroker || !google.hasSavedToken()) return null;
+      if (liveGrant() || admitted || parked || connecting || offlineUnlocking || offlineBroker || !google.hasSavedToken()) return null;
       connecting = true; const epoch = lifecycle;
       try {
         const principal = await google.resume(signal); if (!principal) return null;
@@ -256,6 +269,9 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
       assertOpen(); if (offlineUnlocking) throw new Error('offline-lock-required');
       if (offlineBroker) { offlineBroker = undefined; cache?.authority.invalidate(); }
       discardParked(); admitted = undefined; connecting = true;
+      // A login whose library could not be opened left its grant behind. Ending it first keeps the new sign-in from
+      // also ending what is in use from this browser's copy.
+      if (activeGrant) { issuer?.disconnect(activeGrant); activeGrant = undefined; }
       let login: ReturnType<typeof google.connect>;
       try { login = google.connect({ selectAccount: !!options?.selectAccount }, signal); } catch (error) { connecting = false; throw error; }
       return (async () => {
@@ -453,7 +469,15 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
       parts().issuer.disconnect(grant); await google.disconnectAndWait(); activeGrant = undefined;
     },
   });
-  return { facade, openReplication(proof: ActiveLibraryProof, signal: AbortSignal) {
+  /** What this browser can go on with while Google is out of reach. A passphrase session keeps the cache to itself. */
+  const deviceCopies = async (signal: AbortSignal) => {
+    assertOpen(); if (offlineUnlocking || offlineBroker) return [];
+    await acquire(signal, 'existing-only'); const { cache, driver } = parts();
+    const fresh = await cache.authority.discover(signal);
+    if (fresh.status !== 'ready') return [];
+    const copies = await driver.listDeviceCopies(fresh.lease, signal); admittedLeases.add(fresh.lease); return copies;
+  };
+  return { facade, deviceCopies, openReplication(proof: ActiveLibraryProof, signal: AbortSignal) {
       if (!activeGrant || parts().cache.authority.isOffline(proof)) throw new Error('provider-grant-invalid'); return facade.openReplication(activeGrant, proof, signal);
     }, offline, ownsLease(lease: import('../../../features/bootstrap/bootstrapPorts.ts').HostLease) { return admittedLeases.has(lease); }, get driver() { return driver; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

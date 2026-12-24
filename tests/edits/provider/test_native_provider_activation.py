@@ -560,6 +560,27 @@ def test_hub_disconnect_retires_old_operations_before_drain(context):
     with pytest.raises(AuthorityError): hub._operations.resolve(operation, auth, lease)
 
 
+def test_health_answers_while_a_long_transaction_holds_the_registry(context):
+    """A slow read of the whole library must not look like a lost Google connection to the window."""
+    import threading
+    registry, auth, lease, _owner, verifier, _plan = context
+    verifier.current = lambda: {'digest': 'a' * 64, 'generation': 1}
+    verifier.health_current = lambda _principal: True
+    hub = NativeProviderHub(registry, verifier); operation = hub._operations.capture_owner(auth, lease)
+    entered, release = threading.Event(), threading.Event()
+    def held():
+        with registry._lock: entered.set(); assert release.wait(10)
+    thread = threading.Thread(target=held); thread.start(); assert entered.wait(5)
+    found, done = [], threading.Event()
+    def ask(): found.append(hub.health(auth, lease, operation)); done.set()
+    asker = threading.Thread(target=ask); asker.start()
+    try:
+        assert done.wait(2) and found == [{'active': True}]
+        with pytest.raises(AuthorityError): hub.health(auth, 'forged-lease', operation)
+    finally:
+        release.set(); thread.join(5); asker.join(5)
+
+
 def test_cancel_lookup_does_not_wait_for_held_provider_lock(context):
     import threading
     from types import SimpleNamespace

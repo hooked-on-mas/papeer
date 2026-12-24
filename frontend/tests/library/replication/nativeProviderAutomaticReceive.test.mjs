@@ -118,7 +118,7 @@ test('revocation while a pass and a queued tail are pending sends no later pass'
   t.mock.timers.tick(30000); await settle(); assert.equal(f.pending.length, 1);
 });
 
-test('health poll tolerates up to two transient failures, resets on success, and invalidates on three or active=false', async t => {
+test('health poll never ends the connection on slow or missing answers, only on active=false', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const revoked = [];
   let healthResponses = [];
@@ -145,19 +145,14 @@ test('health poll tolerates up to two transient failures, resets on success, and
   t.after(unsub);
   await owner.connect(signal);
 
-  // Two transient errors do not invalidate; a healthy response resets the counter.
-  healthResponses = [new Error('timeout-1'), new Error('timeout-2'), { active: true }, new Error('timeout-3'), new Error('timeout-4')];
-  for (let i = 0; i < 5; i++) { t.mock.timers.tick(2000); await settle(); }
+  // A sidecar busy for a long time (a large read, commands of the CLI) answers late or not at all.
+  healthResponses = Array.from({ length: 30 }, (_, i) => new Error('timeout-' + i));
+  for (let i = 0; i < 30; i++) { t.mock.timers.tick(2000); await settle(); }
+  assert.equal(healthResponses.length, 0);
   assert.equal(revoked.length, 0);
 
-  // Third consecutive error invalidates.
-  healthResponses = [new Error('timeout-5')];
-  t.mock.timers.tick(2000); await settle();
-  assert.equal(revoked.length, 1);
-
   // Explicit { active: false } invalidates immediately on the first poll.
-  await owner.connect(signal);
   healthResponses = [{ active: false }];
   t.mock.timers.tick(2000); await settle();
-  assert.equal(revoked.length, 2);
+  assert.equal(revoked.length, 1);
 });

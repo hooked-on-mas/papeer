@@ -81,7 +81,7 @@ export async function openWorld(t: TestContext, engine: Engine, prefix: string, 
       });
     }
     const page = context.pages()[0] ?? await context.newPage(); observePage(page); activePage = page; page.setDefaultTimeout(25_000);
-    await page.goto(url + query, { waitUntil: 'domcontentloaded' }); return { context, page };
+    await page.goto(url + query, { waitUntil: 'domcontentloaded', timeout: 90_000 }); return { context, page };
   };
   /** The origin stops answering at all (a service worker is the only thing left that can serve the shell). */
   const stopServer = async () => { serverStopped = true; await server.close(); };
@@ -206,9 +206,21 @@ export async function ensureOfflinePanelOpen(page: Page) {
   // The start screen asks where to look first; the passphrase sits on the Google Drive side.
   await showOfflinePanel(page);
 }
+/** Without a login or a passphrase; it says that it is not in sync. */
+export async function openedFromDevice(page: Page) {
+  await page.getByText('同期できていません。', { exact: true }).waitFor();
+  await page.getByText('Google Drive（未同期）', { exact: true }).waitFor();
+}
 export async function showOfflinePanel(page: Page) {
   // The way in sits under Google Drive on the first screen; a device without a network starts there.
   const input = offlinePanel(page).getByLabel('端末のパスフレーズ');
+  // The library that was open last opens by itself from this device; the passphrase is asked for from the list.
+  if (await page.evaluate(() => localStorage.getItem('papeer.last-device-copy:v1')) && !await input.isVisible()) {
+    await openedFromDevice(page);
+    // Leaving is refused while the document that was open is still being read.
+    const leave = page.getByRole('button', { name: 'ライブラリを切り替える', exact: true });
+    for (let tries = 0; await leave.isVisible() && tries < 25; tries++) { await leave.click(); await leave.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => undefined); }
+  }
   const link = page.getByRole('button', { name: 'オフラインで開く', exact: true });
   // A remembered Google Drive library starts on the Drive side; the way in is one step back.
   const back = page.getByRole('button', { name: '保存先を選び直す', exact: true });

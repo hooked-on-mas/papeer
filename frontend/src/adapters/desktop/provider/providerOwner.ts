@@ -50,17 +50,16 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
   };
   const startHealth = () => {
     if (healthTimer || !currentGrant || !invalidationListeners.size) return;
-    let healthFailures = 0;
     healthTimer = setInterval(() => {
       if (healthFlight || !currentGrant) return;
       const grant = currentGrant, saved = grants.get(grant); if (!saved?.active) return;
       healthFlight = true;
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
       void bridge.call(prefix + 'health', {}, controller.signal, saved).then(value => {
-        healthFailures = 0;
         if (currentGrant === grant && obj(value).active !== true) invalidateOperation(saved.operationId);
       }).catch(() => {
-        if (currentGrant === grant && ++healthFailures >= 3) invalidateOperation(saved.operationId);
+        // A slow or missing answer says nothing about the Google login: a busy sidecar must not end the
+        // connection. A refusal does, and the transport has already ended it (invalidateOperation).
       }).finally(() => { clearTimeout(timer); healthFlight = false; });
     }, 2000);
   };

@@ -217,6 +217,17 @@ test('close controller never forces: a refusal keeps the window, a grant stops t
 });
 
 
+test('closing a library that is not in sync asks first; only the answer closes it', async () => {
+  const order: string[] = []; let unsynced = true;
+  const session = { close: async (options?: { abandonLocked?: boolean }) => { order.push('close:' + !!options?.abandonLocked); return { status: 'allowed' as const }; }, isUnsynced: () => unsynced };
+  const controller = createDesktopCloseController(session, { shutdown: async () => { order.push('shutdown'); }, exit: async () => { order.push('exit'); }, reveal: async () => { order.push('reveal'); } });
+  await controller.request(); assert.equal(controller.getSnapshot(), 'confirm-unsynced'); assert.deepEqual(order, ['reveal']);
+  controller.dismiss(); assert.equal(controller.getSnapshot(), 'idle'); await controller.confirm(); assert.deepEqual(order, ['reveal'], 'cancelled');
+  await controller.request(); await controller.confirm(); assert.deepEqual(order, ['reveal', 'reveal', 'close:true', 'shutdown', 'exit']);
+  order.length = 0; unsynced = false; await createDesktopCloseController(session, { shutdown: async () => {}, exit: async () => {} }).request(); assert.deepEqual(order, ['close:false']);
+});
+
+
 test('Native replication coalesces one trailing pass without losing later work or stop fences', { timeout: 30_000 }, async () => {
   const env = browserGlobals('unit-test-token');
   const scope = { accountId: '00000000-0000-4000-8000-000000000011', libraryId: '00000000-0000-4000-8000-000000000012', epoch: '00000000-0000-4000-8000-000000000013' };

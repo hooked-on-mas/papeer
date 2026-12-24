@@ -1177,6 +1177,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/edits/provider-owner/offline/device-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List Device Copies
+         * @description The Drive libraries this PC holds, for working without Google; no passphrase and no transfer.
+         */
+        post: operations["list_device_copies_api_edits_provider_owner_offline_device_copies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/edits/provider-owner/offline/recover-enrollment": {
         parameters: {
             query?: never;
@@ -5618,6 +5638,44 @@ export interface operations {
         };
     };
     lock_api_edits_provider_owner_offline_lock_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-papeer-host-lease"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Empty"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_device_copies_api_edits_provider_owner_offline_device_copies_post: {
         parameters: {
             query?: {
                 token?: string | null;

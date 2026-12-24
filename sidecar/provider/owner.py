@@ -94,9 +94,14 @@ class ProviderOperationOwner:
             if lease['grant'] != self._grant or lease['path'] != self._path: raise AuthorityError('lease-expired')
 
     def health_hint(self, host):
-        """Non-authoritative loss signal; never use to admit reads or writes."""
+        """Non-authoritative loss signal; never use to admit reads or writes.
+
+        Waits for no lock: one read of a large library, or a command from the CLI, holds the registry for many
+        seconds, and a check that queued behind it would look like a lost connection to the window.
+        """
         if host is not self._verifier: return False
-        self.assert_local_cancel()
+        lease = self._registry._lease(self._authorization, self._lease_id)
+        if lease['grant'] != self._grant or lease['path'] != self._path: raise AuthorityError('lease-expired')
         return not self._invalid.is_set() and host.health_current(self._principal)
 
     def live_evidence(self):

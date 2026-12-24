@@ -144,6 +144,12 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     finally { this.retiringGrant = false; }
   }
 
+  /** A connection the library could not go on with must not stand in the way of the next one; a hidden page keeps it for its return. */
+  private async giveUp(facade: ProviderOwnerFacade, grant: ProviderGrant): Promise<void> {
+    if (this.grant === grant) this.grant = null;
+    if (this.bridge.pageAvailable?.() !== false) await this.retireSavedGrant(facade, grant);
+  }
+
   prepare = (): Promise<void> => {
     if (this.closed || this.closing || this.configured || this.flight) return Promise.resolve();
     return this.operate('preloading', async frame => {
@@ -159,32 +165,37 @@ export class ProviderConnectionSession implements ProviderConnectionController {
         this.configured = result.configured; this.accountChoice = !!result.accountChoice;
         if (result.configured && !this.autoReconnectAttempted && !this.grant && facade.reconnectSaved) {
           this.autoReconnectAttempted = true;
-          const saved = await facade.reconnectSaved(frame.signal).catch(() => null);
-          if (saved) {
-            if (!frame.alive()) {
-              await this.retireSavedGrant(facade, saved);
-              return;
-            }
-            try {
-              await this.afterConnected(facade, saved, frame);
-              if (!frame.alive() && this.grant === saved) {
-                this.grant = null;
-                await this.retireSavedGrant(facade, saved);
-              }
-              return;
-            } catch {
-              if (this.grant === saved) this.grant = null;
-              await this.retireSavedGrant(facade, saved);
-              if (!frame.alive()) return;
-              this.publish({ connected: false, choices: [], phase: 'connect-ready', error: '' });
-              return;
-            }
-          }
-          if (!frame.alive()) return;
+          if (await this.useSaved(facade, frame) || !frame.alive()) return;
         }
         this.publish({ phase: result.configured ? 'connect-ready' : 'unavailable',
           error: result.configured ? '' : 'Google Driveへの接続設定を確認してください。この端末のライブラリは引き続き使えます。' });
       } catch (error) { if (frame.alive()) this.publish({ phase: 'unavailable', error: explanation(error, 'Googleへの接続を準備できませんでした。再確認してください。') }); }
+    }, undefined) ?? Promise.resolve();
+  };
+
+  /** Connect with the login saved on this device; false when there is none that works now. */
+  private async useSaved(facade: ProviderOwnerFacade, frame: Frame): Promise<boolean> {
+    const saved = await facade.reconnectSaved!(frame.signal).catch(() => null);
+    if (!saved) return false;
+    if (!frame.alive()) {
+      await this.retireSavedGrant(facade, saved);
+      return true;
+    }
+    try {
+      await this.afterConnected(facade, saved, frame);
+      if (!frame.alive()) await this.giveUp(facade, saved);
+    } catch {
+      await this.giveUp(facade, saved);
+      if (frame.alive()) this.publish({ connected: false, choices: [], phase: 'connect-ready', error: '' });
+    }
+    return true;
+  }
+  /** The same later on, while a library is in use from this device: no sign-in screen, and no message when it fails. */
+  reconnectSaved = (): Promise<void> => {
+    const facade = this.facade;
+    if (!facade?.reconnectSaved || !this.state.canConnect) return this.prepare();
+    return this.operate('preloading', async frame => {
+      if (!await this.useSaved(facade, frame) && frame.alive()) this.publish({ phase: 'connect-ready', error: '' });
     }, undefined) ?? Promise.resolve();
   };
 
@@ -255,12 +266,15 @@ export class ProviderConnectionSession implements ProviderConnectionController {
     // Choosing an account is an explicit change: nothing remembered carries over to it.
     if (options?.selectAccount) facade.lastLibrary?.forget();
     return this.operate('connecting', async frame => {
+      let grant: ProviderGrant | undefined;
       try {
-        const grant = await facade.connect(frame.signal, options); if (!frame.alive()) return;
+        grant = await facade.connect(frame.signal, options); if (!frame.alive()) return;
         await this.afterConnected(facade, grant, frame);
       } catch (error) {
+        if (grant && facade.releaseOnClose) await this.giveUp(facade, grant);
         if (!frame.alive()) return;
-        this.grant = null; this.publish({ connected: false, choices: [], phase: 'connect-ready',
+        this.grant = null;
+        this.publish({ connected: false, choices: [], phase: 'connect-ready',
           error: explanation(error, 'Googleに接続できませんでした。同じアカウントで再確認してください。') });
       }
     }, undefined) ?? Promise.resolve();

@@ -30,7 +30,7 @@ function WebBootstrapRoot({ session }: { session: BootstrapSession }) {
       && !offline?.pendingGuard && !offline?.busy
       && !(creation && ['preparing', 'unknown', 'pending'].includes(creation.stage));
   }, [session]);
-  const pwa = useWebPwaRuntime(canReload);
+  const pwa = useWebPwaRuntime(canReload, () => session.allowExit());
   // Once a library is open, ask the browser to keep its data (best effort, once per page load).
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const libraryOpen = state.phase === 'ready' && session.getRetainedRuntime() !== null;

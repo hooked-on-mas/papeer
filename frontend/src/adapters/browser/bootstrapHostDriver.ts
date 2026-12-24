@@ -44,6 +44,8 @@ export type BrowserBootstrapHostDriver = BootstrapHostDriver & {
  prepareProviderOwner(lease: HostLease, signal: AbortSignal): Promise<{ issuer: ProviderGrantIssuer; preparation: ProviderJoinPreparation; lease: HostLease }>;
  /** Host-only offline passphrase path. No secret is retained in the handle. */
  admitOffline(lease: HostLease, vaultToken: object, grantId: string, signal: AbortSignal): Promise<ProviderInstalledLibrary>;
+ /** The Drive libraries held here, for use without Google or a passphrase; each is proved again when inspected. */
+ listDeviceCopies(lease: HostLease, signal: AbortSignal): Promise<ProviderInstalledLibrary[]>;
  drainOfflineScopes(): Promise<void>;
  reserveOfflineRetirement(): () => void;
 };
@@ -75,6 +77,8 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
   const leaseOfProof = (proof: ActiveLibraryProof): HostLease => {
     const lease = proofLeases.get(proof); if (!lease) throw new Error('invalid-admission'); return lease;
   };
+  /** Unlocked with the passphrase: locking it again has to find and close these. */
+  const unlocked = (proof: ActiveLibraryProof) => authority.isOffline(proof) && !authority.isDeviceCopy(proof);
   const verify = async (proof: ActiveLibraryProof, signal: AbortSignal): Promise<void> => {
     assertOpen(); const lease = leaseOfProof(proof);
     if (await parts.readHold(signal) !== 'clear') throw new Error('hold-active');
@@ -110,6 +114,14 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
       return { lease, handle, requestId };
       } finally { offlineAdmitting--; }
     },
+    async listDeviceCopies(lease, signal) {
+      assertOpen(); if (await parts.readHold(signal) !== 'clear') throw new Error('hold-active');
+      return (await authority.listDeviceCopies(lease, signal)).map(({ selector, title }) => {
+        const handle = Object.freeze({}) as LibraryHandle;
+        handles.set(handle, { libraryId: selector.scope.libraryId, inspect: async nextSignal => ({ lease, proof: await authority.admitDeviceCopy(lease, selector, nextSignal) }) });
+        return { lease, handle, requestId: selector.requestId, title };
+      });
+    },
     async prepareProviderOwner(lease, signal) {
       assertOpen(); if (!parts.providerVerifier) throw new Error('provider-unconfigured');
       if (open.size) throw new Error('provider-scope-active');
@@ -138,6 +150,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
     },
     storageKind: proof => authority.storageKind(proof),
     providerOffline: proof => authority.isOffline(proof),
+    providerDeviceCopy: proof => authority.isDeviceCopy(proof),
     readHold: signal => parts.readHold(signal),
     async readLocalContext(signal) {
       assertOpen(); const result = await authority.discover(signal);
@@ -168,7 +181,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
       const proof = await authority.inspect(lease, saved.libraryId, signal); proofLeases.set(proof, lease); return proof;
     },
     async openScope(proof, signal) {
-      assertOpen(); const lease = leaseOfProof(proof), openingOffline = authority.isOffline(proof);
+      assertOpen(); const lease = leaseOfProof(proof), openingOffline = unlocked(proof);
       if (openingOffline && offlineRetiring) throw new Error('offline-runtime-active');
       if (openingOffline) offlineOpening++;
       try {
@@ -183,7 +196,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
         peerId: authority.admittedPeerId(proof),
         async reauthorize(next, reauthorizeSignal) {
           if (closed || flight) throw new Error('host-closed'); const nextLease = leaseOfProof(next);
-          const nextOffline = authority.isOffline(next); if (nextOffline && offlineRetiring) throw new Error('offline-runtime-active');
+          const nextOffline = unlocked(next); if (nextOffline && offlineRetiring) throw new Error('offline-runtime-active');
           if (nextOffline) offlineOpening++;
           try { await built.gate.reauthorize(nextLease, next, reauthorizeSignal);
             if (nextOffline) offlineOpen.set(resources, next); else offlineOpen.delete(resources);
@@ -192,7 +205,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
         close: () => flight ??= (async () => { open.delete(resources); offlineOpen.delete(resources); await built.gate.close(); })(),
       };
       open.add(resources);
-      if (authority.isOffline(proof)) offlineOpen.set(resources, proof);
+      if (openingOffline) offlineOpen.set(resources, proof);
       if (signal.aborted || closed) { await resources.close(); throw new DOMException('Cancelled', 'AbortError'); }
       return resources;
       } finally { if (openingOffline) offlineOpening--; }

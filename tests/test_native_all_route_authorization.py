@@ -34,7 +34,8 @@ BOOTSTRAP_LEASED = {'bootstrap/discover', 'bootstrap/peer', 'bootstrap/initializ
                     'bootstrap/release'}
 BOOTSTRAP_BEARER = {'bootstrap/local-context/read', 'bootstrap/local-context/provision'}
 OFFLINE_LEASED = {'provider-owner/offline/unlock', 'provider-owner/offline/open',
-                  'provider-owner/offline/revoke', 'provider-owner/offline/lock'}
+                  'provider-owner/offline/revoke', 'provider-owner/offline/lock',
+                  'provider-owner/offline/device-copies'}
 OFFLINE_PROVIDER = {'provider-owner/offline/enroll', 'provider-owner/offline/query',
                     'provider-owner/offline/recover-enrollment', 'provider-owner/offline/revoke-enrollment'}
 OFFLINE = OFFLINE_LEASED | OFFLINE_PROVIDER
@@ -126,7 +127,7 @@ def payloads(scope, request, handle):
                         'provider-owner/offline/revoke-enrollment')},
         **{path: {'unlockSession': 'matrix-unlock-session-canary', 'handle': 'matrix-handle-canary'}
            for path in ('provider-owner/offline/open', 'provider-owner/offline/revoke')},
-        'provider-owner/offline/lock': {},
+        'provider-owner/offline/lock': {}, 'provider-owner/offline/device-copies': {},
     }
 
 
@@ -208,8 +209,11 @@ def test_every_canonical_route_rejects_missing_forged_foreign_released_and_revok
     # A valid local lease/admission does not authorize provider enrollment.
     # Nor do fabricated unlock handles grant access. Lock is deliberately
     # lease-only and idempotent, so a missing admission must not reject it.
-    for path in sorted(OFFLINE - {'provider-owner/offline/lock'}):
+    for path in sorted(OFFLINE - {'provider-owner/offline/lock', 'provider-owner/offline/device-copies'}):
         assert_denied(client, path, body[path], headers)
+    # A PC without a Drive library has no device copy to offer; the local library is not one.
+    copies = client.post('/api/edits/provider-owner/offline/device-copies', json={}, headers=headers)
+    assert copies.status_code == 200 and copies.json() == {'libraries': []}
     locked = client.post('/api/edits/provider-owner/offline/lock', json={}, headers={'Authorization': AUTH['Authorization'], 'X-Papeer-Host-Lease': lease})
     assert locked.status_code == 200 and locked.json() == {'status': 'locked'}
     assert database_rows() == before

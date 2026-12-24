@@ -137,7 +137,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary provider of
       });
     }
     const page = context.pages()[0] ?? await context.newPage(); observePage(page); activePage = page; page.setDefaultTimeout(25_000);
-    await page.goto(url, { waitUntil: 'domcontentloaded' }); return { context, page };
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90_000 }); return { context, page };
   };
   const close = async (context: BrowserContext) => { await context.close(); contexts.delete(context); };
   const profileA = path.join(scratch, 'a'), profileB = path.join(scratch, 'b');

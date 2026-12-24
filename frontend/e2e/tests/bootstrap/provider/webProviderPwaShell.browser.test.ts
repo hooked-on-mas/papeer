@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
-import { createEnrolledLibrary, fillNote, openNote, openWorld, records, unlock, until, visibleText, type Engine } from '../../../support/provider/offlineOrdinary.ts';
+import { createEnrolledLibrary, fillNote, openNote, openWorld, openedFromDevice, records, until, visibleText, type Engine } from '../../../support/provider/offlineOrdinary.ts';
 
 const registration = (page: Page) => page.evaluate(async () => {
   const found = await navigator.serviceWorker?.getRegistration();
@@ -18,7 +18,7 @@ for (const engine of ['chromium', 'webkit'] as const satisfies Engine[]) {
     assert.equal(seen.controlled, true);
   });
 
-  test(`the built ordinary Web shell starts offline and opens the enrolled Library (${engine})`, { timeout: 480_000 }, async t => {
+  test(`the built ordinary Web shell starts offline and goes on with the last Library (${engine})`, { timeout: 480_000 }, async t => {
     const w = await openWorld(t, engine, 'pwa-shell', { built: true }), profile = w.profile('a');
     const library = `Shell Library ${engine}`, note = `Shell note ${engine}`; let phase = 'online-prepare';
     try {
@@ -40,7 +40,8 @@ for (const engine of ['chromium', 'webkit'] as const satisfies Engine[]) {
       phase = 'offline-cold-start'; a = await w.launch(profile, 'offline', 'unused');
       const state = await registration(a.page); t.diagnostic(`offline start: ${JSON.stringify(state)}`);
       assert.equal(state.controlled, true, 'the shell was served by the worker');
-      await unlock(a.page, library); await openNote(a.page, note);
+      // Neither a login nor the passphrase: the library that was open last is simply there.
+      await openedFromDevice(a.page); await openNote(a.page, note);
       assert.equal(await visibleText(a.page), 'online initial');
       await fillNote(a.page, 'offline durable edit from the cached shell');
       await until(() => records(a.page, id), rows => rows.some(row => !before.has(row.batch.id) && row.receipt.durable && row.receipt.upload === 'pending'), 'offline durable outbox');

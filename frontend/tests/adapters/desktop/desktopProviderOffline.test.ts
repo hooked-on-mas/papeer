@@ -219,3 +219,55 @@ for (const retiredDuringHandoff of ['old', 'candidate'] as const) test(`Native s
   for(const [name,value] of Object.entries(saved)){if(value===undefined)delete target[name];else target[name]=value;}
  }
 });
+
+test('a device copy has its own lease and no passphrase: a lock or a denied listing elsewhere leaves it alone', async () => {
+ const target = globalThis as unknown as Record<string, unknown>, saved = { window:target.window, addEventListener:target.addEventListener, removeEventListener:target.removeEventListener };
+ target.window = { __PAPEER_PORT:4321, __PAPEER_TOKEN:'offline-unit-token' }; target.addEventListener = () => {}; target.removeEventListener = () => {};
+ const scope = { accountId:'00000000-0000-4000-8000-000000000001', libraryId:'00000000-0000-4000-8000-000000000002', epoch:'00000000-0000-4000-8000-000000000003' };
+ const requestId = '00000000-0000-4000-8000-000000000004'; let nextLease = 0, denied = false, invalidations = 0;
+ const fetcher: typeof fetch = async (input, init) => {
+  const path = new URL(String(input)).pathname, lease = new Headers(init?.headers).get('X-Papeer-Host-Lease'); let status = 200, body: unknown;
+  if (path.endsWith('/local-context/read')) body = { status:'ready', leaseId:'lease-'+(++nextLease) };
+  else if (path.endsWith('/offline/device-copies')) { if (denied) { status = 403; body = { detail:'canonical-authority-denied' }; }
+   else body = { libraries:[{ leaseId:lease, handleId:'copy-handle', requestId, title:'Native Library', authorizationMode:'provider-offline' }] }; }
+  else if (path.endsWith('/inspect') || path.endsWith('/revalidate')) body = { admissionId:'native-admission', scope, peerId:'00000000-0000-4000-8000-000000000005', fingerprint:'a'.repeat(64), authorizationMode:'provider-offline' };
+  else if (path.endsWith('/release')) body = { status:'released' }; else throw new Error('unexpected route '+path);
+  return new Response(JSON.stringify(body), { status, headers:{ 'Content-Type':'application/json' } });
+ };
+ const driver = createDesktopBootstrapHostDriver(fetcher), signal = new AbortController().signal;
+ try {
+  driver.subscribeInvalidation(() => { invalidations++; });
+  const [copy] = await driver.deviceCopies!(signal); assert.ok(copy); assert.equal(copy.requestId, requestId); assert.equal(copy.title, 'Native Library');
+  const proof = await driver.inspect(copy.lease, copy.handle, signal);
+  assert.equal(driver.providerOffline!(proof), true); assert.equal(driver.providerDeviceCopy!(proof), true); assert.equal(driver.storageKind!(proof), 'google-drive');
+  assert.throws(() => driver.openReplication!(proof, signal), /provider-offline-transfer-denied/);
+  denied = true; await assert.rejects(driver.deviceCopies!(signal)); assert.equal(invalidations, 0); await driver.revalidate(proof, signal);
+ } finally {
+  await driver.close(); for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete target[name]; else target[name] = value; }
+ }
+});
+
+test('a connection that ends on an ordinary call can be made again without a restart', async () => {
+ const target = globalThis as unknown as Record<string, unknown>, saved = { window:target.window, addEventListener:target.addEventListener, removeEventListener:target.removeEventListener };
+ target.window = { __PAPEER_PORT:4321, __PAPEER_TOKEN:'offline-unit-token' }; target.addEventListener = () => {}; target.removeEventListener = () => {};
+ let next = 0, denied = false, lost = 0, stop = () => {};
+ const fetcher: typeof fetch = async input => {
+  const path = new URL(String(input)).pathname; let status = 200, body: unknown = {};
+  if (path.endsWith('/local-context/read')) body = { status:'ready', leaseId:'local-'+(++next) };
+  else if (path.endsWith('/reconnect-saved')) body = { leaseId:'lease-'+(++next), operationId:'operation-'+next };
+  else if (path.endsWith('/health')) body = { active:!denied };
+  else if (path.endsWith('/discover')) { status = denied ? 403 : 200; body = denied ? { detail:'canonical-authority-denied' } : { libraries:[], creations:[], canCreateLibrary:true }; }
+  return new Response(JSON.stringify(body), { status, headers:{ 'Content-Type':'application/json' } });
+ };
+ const driver = createDesktopBootstrapHostDriver(fetcher), signal = new AbortController().signal, provider = driver.getProvider!()!;
+ try {
+  stop = provider.subscribeInvalidation!(() => { lost++; });
+  const context = await driver.readLocalContext(signal); if (context.status !== 'ready') throw new Error('context');
+  assert.ok(await provider.reconnectSaved!(signal));
+  denied = true; await assert.rejects(driver.discover(context.lease, signal)); assert.equal(lost, 1);
+  denied = false; assert.ok(await provider.reconnectSaved!(signal));
+ } finally {
+  stop();
+  await driver.close(); for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete target[name]; else target[name] = value; }
+ }
+});

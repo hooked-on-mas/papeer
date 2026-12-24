@@ -1,6 +1,7 @@
 import type { ActiveLibraryProof, BootstrapHostDriver, HostLease, LibraryHandle, ScopeResources } from '../../../features/bootstrap/bootstrapPorts.ts';
 import type { ResourceInspectionPort } from '../../../runtime/edits/ports.ts';
 import { createCloudProviderHost } from './cloudProviderHost.ts';
+import { lastDeviceCopy } from './lastDeviceCopy.ts';
 
 /** Dispatches genuine capabilities to their issuing host; local DB and cloud DB never share a lease. */
 export function createProviderCompositeDriver(local: BootstrapHostDriver, inspection?: ResourceInspectionPort): BootstrapHostDriver {
@@ -76,6 +77,9 @@ export function createProviderCompositeDriver(local: BootstrapHostDriver, inspec
       && !!proofDrivers.get(previous)?.sameAdmission(previous, next),
     storageKind: proof => issuing(proof).storageKind?.(proof) ?? 'local',
     providerOffline: proof => issuing(proof).providerOffline?.(proof) ?? false,
+    async deviceCopies(signal) { return closed || localOpen || localOpening || offlineStarting || offlineHeld ? [] : cloud.deviceCopies(signal); },
+    providerDeviceCopy: proof => issuing(proof).providerDeviceCopy?.(proof) ?? false,
+    deviceCopyMemory: lastDeviceCopy,
     subscribeInvalidation(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async close() { if (closed) return; closed = true; globalThis.removeEventListener?.('pagehide', pageHide); unsubLocal(); unsubCloud();
       await cloud.close(); await local.close(); listeners.clear(); },

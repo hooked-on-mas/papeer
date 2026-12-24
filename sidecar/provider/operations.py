@@ -99,6 +99,14 @@ class ProviderOperations:
             raise
         return row[0]
 
+    def resolve_hint(self, token, authorization, lease):
+        """The owner for the advisory health check only; unlike resolve_cancel, it never waits for the registry."""
+        with self._lock:
+            if self._closed: raise AuthorityError('provider-unavailable')
+            row = self._operations.get(token)
+        if row is None or row[1] != authorization or row[2] != lease: raise AuthorityError('provider-operation-invalid')
+        return row[0]
+
     def resolve_cancel(self, token, authorization, lease):
         with self._lock:
             if self._closed: raise AuthorityError('provider-unavailable')

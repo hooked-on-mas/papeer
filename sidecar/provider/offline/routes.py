@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sidecar.host import canonical_host
 from .service import NativeOfflineService
 from .crypto import VaultInvalid
+from .device_copy import device_copies
 from sidecar.host.canonical_host import AuthorityError
 
 class SecretSafeRoute(APIRoute):
@@ -74,6 +75,12 @@ def revoke(body: Selection, auth=Depends(context)):
 @router.post('/lock')
 def lock(_body: Empty, auth=Depends(context)):
     return invoke(service().lock, *auth)
+
+
+@router.post('/device-copies')
+def list_device_copies(_body: Empty, auth=Depends(context)):
+    """The Drive libraries this PC holds, for working without Google; no passphrase and no transfer."""
+    return invoke(device_copies, canonical_host.authority, *auth)
 
 
 @router.post('/recover-enrollment')

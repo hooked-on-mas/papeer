@@ -1,5 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { BootstrapConnection } from '../../features/bootstrap/BootstrapConnection';
 import { createDesktopBootstrapHost, type DesktopBootstrapHost } from './bootstrapEntry';
 import { installTauriCloseRequests } from './desktopWindowClose';
@@ -39,6 +41,18 @@ export function DesktopBootstrapApp({ host }: { host: DesktopBootstrapHost }) {
         renderDocument={binding => <DesktopDocumentLibrary binding={binding} />}
         renderMarkdown={(binding, embedded) => <DesktopMarkdownLibrary binding={binding} embedded={embedded} />} />
     </Suspense>
+    <Dialog open={closeState === 'confirm-unsynced'} onOpenChange={open => { if (!open) host.close.dismiss(); }}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>同期できていません。このまま閉じますか？</DialogTitle>
+          <DialogDescription>まだ送っていない変更はこの端末に保存されています。次に開いて Google にログインしたときに同期します。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => host.close.dismiss()}>キャンセル</Button>
+          <Button type="button" onClick={() => { void host.close.confirm(); }}>このまま閉じる</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
       <span>入力を確定または取り消し、保存を確認してから終了してください。</span>
       <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>

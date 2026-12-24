@@ -45,6 +45,8 @@ export interface ProviderReplication {
  resume(): Promise<void>; suspendAndWait(): Promise<void>;
 }
 export type ProviderInstalledLibrary = Readonly<{ lease: HostLease; handle: LibraryHandle; requestId: string; title?: string }>;
+/** The activation request of the Drive library to continue from this device at the next launch. */
+export interface DeviceCopyMemory { read(): string | null; write(requestId: string | null): void }
 /** Host-held, non-secret pointer to the library this device opened last. It grants nothing by itself. */
 export interface ProviderLastLibrary {
  /** Record the library currently admitted for this grant. */
@@ -79,6 +81,8 @@ export interface ProviderOwnerFacade {
  lastLibrary?: ProviderLastLibrary;
  /** OAuth-free startup reconnection from host-persisted credentials, or null when none are available. */
  reconnectSaved?(signal: AbortSignal): Promise<ProviderGrant | null>;
+ /** False when this host knows it holds no usable login, so that trying would only waste time. */
+ canReconnectSaved?(): boolean;
  /** OAuth-free, one-shot fresh admission of the privately parked exact installed request. */
  resumeRetained?(requestId: string, signal: AbortSignal): Promise<{ grant: ProviderGrant; target: ProviderInstalledLibrary } | null>;
  /** Complete ownership handoff only after the existing editor adoption finishes; false retires unused fresh authority. */
@@ -114,6 +118,14 @@ export interface BootstrapHostDriver {
  storageKind?(proof: ActiveLibraryProof): 'local' | 'google-drive';
  /** Provider-backed local admission, with transfer disabled until fresh online admission. */
  providerOffline?(proof: ActiveLibraryProof): boolean;
+ /**
+  * The Drive libraries this device already holds, for working without Google: no login, no passphrase, and no
+  * transfer. Their edits wait on this device for the next online admission of the same activation.
+  */
+ deviceCopies?(signal: AbortSignal): Promise<readonly ProviderInstalledLibrary[]>;
+ /** Of the offline admissions, one from deviceCopies() (false: unlocked with the passphrase). */
+ providerDeviceCopy?(proof: ActiveLibraryProof): boolean;
+ deviceCopyMemory?: DeviceCopyMemory;
  readHold(signal: AbortSignal): Promise<'clear' | 'held'>;
  readLocalContext(signal: AbortSignal): Promise<LocalContextResult>;
  provisionLocalContext(signal: AbortSignal): Promise<HostLease>;

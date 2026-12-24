@@ -146,12 +146,16 @@ for (const engine of ['chromium','webkit'] as const) test(`ordinary provider cho
   const selectedDescriptor = [...drive.files.values()].find(file=>file.properties?.providerKind==='descriptor')!;
   selectedDescriptor.ownedByMe = false; const postsBeforeDenial = drive.posts.length; held.release();
   assert.equal(await blockedSync,true);
-  await until(async ()=>(await read(a)).phase==='recovery-required');
+  // The library is not stopped: the same runtime goes on from this device's copy, and says so.
+  await a.getByText('同期できていません。',{exact:true}).waitFor();
+  await until(async ()=>{const value=await read(a);return value.phase==='ready'&&!value.provider?.connected;});
   assert.equal(drive.posts.length,postsBeforeDenial); // No next import receipt or outbound edit after observed denial.
   selectedDescriptor.ownedByMe = true;
   // Same account and exact retained scope restore the same editor/outbox; no replacement Library.
-  await a.getByRole('button',{name:'Googleに再接続',exact:true}).click();
-  await until(async ()=>(await read(a)).phase==='ready');
+  // The saved login still works, so nothing has to be clicked.
+  // Only the status: the library itself cannot be read in the moment the connection takes over.
+  await until(async ()=>{const value=await a.evaluate(()=>(window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.status());return value.session.phase==='ready'&&!!value.provider?.connected&&!value.provider.busy;});
+  await a.getByText('同期できていません。',{exact:true}).waitFor({state:'detached'});
   await a.evaluate(()=>(window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.sync());
   assert.equal(await a.evaluate(id=>(window as unknown as {providerOrdinary:ProviderOrdinaryFixture}).providerOrdinary.body(id).then(s=>s?.content),note),'Retained ABC');
   await b.getByRole('button',{name:'ライブラリを切り替える',exact:true}).click();

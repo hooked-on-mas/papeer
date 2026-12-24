@@ -24,7 +24,7 @@ export type PersistentTuple = Readonly<{ grant: CanonicalLocalOwnerGrant; profil
 export type OfflineFence = Readonly<{ header: Readonly<{ key: string; scope: string; value: unknown }>; grant: Readonly<{ key: string; scope: string; value: unknown }> }>;
 type VaultRow = { key: string; scope: string; value: unknown };
 type VaultSession = { lease: HostLease; generation: number; context: string; header: VaultRow; counter: VaultRow; keys: OfflineVaultKeys; decoded: OfflineVaultHeader; next: bigint };
-type ProofRecord = { lease: HostLease; generation: number; tuple: PersistentTuple; offline?: OfflineFence; providerFence?: () => void; providerSync?: (signal: AbortSignal) => Promise<{ assertCurrent(): void; release(): void }>; providerRefresh?: (signal: AbortSignal) => Promise<void> };
+type ProofRecord = { lease: HostLease; generation: number; tuple: PersistentTuple; offline?: OfflineFence; deviceCopy?: true; providerFence?: () => void; providerSync?: (signal: AbortSignal) => Promise<{ assertCurrent(): void; release(): void }>; providerRefresh?: (signal: AbortSignal) => Promise<void> };
 export type HostOperation = Readonly<{ signal: AbortSignal }>;
 type OperationDatabaseScope = { active: boolean; transactions: Set<IDBTransaction>; database?: IDBDatabase; opening?: Promise<IDBDatabase> };
 type OperationRecord = { family: 'library' | 'namespace-owner'; providerReplication?: true; lease: HostLease; generation: number; grant: CanonicalLocalOwnerGrant; tuple: PersistentTuple | null; signal: AbortSignal; offline?: OfflineFence; providerFence?: () => void };
@@ -121,7 +121,7 @@ export class LocalHostAuthority {
  /** Host-private replication capture. Ordinary scope resources never receive this collaborator. */
  captureProviderReplication(lease: HostLease, proof: ActiveLibraryProof, signal: AbortSignal): HostOperation {
   const ordinary = this.capture(lease, proof, signal), captured = this.captureRecord(ordinary);
-  if (!captured.tuple?.provider || captured.offline) throw new Error('provider-admission-required');
+  if (!captured.tuple?.provider || this.isOffline(proof)) throw new Error('provider-admission-required');
   const operation = Object.freeze({ signal });
   this.operations.set(operation, Object.freeze({ ...captured, providerReplication: true })); return operation;
  }
@@ -349,7 +349,54 @@ export class LocalHostAuthority {
   } catch { if (signal.aborted) throw new DOMException('Cancelled', 'AbortError'); throw new Error('offline-unlock-failed'); }
  }
  isOffline(proof: ActiveLibraryProof): boolean {
-  const record = this.proofs.get(proof); if (!record) throw new Error('host-proof-invalid'); return !!record.offline;
+  const record = this.proofs.get(proof); if (!record) throw new Error('host-proof-invalid'); return !!record.offline || !!record.deviceCopy;
+ }
+ isDeviceCopy(proof: ActiveLibraryProof): boolean {
+  const record = this.proofs.get(proof); if (!record) throw new Error('host-proof-invalid'); return !!record.deviceCopy;
+ }
+ /** The Drive libraries activated in this browser. Listing admits nothing; each is proved when it is opened. */
+ async listDeviceCopies(lease: HostLease, signal: AbortSignal): Promise<{ selector: OfflineActivationSelector; title: string }[]> {
+  const operation = this.captureNamespaceOwner(lease, signal), context = this.captureRecord(operation).grant.namespaceId;
+  const [bindings, intents, controls, profiles] = await canonicalHostTransaction<VaultRow[][]>(this, operation,
+   ['canonicalProviderBindings', 'canonicalProviderIntents', 'datasetControls', 'canonicalProfiles'], 'readonly', (tx, _tuple, finish) => {
+    const requests = [tx.objectStore('canonicalProviderBindings').index('scope').getAll(context), tx.objectStore('canonicalProviderIntents').index('scope').getAll(context),
+     tx.objectStore('datasetControls').getAll(), tx.objectStore('canonicalProfiles').getAll()];
+    let left = requests.length; for (const request of requests) request.onsuccess = () => { if (--left === 0) finish(requests.map(item => item.result)); };
+   });
+  this.captureRecord(operation); const copies: { selector: OfflineActivationSelector; title: string }[] = [];
+  for (const row of bindings) {
+   try {
+    const binding = row.value as CanonicalProviderBinding, identity = JSON.stringify([binding.scope.accountId, binding.scope.libraryId]);
+    const activated = intents.map(intent => intent.value as { bindingId?: unknown; phase?: unknown; requestId: string }).filter(intent => intent.bindingId === binding.id && intent.phase === 'activated');
+    const active = (controls.find(control => control.key === identity)?.value as DatasetControlRecord | undefined)?.active;
+    const title = (profiles.find(profile => profile.key === identity)?.value as CanonicalLibraryProfile | undefined)?.title;
+    if (activated.length !== 1 || !active || !title || canonicalJson(active.scope) !== canonicalJson(binding.scope)) continue;
+    const selector: OfflineActivationSelector = { ownerNamespace: context, requestId: activated[0].requestId, scope: { ...binding.scope },
+     binding: structuredClone(binding), manifestId: active.id, checkpointSha256: active.checkpointSha256 };
+    validateOfflineSelector(selector, context); copies.push({ selector, title });
+   } catch { /* One that cannot be described is left out; the others stay usable. */ }
+  }
+  return copies;
+ }
+ /**
+  * Use one of them without Google and without a passphrase. The proof carries no provider authority, so nothing can be
+  * transferred under it: edits wait in this browser for the next online admission of the same activation.
+  */
+ async admitDeviceCopy(lease: HostLease, selector: OfflineActivationSelector, signal: AbortSignal): Promise<ActiveLibraryProof> {
+  const operation = this.captureNamespaceOwner(lease, signal), owner = this.captureRecord(operation), context = owner.grant.namespaceId;
+  const guard = () => { signal.throwIfAborted(); this.captureRecord(operation); };
+  validateOfflineSelector(selector, context);
+  const rows = await readOfflineActivationRows(this, operation, selector, guard); guard();
+  if (!rows.profile || !rows.peer || !rows.control || !rows.manifest || !rows.binding) throw new Error('device-copy-invalid');
+  const tuple: PersistentTuple = { grant: owner.grant, profile: rows.profile.value, peer: rows.peer.value,
+   control: rows.control.value, manifest: rows.manifest.value, scope: selector.scope,
+   provider: { ownerNamespace: context, requestId: selector.requestId, binding: rows.binding.value } };
+  if (canonicalJson(offlineSelector(tuple)) !== canonicalJson(selector)) throw new Error('device-copy-invalid');
+  await validateOfflineActivationRows(rows, tuple); guard();
+  const second = await readOfflineActivationRows(this, operation, selector, guard); guard();
+  if (!sameStoredValue(second, rows)) throw new Error('host-admission-changed');
+  const proof = Object.freeze({ scope: Object.freeze({ ...tuple.scope }) }) as ActiveLibraryProof;
+  this.proofs.set(proof, { lease, generation: this.generation, tuple: freezeDeep(structuredClone(tuple)), deviceCopy: true }); return proof;
  }
  /** All titles are obtained only after the vault passphrase and each grant validate. */
  async listOfflineVault(lease: HostLease, vaultToken: object, signal: AbortSignal): Promise<{ id: string; proof: ActiveLibraryProof; title: string }[]> {

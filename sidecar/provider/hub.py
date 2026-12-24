@@ -334,7 +334,7 @@ class NativeProviderHub:
             return list(pool.map(inspect_entry, entries))
 
     def health(self, authorization, lease, operation):
-        owner = self._operations.resolve_cancel(operation, authorization, lease)
+        owner = self._operations.resolve_hint(operation, authorization, lease)
         return {'active': owner.health_hint(self._host)}
 
     def resolve_selection(self, authorization, lease, operation, handle):

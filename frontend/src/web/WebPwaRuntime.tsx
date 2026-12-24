@@ -23,7 +23,7 @@ export interface WebPwaRuntimeState {
   dismissCacheNotice(): void;
 }
 
-export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
+export function useWebPwaRuntime(canReload: () => boolean, beforeReload: () => void = () => {}): WebPwaRuntimeState {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
   const [install, setInstall] = useState<InstallPrompt>();
   const [standalone, setStandalone] = useState(() => typeof window !== 'undefined' && (
@@ -39,6 +39,8 @@ export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
   const applyRequested = useRef(false);
   const canReloadRef = useRef(canReload);
   canReloadRef.current = canReload;
+  const beforeReloadRef = useRef(beforeReload);
+  beforeReloadRef.current = beforeReload;
 
   useEffect(() => {
     const updateOnline = () => setOnline(navigator.onLine);
@@ -86,7 +88,7 @@ export function useWebPwaRuntime(canReload: () => boolean): WebPwaRuntimeState {
     };
 
     const controllerChanged = () => {
-      if (applyRequested.current) window.location.reload();
+      if (applyRequested.current) { beforeReloadRef.current(); window.location.reload(); }
       else inspect();
     };
 

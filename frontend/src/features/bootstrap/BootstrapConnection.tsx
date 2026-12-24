@@ -9,6 +9,7 @@ import type { BootstrapSession } from './BootstrapSession';
 import { LibraryRows, NewLibraryForm } from './LibraryRows.tsx';
 import { ProviderConnectionPanel } from './provider/ProviderConnectionPanel.tsx';
 import type { ProviderConnectionState } from './provider/providerConnectionPorts.ts';
+import { UnsyncedBanner } from './UnsyncedBanner.tsx';
 import { ProviderOfflinePanel } from './provider/ProviderOfflinePanel.tsx';
 import type { ProviderOfflineState } from './provider/providerOfflinePorts.ts';
 
@@ -39,29 +40,34 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   const [reconnectRequested, setReconnectRequested] = useState(false);
   const [offlineDialogOpen, setOfflineDialogOpen] = useState(false);
   // Where the user is looking for a library. null: follow what is already going on, else ask.
-  const [choice, setChoice] = useState<Place | null>(() => (lastLocal?.read() === false || session.getProviderConnection()?.hasSaved()) && session.getProviderConnection() ? 'drive' : null);
+  const [choice, setChoice] = useState<Place | null>(() => (lastLocal?.read() === false || session.hasLastDeviceCopy() || session.getProviderConnection()?.hasSaved()) && session.getProviderConnection() ? 'drive' : null);
   const [offlineRequested, setOfflineRequested] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
   const runtime = session.getRetainedRuntime();
-  const offlineRuntime = !!runtime && session.getRuntimeProviderOffline();
+  // Without a login but open from this device; the passphrase way below is separate.
+  const deviceCopy = !!runtime && session.getRuntimeDeviceCopy();
+  const offlineRuntime = !!runtime && !deviceCopy && session.getRuntimeProviderOffline();
   useEffect(() => { if (!offlineRuntime) setReconnectRequested(false); }, [offlineRuntime]);
   useEffect(() => { if (!runtime || state.locked || state.phase !== 'ready') setOfflineDialogOpen(false); }, [runtime, state.locked, state.phase]);
   useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
+    const update = () => { setOnline(navigator.onLine); if (navigator.onLine) session.reconnectNow(); };
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
-  }, []);
+  }, [session]);
   // Kept after the network returns, so that a passphrase being typed does not vanish.
   // Without a network Google Drive cannot connect; the passphrase is the way in.
-  useEffect(() => { if (!online) { setOfflineRequested(true); setChoice(current => current === 'local' ? current : null); } }, [online]);
+  // A library kept on this device opens without either, so then the Google Drive side stays.
+  useEffect(() => { if (!online && !session.hasLastDeviceCopy()) { setOfflineRequested(true); setChoice(current => current === 'local' ? current : null); } }, [online, session]);
+  // Have the login ready before it is asked for: the browser opens Google's window only straight from a click.
+  useEffect(() => { if (deviceCopy && online && provider) void provider.prepare().catch(() => undefined); }, [deviceCopy, online, provider]);
 
   useEffect(() => {
     const resume = () => { void session.resumePage(); };
     const hide = () => session.setPageAvailable(false);
     const beforeUnload = (event: BeforeUnloadEvent) => {
       const creation = session.getSnapshot().creation;
-      if (session.getRetainedRuntime()?.binding.sessions.needsExitConfirmation() ||
+      if (session.getRetainedRuntime()?.binding.sessions.needsExitConfirmation() || session.shouldConfirmUnsyncedExit() ||
           provider?.getSnapshot().pendingGuard || offline?.getSnapshot().pendingGuard || offline?.getSnapshot().busy ||
           (creation && ['preparing', 'unknown', 'pending'].includes(creation.stage))) {
         event.preventDefault(); event.returnValue = '';
@@ -112,7 +118,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   }, [creation, state.phase, providerBlocks, session]);
   const startLocal = () => { setChoice('local'); void session.provisionLocal(); };
   const storageKind = session.getRuntimeStorageKind();
-  const canManageOffline = !!offline && !!offlineState && offlineState.phase !== 'unavailable' && storageKind === 'google-drive';
+  const canManageOffline = !deviceCopy && !!offline && !!offlineState && offlineState.phase !== 'unavailable' && storageKind === 'google-drive';
   const offlineDialogForced = !!offlineState && (offlineState.busy || offlineState.outcome === 'unknown' || offlineState.revocation === 'unknown');
   const offlineDialogVisible = !!runtime && !state.locked && state.phase === 'ready' && canManageOffline
     && (offlineDialogOpen || offlineDialogForced);
@@ -124,15 +130,22 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   const picking = state.phase === 'setup-required' || state.phase === 'choosing';
   // Without Google Drive on this host there is nothing to choose between.
   const place: Place = !provider ? 'local' : choice
-    ?? (showChooserOffline && offlineWanted ? 'offline' : driveActive ? 'drive' : creation || otherCreations.length > 0 ? 'local' : 'menu');
+    ?? (!online && state.deviceCopies.length > 0 ? 'drive' : showChooserOffline && offlineWanted ? 'offline' : driveActive ? 'drive' : creation || otherCreations.length > 0 ? 'local' : 'menu');
   // Outside the chooser the passphrase helps only a library already opened offline.
   const showOffline = showChooserOffline && (picking ? place === 'offline'
     : !!offlineState?.offlineActive || offlineState?.phase === 'unlocked' || !!offlineState?.busy || !!offlineState?.error);
   const driveRecovery = state.phase === 'recovery-required' && storageKind === 'google-drive' && !!provider && !!providerState && (!providerConnected || providerState.busy);
   const driveReopening = driveRecovery && !!providerState?.busy && providerState.phase === 'opening';
+  // What opens without a login is asked for only on the Google Drive side: local-only use never touches it.
+  const listCopies = picking && place === 'drive' && !providerConnected && !runtime;
+  useEffect(() => { if (listCopies) void session.loadDeviceCopies(); }, [listCopies, session]);
+  // While this device's copy takes over from a lost connection, the open pages stay in sight.
+  const covered = state.locked || state.phase !== 'ready', hidden = covered && !state.continuing;
   const goTo = (next: Place) => { setOfflineRequested(next === 'offline'); setChoice(next); };
   const localCount = state.discovery?.libraries.length ?? 0;
-  const storageLabel = offlineRuntime
+  const storageLabel = deviceCopy
+    ? 'Google Drive（未同期）'
+    : offlineRuntime
     ? 'Google Drive（オフライン）'
     : storageKind === 'google-drive'
       ? 'Google Drive'
@@ -146,9 +159,10 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
 
   return <main className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
     {topNotice}
-    {runtime && <div hidden={state.locked || state.phase !== 'ready'} inert={state.locked || state.phase !== 'ready'}
-      style={state.locked || state.phase !== 'ready' ? { display: 'none' } : undefined}
-      aria-hidden={state.locked || state.phase !== 'ready'} className="flex min-h-0 flex-1 flex-col">
+    {runtime && <div hidden={hidden} inert={covered} style={hidden ? { display: 'none' } : undefined}
+      aria-hidden={hidden} className="flex min-h-0 flex-1 flex-col">
+      {provider && providerState && storageKind === 'google-drive' && !offlineRuntime && (deviceCopy || covered || session.isSyncStalled()) &&
+        <UnsyncedBanner provider={provider} state={providerState} loginNeeded={deviceCopy || covered} online={online} />}
       {offlineRuntime && provider && providerState && (
         <div className="shrink-0 space-y-2 border-b bg-muted/40 px-3 py-1.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -181,7 +195,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
         </Dialog>
       )}
     </div>}
-    {(state.locked || !runtime) && <section className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto bg-muted/30 p-4 sm:p-8" aria-label="ライブラリ">
+    {(state.locked || !runtime) && !state.continuing && <section className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto bg-muted/30 p-4 sm:p-8" aria-label="ライブラリ">
       <div className="w-full max-w-md space-y-5 rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
         <div className="flex items-center gap-3 border-b pb-4">
           <img src={`${import.meta.env.BASE_URL}papeer.png`} alt="" className="size-9 shrink-0 object-contain" />
@@ -228,6 +242,14 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
             {showChooserOffline && <Button type="button" variant="outline" className="w-full" onClick={() => goTo('offline')}>
               <WifiOff className="size-4" />オフラインで開く
             </Button>}
+          </div>}
+          {!providerConnected && state.deviceCopies.length > 0 && <div className="space-y-1.5 border-t pt-3">
+            <h2 className="text-sm font-medium">この端末に保存済みのライブラリ</h2>
+            <p className="text-xs text-muted-foreground">ログインしなくても開けます。変更はこの端末に保存し、次にログインしたときに同期します。</p>
+            <LibraryRows label="この端末に保存済みのライブラリ一覧" rows={state.deviceCopies.map(copy => ({
+              key: copy.requestId, title: copy.title, disabled: busy || providerBlocks,
+              onOpen: () => { void session.openDeviceCopy(copy.requestId); },
+            }))} />
           </div>}
         </div>}
         {picking && place === 'offline' && <div className="space-y-3">
