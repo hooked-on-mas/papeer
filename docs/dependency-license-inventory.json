@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "auditDate": "2026-12-06",
+  "auditDate": "2026-12-24",
   "target": "Windows 11 x64; Python 3.12; Rust x86_64-pc-windows-msvc",
   "projectLicense": "AGPL-3.0-or-later (README.md and LICENSE)",
   "method": [
@@ -20,11 +20,11 @@
     },
     {
       "path": "frontend/pnpm-lock.yaml",
-      "sha256": "a104d6edaadbd42a6ff08c183439a856a8d9b0509f4dc298830647ec9541e00c"
+      "sha256": "5e4d6c730f71751bd9c2049ef1118b8807e4248ca945bed8782ca72d6b7af07c"
     },
     {
       "path": "frontend/src-tauri/Cargo.lock",
-      "sha256": "9d7659b20c2898e7b53058b28012dc2b12f99e1499c631d7e024dc9e41e0dbe6"
+      "sha256": "91b199de95751d68c6ed201ff6050191fd9943d12750b0ef2fd3418a171921b7"
     }
   ],
   "summary": {
@@ -5351,30 +5351,30 @@
       },
       {
         "name": "entities",
-        "version": "6.0.1",
+        "version": "9.0.0",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "production"
         ],
         "license": "BSD-2-Clause",
-        "licenseEvidence": "frontend/node_modules/.pnpm/entities@6.0.1/node_modules/entities/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/entities@9.0.0/node_modules/entities/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "entities@6.0.1",
+        "lockKey": "entities@9.0.0",
         "targetRelevant": true
       },
       {
         "name": "es-toolkit",
-        "version": "1.52.0",
+        "version": "1.54.0",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "production"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/es-toolkit@1.52.0/node_modules/es-toolkit/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/es-toolkit@1.54.0/node_modules/es-toolkit/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "es-toolkit@1.52.0",
+        "lockKey": "es-toolkit@1.54.0",
         "targetRelevant": true
       },
       {
@@ -5822,16 +5822,16 @@
       },
       {
         "name": "hast-util-from-html",
-        "version": "2.0.3",
+        "version": "2.1.0",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "production"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/hast-util-from-html@2.0.3/node_modules/hast-util-from-html/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/hast-util-from-html@2.1.0/node_modules/hast-util-from-html/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "hast-util-from-html@2.0.3",
+        "lockKey": "hast-util-from-html@2.1.0",
         "targetRelevant": true
       },
       {
@@ -8029,16 +8029,16 @@
       },
       {
         "name": "parse5",
-        "version": "7.3.0",
+        "version": "8.1.1",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "production"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/parse5@7.3.0/node_modules/parse5/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/parse5@8.1.1/node_modules/parse5/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "parse5@7.3.0",
+        "lockKey": "parse5@8.1.1",
         "targetRelevant": true
       },
       {
@@ -8557,30 +8557,30 @@
       },
       {
         "name": "semver",
-        "version": "6.3.1",
+        "version": "6.3.2",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "ISC",
-        "licenseEvidence": "frontend/node_modules/.pnpm/semver@6.3.1/node_modules/semver/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/semver@6.3.2/node_modules/semver/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "semver@6.3.1",
+        "lockKey": "semver@6.3.2",
         "targetRelevant": true
       },
       {
         "name": "semver",
-        "version": "7.8.5",
+        "version": "7.8.6",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "ISC",
-        "licenseEvidence": "frontend/node_modules/.pnpm/semver@7.8.5/node_modules/semver/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/semver@7.8.6/node_modules/semver/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "semver@7.8.5",
+        "lockKey": "semver@7.8.6",
         "targetRelevant": true
       },
       {
@@ -11050,7 +11050,7 @@
       },
       {
         "name": "serde_json",
-        "version": "1.0.151",
+        "version": "1.0.157",
         "dependencyType": "direct",
         "directScopes": [
           "runtime"
@@ -11059,7 +11059,7 @@
           "normal-graph"
         ],
         "license": "MIT OR Apache-2.0",
-        "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.151/Cargo.toml",
+        "licenseEvidence": "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/Cargo.toml",
         "cachedSourceOnAuditMachine": true
       },
       {
