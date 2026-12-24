@@ -342,3 +342,14 @@ def test_sync_job_does_not_join_pull_only_and_handles_concurrent_or_tail_writes(
     j3, joined3 = sync_jobs.start(TailSync(), "L-rerun", send=True, timeout=60)
     assert not joined3 and j3 != j1
     assert deps.job_manager.wait_idle(10)
+
+
+def test_a_small_write_asks_drive_a_few_times_only(drive):
+    """One small edit took 253 requests, 230 of them about the library file. A bound, so that they do not come back."""
+    assert drive.post("folder/create", path="a").status_code == 200
+    drive.wait_jobs()
+    drive.http["requests"].clear()
+    assert drive.post("folder/create", path="b").status_code == 200
+    drive.wait_jobs()
+    assert drive.state()[1] >= {"a", "b"} and drive.state()[2] == 0
+    assert len(drive.http["requests"]) <= 40

@@ -42,7 +42,7 @@ def test_concurrent_stop_shares_real_hub_active_replication_and_closes_host_once
     # The real flush/suspend/wait_drained methods and their actual synchronization
     # are used; only the network/storage body is synthetic.
     rep = ProviderReplicationOwner.__new__(ProviderReplicationOwner)
-    rep._owner = rep._repository = rep._peer = rep._transfer_ids = None
+    rep._owner = SimpleNamespace(steady=nullcontext); rep._repository = rep._peer = rep._transfer_ids = None
     rep._storage = storage
     rep._lock = threading.RLock(); rep._flight = threading.Lock(); rep._stopped = threading.Event()
     rep._idle = threading.Event(); rep._idle.set(); rep._suspend_generation = 0
@@ -162,7 +162,7 @@ def test_timeout_can_be_retried_after_real_replication_drains(monkeypatch):
         assert release.wait(5)
     monkeypatch.setattr(replication_module, 'sync_once', sync)
     rep = ProviderReplicationOwner.__new__(ProviderReplicationOwner)
-    rep._owner = rep._repository = rep._peer = rep._transfer_ids = None
+    rep._owner = SimpleNamespace(steady=nullcontext); rep._repository = rep._peer = rep._transfer_ids = None
     rep._storage = SimpleNamespace(cancel=lambda: None, pass_scope=lambda: nullcontext(), finish=lambda: None)
     rep._lock = threading.RLock(); rep._flight = threading.Lock(); rep._stopped = threading.Event()
     rep._idle = threading.Event(); rep._idle.set(); rep._suspend_generation = 0

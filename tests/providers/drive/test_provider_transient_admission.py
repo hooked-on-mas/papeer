@@ -1,4 +1,5 @@
 from io import BytesIO
+import threading
 import json
 from urllib.error import HTTPError, URLError
 import pytest
@@ -146,3 +147,51 @@ def test_real_provider_account_switch_stays_sticky(context):  # noqa: F811 - imp
     http['principal'] = 'fixture-permission-B'
     with pytest.raises(ValueError, match='drive-principal-changed'): host.current()
     with pytest.raises((ValueError, AuthorityError)): owner.assert_current()
+
+
+def test_a_pass_asks_about_the_library_file_once_in_a_while(context, monkeypatch):  # noqa: F811 - imported pytest fixture
+    from types import SimpleNamespace
+    from sidecar.provider import owner as owner_module
+    host, owner, _plan, admit, _put, http = context; admit()
+    clock = SimpleNamespace(now=1000.0); monkeypatch.setattr(owner_module, 'time', SimpleNamespace(monotonic=lambda: clock.now))
+    asked = []
+    original = host.descriptor
+    monkeypatch.setattr(host, 'descriptor', lambda *args: asked.append(clock.now) or original(*args))
+    owner.verify_fresh(); owner.verify_fresh()
+    assert len(asked) == 2  # outside a pass every proof asks Drive
+    with owner.steady():
+        for _ in range(5): owner.assert_admitted()
+        assert len(asked) == 2
+        clock.now += owner_module.VERIFY_INTERVAL
+        for _ in range(5): owner.assert_admitted()
+        assert len(asked) == 3
+        elsewhere = threading.Thread(target=owner.verify_fresh); elsewhere.start(); elsewhere.join()
+        assert len(asked) == 4  # another thread's write is not part of the pass
+    owner.verify_fresh(); assert len(asked) == 5
+    with pytest.raises(AuthorityError):
+        with owner.steady(), owner.steady(): pass
+    owner.verify_fresh()
+
+
+def test_a_library_file_that_changes_during_a_pass_is_noticed_at_the_next_question(context, monkeypatch):  # noqa: F811 - imported pytest fixture
+    from types import SimpleNamespace
+    from sidecar.provider import owner as owner_module
+    host, owner, _plan, admit, _put, http = context; admit()
+    clock = SimpleNamespace(now=1000.0); monkeypatch.setattr(owner_module, 'time', SimpleNamespace(monotonic=lambda: clock.now))
+    descriptor = owner.live_evidence()['descriptorId']
+    with owner.steady():
+        owner.assert_admitted()
+        http['files'][descriptor]['metadata']['version'] = '999'
+        owner.assert_admitted()  # still the answer of a moment ago
+        clock.now += owner_module.VERIFY_INTERVAL
+        with pytest.raises(AuthorityError, match='provider-descriptor-changed'): owner.assert_admitted()
+        with pytest.raises(AuthorityError, match='provider-operation-invalid'): owner.assert_admitted()
+    with pytest.raises(AuthorityError, match='provider-operation-invalid'): owner.assert_admitted()
+
+
+def test_a_lost_login_is_noticed_within_a_pass_without_asking_drive(context):  # noqa: F811 - imported pytest fixture
+    host, owner, _plan, admit, _put, http = context; admit()
+    with owner.steady():
+        owner.assert_admitted(); host._invalidate(); http['requests'].clear()
+        with pytest.raises((ValueError, AuthorityError)): owner.assert_admitted()
+        assert http['requests'] == []

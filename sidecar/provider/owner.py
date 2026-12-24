@@ -3,10 +3,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 import logging
 import threading
+import time
 from typing import cast
 from sidecar.host.canonical_host import AuthorityError, _current_grant, _existing, _schema_state
 
 _log = logging.getLogger('papeer.sidecar')
+# Within a sync pass (steady), how many seconds an answer about the library file stands before Drive is asked again.
+VERIFY_INTERVAL = 10.0
 
 
 class ProviderCommitUnknown(AuthorityError):
@@ -25,6 +28,7 @@ class ProviderOperationOwner:
         self._descriptor = deepcopy(descriptor)
         self._inside = threading.local()
         self._invalid = threading.Event()
+        self._proof = None  # (when Drive was asked, its answer): the last _ask_descriptor that succeeded
         self._group_lock = threading.Lock()
         self._groups = set()
         with verifier.guard(self._principal):
@@ -54,10 +58,29 @@ class ProviderOperationOwner:
             with self._registry._lock:
                 self._check_locked()
 
+    @contextmanager
+    def steady(self):
+        """One sync pass on this thread. Inside it Drive is asked about the library file (its identity, its folder
+        and our right to write; five requests) only when the last answer is older than VERIFY_INTERVAL, instead of
+        around every single file. What is known on this PC (the login, the lease, an invalidation) is still checked
+        at every step, and outside a pass, as before a local write (borrow), every proof asks Drive."""
+        if getattr(self._inside, 'steady', False): raise AuthorityError('operation-denied')
+        self._inside.steady = True
+        try: yield
+        finally: self._inside.steady = False
+
     def _verify_descriptor(self):
         if self._evidence is None:
             return
         if self._invalid.is_set(): raise AuthorityError('provider-operation-invalid')
+        proof = self._proof if getattr(self._inside, 'steady', False) else None
+        if proof is None or time.monotonic() - proof[0] >= VERIFY_INTERVAL:
+            asked = time.monotonic()  # The age counts from the question, not from the answer.
+            proof = self._proof = (asked, self._ask_descriptor())
+        return deepcopy(proof[1])
+
+    def _ask_descriptor(self):
+        assert self._evidence is not None
         try:
             with self.io_scope(self._verifier):
                 actual = self._verifier.descriptor(self._principal, self._evidence['descriptorId'])

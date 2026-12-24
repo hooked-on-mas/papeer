@@ -82,7 +82,7 @@ class ProviderReplicationOwner:
                 if generation != self._suspend_generation or self._stopped.is_set(): return None
                 self._idle.clear(); self._state.update(running=True, error='')
             try:
-                with self._storage.pass_scope():
+                with self._storage.pass_scope(), self._owner.steady():
                     if send and deadline is None:
                         result = sync_once(self._owner, self._repository, self._storage, self._peer, self._stopped.is_set, self._transfer_ids)
                     else:
