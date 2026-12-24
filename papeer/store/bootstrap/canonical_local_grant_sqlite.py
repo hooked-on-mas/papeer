@@ -13,6 +13,8 @@ from papeer.store.bootstrap.canonical_local_grant import assert_local_owner_gran
 _KEY = 'primary-local-context'
 _GRANT = 'canonical_local_owner_grants'
 STORAGE_SCHEMA_VERSION = 2
+# A sync that opens and closes the database locks it for a moment (its WAL file is made anew): wait for that.
+_READ_TIMEOUT = 5.0
 
 def _tables(db):
     return {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -52,7 +54,7 @@ def discover_local_grant(path):
             if not development_mode() and path == database_path() and unmigrated_legacy_exists():
                 return {'status':'recovery-required','reason':'migration-required'}
             return {'status':'setup-required','reason':'absent'}
-        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=_READ_TIMEOUT)) as db:
             db.execute('BEGIN'); tables = _tables(db)
             version = db.execute('PRAGMA user_version').fetchone()[0]
             grant = _grant(db) if _GRANT in tables else None
@@ -62,7 +64,8 @@ def discover_local_grant(path):
             if _occupied(db,tables): return {'status':'recovery-required','reason':'ungranted-canonical-state'}
             return {'status':'setup-required','reason':'schema-upgrade' if _GRANT not in tables else 'absent'}
     except sqlite3.OperationalError as error:
-        if getattr(error, 'sqlite_errorcode', None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        # The low byte is the kind of error: SQLITE_BUSY_RECOVERY and the like are busy too, not damage.
+        if getattr(error, 'sqlite_errorcode', 0) & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             return {'status':'blocked','reason':'database-busy'}
         return {'status':'recovery-required','reason':'storage-error'}
     except (sqlite3.DatabaseError, ValueError): return {'status':'recovery-required','reason':'invalid-grant'}

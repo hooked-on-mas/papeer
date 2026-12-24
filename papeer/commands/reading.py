@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import base64
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from papeer.commands.catalog import Catalog, is_summary, is_template
+from papeer.commands.catalog import Catalog, bibliography, is_summary, is_template
 from papeer.commands.errors import CommandError
 from papeer.commands.pdf_text import PageTexts
 from papeer.layout.page_selection import parse_page_selection
@@ -20,7 +20,6 @@ from papeer.layout.page_selection import parse_page_selection
 ITEM_KINDS = ("pdf", "markdown", "notebook", "attachment")
 # "text" is a text box; "pen" to "ellipse" are the other ink shapes.
 ANNOTATION_KINDS = ("sticky", "highlight", "text", "pen", "line", "arrow", "rect", "ellipse")
-BIBLIOGRAPHY_FIELDS = ("author", "year", "venue", "doi", "arxiv_id")
 _DOCUMENTS = ("pdf", "notebook")
 
 
@@ -82,27 +81,35 @@ def folders(catalog: Catalog) -> list[dict[str, Any]]:
 def _row(catalog: Catalog, item: dict, document: dict | None) -> dict[str, Any]:
     return {"id": item["id"], "kind": item["kind"], "title": item["title"],
             "folder": catalog.folder_ref(item["folderId"]), "ownerId": item["ownerId"],
-            "tags": list(item["tags"]), "read": item["read"],
+            "tags": list(item["tags"]), "read": item["read"], "bibliography": bibliography(item),
             "pageCount": len(document["pages"]) if document else None,
             "translatedPages": len(translated_pages(document)) if document else None,
             "summaryId": catalog.summary_id(item["id"]) if item["kind"] == "pdf" else None}
 
 
 def list_items(catalog: Catalog, *, folder: str | None = None, kind: str | None = None, all_folders: bool = False,
-               owner: str | None = None) -> list[dict[str, Any]]:
-    """ls: the items of one folder (the root by default; with all_folders those below too), or what `owner` owns."""
+               owner: str | None = None, tags: Sequence[str] = (), untagged: bool = False) -> list[dict[str, Any]]:
+    """ls: the items of one folder (the root by default; with all_folders those below too), or what `owner` owns.
+
+    `tags` (all of them) and `untagged` look below the folder too, as the window's tag filter does; a tag is also
+    found on what a paper owns, which is where its paper is.
+    """
     if kind is not None and kind not in ITEM_KINDS:
         raise CommandError("usage", f"種類は {' / '.join(ITEM_KINDS)} のどれかです。")
+    if tags and untagged:
+        raise CommandError("usage", "--tag と --untagged は一緒に指定できません。")
     if owner is not None:
         if folder is not None or all_folders:
             raise CommandError("usage", "--owner はフォルダーの指定と一緒に使えません。")
         selected = catalog.children(catalog.item(owner)["id"])
     else:
         top = catalog.folder(folder) if folder is not None else None
-        inside = catalog.subfolders(top) if all_folders else {top}
-        selected = catalog.ordered(item for item in catalog.items.values()
-                                   if item["ownerId"] is None and item["folderId"] in inside)
-    selected = [item for item in selected if not is_template(item) and (kind is None or item["kind"] == kind)]
+        inside = catalog.subfolders(top) if all_folders or tags or untagged else {top}
+        selected = [item for item in catalog.ordered(catalog.items.values())
+                    if (item["folderId"] in inside if item["ownerId"] is None
+                        else tags and catalog.items[item["ownerId"]]["folderId"] in inside)]
+    selected = [item for item in selected if not is_template(item) and (kind is None or item["kind"] == kind)
+                and all(tag in item["tags"] for tag in tags) and not (untagged and item["tags"])]
     documents = catalog.contents(item for item in selected if item["kind"] in _DOCUMENTS)
     return [_row(catalog, item, documents.get(item["id"])) for item in selected]
 
@@ -169,13 +176,12 @@ def list_annotations(catalog: Catalog, item_id: str, *, pages: str | None = None
 
 
 def show(catalog: Catalog, item_id: str) -> dict[str, Any]:
-    """The item's ls row with bibliography, children, links, annotation counts and translated page numbers."""
+    """The item's ls row with children, links, annotation counts and translated page numbers."""
     item = catalog.item(item_id)
     document = catalog.contents([item]).get(item["id"]) if item["kind"] in _DOCUMENTS else None
     linked = [link["noteId"] if link["pdfId"] == item["id"] else link["pdfId"] for link in catalog.links
               if item["id"] in (link["pdfId"], link["noteId"])]
     return {**_row(catalog, item, document),
-            "bibliography": {field: item["metadata"].get(field) or None for field in BIBLIOGRAPHY_FIELDS},
             "children": [{"id": child["id"], "kind": child["kind"], "title": child["title"], "summary": is_summary(child)}
                          for child in catalog.children(item["id"])],
             "links": [{key: catalog.items[other][key] for key in ("id", "kind", "title")} for other in linked],

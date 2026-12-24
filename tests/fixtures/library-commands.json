@@ -542,6 +542,380 @@
    }
   ]
  },
+ "itemEdits": {
+  "current": [
+   "A",
+   "B",
+   " C "
+  ],
+  "tags": [
+   {
+    "mode": "add",
+    "tags": [
+     "B",
+     "D",
+     "D"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C ",
+     "D"
+    ]
+   },
+   {
+    "mode": "add",
+    "tags": [
+     " A　"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "add",
+    "tags": [
+     "a"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C ",
+     "a"
+    ]
+   },
+   {
+    "mode": "add",
+    "tags": [
+     " C "
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C ",
+     "C"
+    ]
+   },
+   {
+    "mode": "add",
+    "tags": [
+     "A",
+     "B"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "add",
+    "tags": [
+     "  "
+    ],
+    "expected": null
+   },
+   {
+    "mode": "add",
+    "tags": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    "expected": null
+   },
+   {
+    "mode": "add",
+    "tags": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C ",
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "B",
+     "D",
+     "D"
+    ],
+    "expected": [
+     "A",
+     " C "
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     " A　"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "a"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     " C "
+    ],
+    "expected": [
+     "A",
+     "B"
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "A",
+     "B"
+    ],
+    "expected": [
+     " C "
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "  "
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    "expected": null
+   },
+   {
+    "mode": "remove",
+    "tags": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ],
+    "expected": [
+     "A",
+     "B",
+     " C "
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "B",
+     "D",
+     "D"
+    ],
+    "expected": [
+     "B",
+     "D"
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     " A　"
+    ],
+    "expected": [
+     "A"
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "a"
+    ],
+    "expected": [
+     "a"
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     " C "
+    ],
+    "expected": [
+     "C"
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "A",
+     "B"
+    ],
+    "expected": [
+     "A",
+     "B"
+    ]
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "  "
+    ],
+    "expected": null
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    "expected": null
+   },
+   {
+    "mode": "set",
+    "tags": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ],
+    "expected": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ]
+   }
+  ],
+  "bibliography": [
+   {
+    "field": "author",
+    "value": "  Lovelace, Ada ",
+    "expected": "Lovelace, Ada"
+   },
+   {
+    "field": "author",
+    "value": "",
+    "expected": ""
+   },
+   {
+    "field": "author",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "field": "author",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": null
+   },
+   {
+    "field": "year",
+    "value": " 2024 ",
+    "expected": "2024"
+   },
+   {
+    "field": "year",
+    "value": "24",
+    "expected": null
+   },
+   {
+    "field": "year",
+    "value": "２０２４",
+    "expected": null
+   },
+   {
+    "field": "year",
+    "value": "2024年",
+    "expected": null
+   },
+   {
+    "field": "venue",
+    "value": "  IEEE   Transactions\ton  Control ",
+    "expected": "IEEE Transactions on Control"
+   },
+   {
+    "field": "venue",
+    "value": " ",
+    "expected": ""
+   },
+   {
+    "field": "venue",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": null
+   },
+   {
+    "field": "doi",
+    "value": "https://doi.org/10.1000/xyz123.",
+    "expected": "10.1000/xyz123"
+   },
+   {
+    "field": "doi",
+    "value": "doi: 10.1016/0021-9991(81)90145-5",
+    "expected": "10.1016/0021-9991(81)90145-5"
+   },
+   {
+    "field": "doi",
+    "value": "10.1000/a(b).)",
+    "expected": "10.1000/a(b)"
+   },
+   {
+    "field": "doi",
+    "value": "10.1000/abc def",
+    "expected": null
+   },
+   {
+    "field": "doi",
+    "value": "doi:",
+    "expected": ""
+   },
+   {
+    "field": "doi",
+    "value": "abc",
+    "expected": null
+   },
+   {
+    "field": "arxiv_id",
+    "value": "arXiv:2101.00001v2",
+    "expected": "2101.00001"
+   },
+   {
+    "field": "arxiv_id",
+    "value": "https://arxiv.org/pdf/2101.00001v1.pdf",
+    "expected": "2101.00001"
+   },
+   {
+    "field": "arxiv_id",
+    "value": "hep-th/9901001",
+    "expected": "hep-th/9901001"
+   },
+   {
+    "field": "arxiv_id",
+    "value": "10.48550/arXiv.2101.00001",
+    "expected": "2101.00001"
+   },
+   {
+    "field": "arxiv_id",
+    "value": "２１０１.00001",
+    "expected": null
+   },
+   {
+    "field": "arxiv_id",
+    "value": "21.1",
+    "expected": null
+   },
+   {
+    "field": "arxiv_id",
+    "value": " ",
+    "expected": ""
+   }
+  ]
+ },
  "translation": [
   {
    "name": "first",

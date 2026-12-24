@@ -44,14 +44,14 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 |---|---|---|
 | `status` | | `{sidecar:{launcher, version, home, pid, port, idleExit}, libraries:[{id, title, storage, items, pendingUploads, conflicts}], jobs}` |
 | `library list` | | `[{id, title, storage: local\|google-drive, default}]` |
-| `ls [FOLDER]` | `--kind pdf\|markdown\|notebook\|attachment` `--all`（下のフォルダーも） `--owner ID`（付属するノート・要約・添付） | `[{id, kind, title, folder:{id,path}, ownerId, tags, read, pageCount, translatedPages, summaryId}]` |
+| `ls [FOLDER]` | `--kind pdf\|markdown\|notebook\|attachment` `--all`（下のフォルダーも） `--owner ID`（付属するノート・要約・添付） `--tag T`（何度か指定すると、すべて付いたもの）か `--untagged`（どちらも下のフォルダーまで探す） | `[{id, kind, title, folder:{id,path}, ownerId, tags, read, bibliography:{author,year,venue,doi,arxiv_id}, pageCount, translatedPages, summaryId}]` |
 | `folders` | | `[{id, path, parentId, items}]` |
-| `show ID` | | `ls` の行＋ `bibliography` `children` `links` `annotationCounts` `translatedPageNumbers` |
+| `show ID` | | `ls` の行＋ `children` `links` `annotationCounts` `translatedPageNumbers` |
 | `text ID` | `--pages 1-3` `--side original\|translation` | `{pages:[{page, text}]}`（訳のないページの text は null） |
 | `annotations ID` | `--pages` `--kind sticky\|highlight\|text\|pen\|line\|arrow\|rect\|ellipse` | `[{id, kind, side, page, text, quote, color}]` |
 | `note show ID` | `--export-images DIR` | `{id, title, version, content, images}`（`content` の画像は `papeer://resource/…` のまま。書き出すと `images[].file`） |
 | `summary ID` | `--export-images DIR` | PDF の要約ノートの `note show`（なければ終了コード 4） |
-| `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
+| `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|bibliography\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
 | `add PATH…` | `--folder F`（なければ作る） `--title T`（1 件のとき） `-r`（フォルダーの中の PDF を全部） | `[{path, id, title, status: added\|exists}]` |
 | `translate ID` | `--pages` `--model` `--effort` `--no-wait` `--replace` | `{id, translatedPages, registered}`（`--no-wait` では `jobId` も） |
 | `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` `--replace` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
@@ -60,6 +60,11 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | `note append ID` | `--file F` または `--stdin` | `{id, version}` |
 | `rename ID 題名` | 資料・フォルダー共通（フォルダーはパスでも） | `{id, title}` |
 | `mv ID… --to FOLDER` | `/` は一番上 | `{moved:[id]}` |
+| `tag list` | | `[{tag, items}]`（多い順） |
+| `tag add ID…` `tag remove ID…` `tag set ID…` | `--tag T`（何度でも） `--dry-run`。`set` は置き換え | `{changes:[{id, title, before, after}], revert}` |
+| `tag rename 今の名前 新しい名前` | `--dry-run`。付いているすべての資料で変える。今あるタグの名前にすると 1 つにまとまる | 同上 |
+| `biblio set ID` | `--author`（筆頭著者） `--year` `--venue` `--doi` `--arxiv`（指定した項目だけ。`""` で消す） `--dry-run` | 同上 |
+| `apply` | `--file F` または `--stdin`（変更の JSON） `--dry-run` | 同上 |
 | `folder create PATH` | `親/子`。なければ順に作る | `{id, path}` |
 | `folder move ID --to PARENT` | `--dry-run` | `{id, path}` |
 | `folder delete ID` | `--dry-run`（中身は 1 つ上へ移る） | `{id, path, parent, folders, items}` |
@@ -73,7 +78,7 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 
 `add` は、指定のファイルが 1 つでも読めない・壊れているときは何も追加しません。
 
-書き込みのコマンド（`add` `translate` `summarize` `note create` `note edit` `note append` `rename` `mv` `folder create` `folder move` `folder delete` `delete` `restore`）は `--sync` を受け付けます（下の「Google ドライブのライブラリ」）。
+書き込みのコマンド（`add` `translate` `summarize` `note create` `note edit` `note append` `rename` `mv` `tag add` `tag remove` `tag set` `tag rename` `biblio set` `apply` `folder create` `folder move` `folder delete` `delete` `restore`）は `--sync` を受け付けます（下の「Google ドライブのライブラリ」）。
 
 ファイルは、CLI がパスを渡して sidecar が直接読みます（同じ PC の同じ利用者）。`--file` は相対パスでも構いません。`--stdin` は UTF-8 の本文を標準入力から読みます（Windows PowerShell 5.1 のパイプは UTF-8 にならないので、`--file` を使ってください）。画像は `![](fig.png)` のようにローカルのファイルを書くと、ライブラリの画像として取り込まれます（`--file` のあるフォルダー、`--stdin` なら今のフォルダーから）。
 
@@ -96,6 +101,24 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 - 読んだ本文を直して書き戻すときは、`note show ID --json` の `data.content` を使います（`--json` なしの `note show` は題名・ID・版の行も出力します）。
 - 本文が空（空白だけも）の `note edit` は、何も書かず終了コード 2 です。本文を消すときは `--allow-empty` を付けます。
 - ノートに足すだけなら `note append`（末尾に空行を挟んで足します）。ノートの競合がすでにあると終了コード 5（`conflict-unresolved`）。アプリで直してもらってください。
+
+## タグ・書誌・まとめての変更
+
+- 何件も変えるときは、1 件ずつではなく `apply` で 1 回にまとめてください（大きなライブラリでは、コマンド 1 回に数秒かかります）。タグのない資料は `ls --untagged --kind pdf`、今のタグの一覧は `tag list` で分かります。似たタグを増やさないよう、先に `tag list` を見てください。
+- `apply` に渡すのは、資料ごとの変更の配列です。`id` のほかは、変えるものだけを書きます。
+
+```json
+[
+  {"id": "（完全な ID）", "addTags": ["強化学習"], "removeTags": ["TOREAD"]},
+  {"id": "（完全な ID）", "tags": ["数理最適化"], "bibliography": {"author": "Ada Lovelace", "year": "2024"}, "folder": "ショベル/掘削計画"}
+]
+```
+
+- `tags` は置き換え（`[]` ですべて外す）で、`addTags`・`removeTags` とは一緒に使えません。`bibliography` は書いた項目だけが変わり、`null` か `""` で消えます。`folder` は今あるフォルダーのパスか ID です（`/` は一番上。なければ先に `folder create`）。
+- 書誌は PDF の資料だけに付けられます。年は 4 桁、DOI と arXiv ID は URL のままでも構いません（保存するときに ID だけにします）。
+- 1 件でも問題があれば何も保存せず、`details.errors` に問題のある変更をすべて（`entry` は何件目か。1 件につき最初の問題）返します。
+- まず `--dry-run` で `changes` の `before` と `after` を確かめ、件数が多いときは利用者にも見せてください。
+- **元に戻すには、`--json` で返ってきた `revert` の配列をファイルに保存して `apply --file` に渡します**（`--dry-run` の `revert` も同じ内容です。タグは変更前の一覧に置き換わり、フォルダーの中の並び順は戻りません）。複数の資料の書誌、別々のフォルダーへの移動、種類の違う変更をまとめた `apply` は、アプリの「元に戻す」では戻せず、それより前の操作にもさかのぼれなくなります。
 
 ## 削除と復元
 

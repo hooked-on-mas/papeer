@@ -115,6 +115,15 @@ def rename(repository, target_id: str, title: str) -> dict[str, str]:
     return change_library(repository, make)
 
 
+def check_movable(item: dict) -> None:
+    """Only an item of its own is in a folder: what a paper owns goes with it."""
+    if item["ownerId"] is not None:
+        raise CommandError("usage", f"「{item['title']}」は付属ノートか添付なので、単独では移動できません。",
+                           hint="親の資料を移動してください。")
+    if is_template(item):
+        raise CommandError("usage", "ノートのテンプレートは移動できません。")
+
+
 def move_items(repository, item_ids: list[str], folder: str) -> dict[str, list[str]]:
     """mv: {moved: [id]} (items already there are left out)."""
 
@@ -125,11 +134,7 @@ def move_items(repository, item_ids: list[str], folder: str) -> dict[str, list[s
             if value.strip().lower() in catalog.folders:
                 raise CommandError("usage", "フォルダーの移動は folder move を使ってください。")
             item = catalog.item(value, prefix=False)
-            if item["ownerId"] is not None:
-                raise CommandError("usage", f"「{item['title']}」は付属ノートか添付なので、単独では移動できません。",
-                                   hint="親の資料を移動してください。")
-            if is_template(item):
-                raise CommandError("usage", "ノートのテンプレートは移動できません。")
+            check_movable(item)
             if item["folderId"] != destination:
                 moving.append(item)
         start = append_position(state, destination)

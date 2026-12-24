@@ -157,6 +157,7 @@ def test_library_list_status_ls_and_folders(api):
     assert [row["id"] for row in rows] == [PDF, NOTE]
     assert rows[0] == {"id": PDF, "kind": "pdf", "title": "Attention Is All You Need",
                        "folder": {"id": None, "path": ""}, "ownerId": None, "tags": ["NLP"], "read": True,
+                       "bibliography": {"author": "Vaswani", "year": "2017", "venue": None, "doi": None, "arxiv_id": None},
                        "pageCount": 3, "translatedPages": 2, "summaryId": SUMMARY}
     assert rows[1]["pageCount"] is None
     assert [row["id"] for row in data(api, "ls", folder="ML")] == [NOTEBOOK]
@@ -166,6 +167,22 @@ def test_library_list_status_ls_and_folders(api):
     assert [row["id"] for row in data(api, "ls", owner=PDF)] == [SUMMARY, ATTACHMENT]
     assert data(api, "folders") == [{"id": ML, "path": "ML", "parentId": None, "items": 1},
                                     {"id": TRANSFORMERS, "path": "ML/Transformers", "parentId": ML, "items": 1}]
+
+
+def test_ls_by_tag_looks_below_the_folder_and_at_what_a_paper_owns(api):
+    def ids(**options):
+        return [row["id"] for row in data(api, "ls", **options)]
+
+    command(api, "tag/edit", mode="add", ids=[OTHER_PDF, SUMMARY], tags=["NLP", "古典"])
+    assert ids(tags=["NLP"]) == [PDF, SUMMARY, OTHER_PDF]
+    assert ids(tags=["NLP", "古典"]) == [SUMMARY, OTHER_PDF]
+    assert ids(tags=["NLP"], kind="pdf") == [PDF, OTHER_PDF]
+    assert ids(tags=["NLP"], folder="ML") == [OTHER_PDF]
+    assert ids(tags=["nlp"]) == []
+    assert ids(untagged=True) == [NOTE, NOTEBOOK]  # Not the untagged attachment a paper owns.
+    assert ids(untagged=True, folder="ML") == [NOTEBOOK]
+    assert command(api, "ls", 400, tags=["NLP"], untagged=True)["code"] == "usage"
+    assert data(api, "tag/list") == [{"tag": "NLP", "items": 3}, {"tag": "古典", "items": 2}]
 
 
 def test_show_and_text_of_both_sides(api):
@@ -236,6 +253,7 @@ def test_search(api):
                                                     (OTHER_PDF, "folder", None)]
     assert places("ＡＴＴＥＮＴＩＯＮ　need") == [(PDF, "title", None)]  # NFKC, lower case, every word.
     assert places("nlp") == [(PDF, "tag", None)]
+    assert places("vaswani 2017") == [(PDF, "bibliography", None)]
     assert places("あとで読む") == [(PDF, "annotation", 2)]
     assert places("変換器", fulltext=True) == [(PDF, "pdf", 2)]
     # Words spread over the title and a note of the same page: the first place of each kind.

@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sqlite3
+import threading
 import pytest
 from papeer.store.bootstrap.canonical_local_grant import assert_local_owner_grant
 from papeer.store.bootstrap.canonical_local_grant_sqlite import discover_local_grant, provision_local_grant
@@ -28,6 +29,28 @@ def test_discovery_is_readonly_and_concurrent_provision_converges(tmp_path):
         results = list(pool.map(lambda _: provision_local_grant(path), range(2)))
     assert results[0] == results[1]
     assert discover_local_grant(path) == {'status':'ready','grant':results[0]}
+
+def test_a_database_in_use_is_busy_and_not_damaged(tmp_path, monkeypatch):
+    """While a sync opens and closes the WAL database a reader gets SQLITE_BUSY or SQLITE_BUSY_RECOVERY for a moment."""
+    path = tmp_path / 'canonical.sqlite3'
+    grant = provision_local_grant(path)
+    class Busy(sqlite3.OperationalError):
+        sqlite_errorcode = sqlite3.SQLITE_BUSY_RECOVERY
+    real, waited = sqlite3.connect, []
+    def connect(*args, **options):
+        waited.append(options['timeout'])
+        raise Busy('database is locked')
+    monkeypatch.setattr(sqlite3, 'connect', connect)
+    assert discover_local_grant(path) == {'status':'blocked','reason':'database-busy'}
+    assert waited[0] > 0
+    monkeypatch.setattr(sqlite3, 'connect', real)
+    # A lock that is given back while the reader waits is not even noticed.
+    holder = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    holder.execute('BEGIN EXCLUSIVE')
+    release = threading.Timer(0.3, lambda: (holder.execute('COMMIT'), holder.close()))
+    release.start()
+    assert discover_local_grant(path) == {'status':'ready','grant':grant}
+    release.join()
 
 def test_corruption_and_ungranted_state_never_provision(tmp_path):
     path = tmp_path / 'canonical.sqlite3'

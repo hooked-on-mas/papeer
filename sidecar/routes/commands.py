@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict
 
 from papeer import __version__
-from papeer.commands import ai_results, copy, library_ops, maintenance, markdown, publications, reading, search
+from papeer.commands import ai_results, copy, item_edits, library_ops, maintenance, markdown, publications, reading, search
 from papeer.commands.catalog import Catalog
 from papeer.commands.errors import CommandError
 from papeer.infra import paths
@@ -42,6 +42,8 @@ class LsRequest(InLibrary):
     kind: str | None = None
     all: bool = False
     owner: str | None = None
+    tags: list[str] = []
+    untagged: bool = False
 
 
 class ItemRequest(InLibrary):
@@ -106,6 +108,29 @@ class RenameRequest(ItemRequest):
 class MoveRequest(InLibrary):
     ids: list[str]
     to: str
+
+
+class TagEditRequest(InLibrary):
+    mode: str
+    ids: list[str]
+    tags: list[str]
+    dryRun: bool = False
+
+
+class TagRenameRequest(InLibrary):
+    old: str
+    new: str
+    dryRun: bool = False
+
+
+class BiblioSetRequest(ItemRequest):
+    values: dict[str, str]
+    dryRun: bool = False
+
+
+class ApplyRequest(InLibrary):
+    entries: list[Any]  # Checked one by one (item_edits.apply_entries), so that every mistake is reported.
+    dryRun: bool = False
 
 
 class FolderCreateRequest(InLibrary):
@@ -241,7 +266,8 @@ def status(authorization: str | None = Header(default=None)) -> dict[str, Any]:
 @router.post("/ls")
 def ls(body: LsRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _read(authorization, body.library, lambda catalog: reading.list_items(
-        catalog, folder=body.folder, kind=body.kind, all_folders=body.all, owner=body.owner))
+        catalog, folder=body.folder, kind=body.kind, all_folders=body.all, owner=body.owner,
+        tags=body.tags, untagged=body.untagged))
 
 
 @router.post("/folders")
@@ -321,6 +347,35 @@ def rename(body: RenameRequest, authorization: str | None = Header(default=None)
 @router.post("/mv")
 def move(body: MoveRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     return _write(authorization, body.library, lambda repository: library_ops.move_items(repository, body.ids, body.to))
+
+
+@router.post("/tag/list")
+def tag_list(body: InLibrary, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _read(authorization, body.library, item_edits.list_tags)
+
+
+@router.post("/tag/edit")
+def tag_edit(body: TagEditRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: item_edits.edit_tags(
+        repository, body.mode, body.ids, body.tags, dry_run=body.dryRun))
+
+
+@router.post("/tag/rename")
+def tag_rename(body: TagRenameRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: item_edits.rename_tag(
+        repository, body.old, body.new, dry_run=body.dryRun))
+
+
+@router.post("/biblio/set")
+def biblio_set(body: BiblioSetRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: item_edits.set_bibliography(
+        repository, body.id, body.values, dry_run=body.dryRun))
+
+
+@router.post("/apply")
+def apply(body: ApplyRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return _write(authorization, body.library, lambda repository: item_edits.apply_entries(
+        repository, body.entries, dry_run=body.dryRun))
 
 
 @router.post("/folder/create")

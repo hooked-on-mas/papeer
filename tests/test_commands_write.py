@@ -9,7 +9,7 @@ from _native_owner_api import TOKEN
 from papeer.commands import title as pdf_title
 from papeer.commands.markdown import citation_link, image_references
 from sidecar.host import commands_host
-from test_commands_read import (ATTACHMENT, DELETED, IMAGE, ML, NOTE, ORIGINAL, OTHER_PDF, PDF, PNG, REVISION,
+from test_commands_read import (ATTACHMENT, DELETED, IMAGE, ML, NOTE, NOTEBOOK, ORIGINAL, OTHER_PDF, PDF, PNG, REVISION,
                                 SUMMARY, TEMPLATE, TRANSFORMERS, api, command, uid)
 
 __all__ = ["api"]  # The seeded-library fixture.
@@ -169,6 +169,93 @@ def test_rename_and_move(api):
     refused(api, "mv", 400, "usage", ids=[SUMMARY], to="/")
     refused(api, "mv", 400, "usage", ids=[TEMPLATE], to="機械学習")
     refused(api, "mv", 404, "not-found", ids=[PDF], to="ない")
+
+
+def test_tags(api):
+    changed = data(api, "tag/edit", mode="add", ids=[PDF, NOTE, PDF], tags=[" 強化学習 ", "NLP"])
+    assert changed == {
+        "changes": [{"id": PDF, "title": "Attention Is All You Need", "before": {"tags": ["NLP"]}, "after": {"tags": ["NLP", "強化学習"]}},
+                    {"id": NOTE, "title": "読書メモ", "before": {"tags": []}, "after": {"tags": ["強化学習", "NLP"]}}],
+        "revert": [{"id": PDF, "tags": ["NLP"]}, {"id": NOTE, "tags": []}]}
+    assert data(api, "tag/edit", mode="add", ids=[PDF], tags=["NLP"]) == {"changes": [], "revert": []}
+    data(api, "tag/edit", mode="set", ids=[OTHER_PDF], tags=["RL"])
+    data(api, "tag/edit", mode="remove", ids=[NOTE, OTHER_PDF], tags=["NLP"])
+    assert {title: row["tags"] for title, row in items(api).items() if row["tags"]} == {
+        "Attention Is All You Need": ["NLP", "強化学習"], "読書メモ": ["強化学習"], "Another paper": ["RL"]}
+
+    # Renaming to a tag in use makes them one, on every item.
+    assert len(data(api, "tag/rename", old="強化学習", new="RL", dryRun=True)["changes"]) == 2
+    assert data(api, "show", id=NOTE)["tags"] == ["強化学習"]
+    data(api, "tag/edit", mode="add", ids=[NOTE], tags=["RL"])
+    data(api, "tag/rename", old="強化学習", new="RL")
+    assert data(api, "tag/list") == [{"tag": "RL", "items": 3}, {"tag": "NLP", "items": 1}]
+    assert data(api, "show", id=NOTE)["tags"] == ["RL"]
+    refused(api, "tag/rename", 404, "not-found", old="強化学習", new="RL")
+
+    for body in ({"ids": [TEMPLATE], "tags": ["x"]}, {"ids": [PDF], "tags": [" "]}, {"ids": [PDF], "tags": []}):
+        refused(api, "tag/edit", 400, "usage", mode="add", **body)
+    refused(api, "tag/edit", 404, "not-found", mode="add", ids=[PDF, DELETED], tags=["x"])
+    refused(api, "tag/edit", 404, "not-found", mode="add", ids=[PDF[:8]], tags=["x"])
+    assert "x" not in [row["tag"] for row in data(api, "tag/list")]
+
+
+def test_bibliography(api):
+    changed = data(api, "biblio/set", id=PDF, values={"year": "", "doi": "https://doi.org/10.1000/xyz123.", "author": "Vaswani"})
+    assert changed["changes"] == [{
+        "id": PDF, "title": "Attention Is All You Need", "before": {"bibliography": {"year": "2017", "doi": None}},
+        "after": {"bibliography": {"year": None, "doi": "10.1000/xyz123"}}}]
+    expected = {"author": "Vaswani", "year": None, "venue": None, "doi": "10.1000/xyz123", "arxiv_id": None}
+    assert data(api, "show", id=PDF)["bibliography"] == expected
+    refused(api, "biblio/set", 400, "usage", id=PDF, values={"year": "17"})
+    refused(api, "biblio/set", 400, "usage", id=NOTE, values={"year": "2017"})  # Only a PDF has one.
+    refused(api, "biblio/set", 400, "usage", id=PDF, values={})
+    refused(api, "biblio/set", 400, "usage", id=PDF, values={"papeer.summary": "v1"})
+    assert data(api, "show", id=PDF)["bibliography"] == expected
+
+
+def test_apply_saves_every_change_at_once_and_its_revert_undoes_it(api):
+    def head():
+        with commands_host.reading("Bearer " + TOKEN, None) as (_, repository):
+            return repository.read(repository.scope["libraryId"])["heads"]
+
+    before, start = items(api), head()
+    entries = [{"id": PDF, "addTags": ["RL"], "removeTags": ["NLP"], "folder": "ML/Transformers",
+                "bibliography": {"venue": "NeurIPS", "year": None}},
+               {"id": OTHER_PDF, "tags": ["RL"], "folder": "/"}, {"id": NOTE, "folder": TRANSFORMERS},
+               {"id": NOTEBOOK, "tags": []}]
+    planned = data(api, "apply", entries=entries, dryRun=True)
+    assert head() == start and items(api) == before
+    applied = data(api, "apply", entries=entries)
+    assert applied == planned
+    assert [row["id"] for row in applied["changes"]] == [PDF, OTHER_PDF, NOTE]  # The notebook has no tags already.
+    assert applied["changes"][0]["before"] == {
+        "tags": ["NLP"], "bibliography": {"year": "2017", "venue": None}, "folder": {"id": None, "path": ""}}
+    assert applied["changes"][0]["after"] == {
+        "tags": ["RL"], "bibliography": {"year": None, "venue": "NeurIPS"}, "folder": {"id": TRANSFORMERS, "path": "ML/Transformers"}}
+    # In the folder, in the order given, after what is there.
+    assert [row["id"] for row in data(api, "ls", folder="ML/Transformers")] == [PDF, NOTE]
+    assert data(api, "show", id=PDF)["bibliography"]["author"] == "Vaswani"
+    assert data(api, "show", id=PDF)["summaryId"] == SUMMARY
+
+    data(api, "apply", entries=applied["revert"])
+    assert items(api) == before
+    assert data(api, "apply", entries=applied["revert"]) == {"changes": [], "revert": []}
+
+
+def test_apply_reports_every_mistake_and_saves_nothing(api):
+    before = items(api)
+    answer = refused(api, "apply", 400, "usage", entries=[
+        {"id": PDF, "addTags": ["RL"]}, {"id": PDF, "addTags": ["again"]}, {"id": NOTE, "bibliography": {"year": "2017"}},
+        {"id": DELETED, "tags": ["x"]}, {"id": OTHER_PDF, "tag": "x"}, {"id": OTHER_PDF, "tags": ["x"], "addTags": ["y"]},
+        {"id": SUMMARY, "folder": "/"}, {"id": NOTEBOOK, "folder": "ない"}, {"id": OTHER_PDF}, "x", {"tags": ["x"]},
+        {"id": OTHER_PDF, "tags": "x"}, {"id": OTHER_PDF, "folder": " "}])
+    assert [(error["entry"], error["code"]) for error in answer["details"]["errors"]] == [
+        (2, "usage"), (3, "usage"), (4, "not-found"), (5, "usage"), (6, "usage"), (7, "usage"), (8, "not-found"),
+        (9, "usage"), (10, "usage"), (11, "usage"), (12, "usage"), (13, "usage")]
+    assert answer["details"]["errors"][1]["id"] == NOTE and "2 件目" in answer["detail"]
+    refused(api, "apply", 404, "not-found", entries=[{"id": NOTEBOOK, "folder": "ない"}])
+    refused(api, "apply", 400, "usage", entries=[])
+    assert items(api) == before
 
 
 def test_folders(api):

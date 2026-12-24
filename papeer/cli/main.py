@@ -144,6 +144,10 @@ def build_parser() -> argparse.ArgumentParser:
     child.add_argument("--kind", metavar="種類", help="pdf / markdown / notebook / attachment")
     child.add_argument("--all", action="store_true", help="下のフォルダーの資料も表示します")
     child.add_argument("--owner", metavar="ID", help="この資料に付属するノート・要約・添付")
+    tagged = child.add_mutually_exclusive_group()
+    tagged.add_argument("--tag", metavar="T", action="append", default=[],
+                        help="このタグの付いた資料（下のフォルダーも。何度か指定すると、すべて付いたもの）")
+    tagged.add_argument("--untagged", action="store_true", help="タグのない資料（下のフォルダーも）")
 
     command(sub, "folders", commands.cmd_folders, "フォルダーの一覧")
     item(command(sub, "show", commands.cmd_show, "資料の詳しい情報"))
@@ -213,6 +217,36 @@ def build_parser() -> argparse.ArgumentParser:
     child = command(sub, "mv", commands.cmd_move, "資料を別のフォルダーへ移します", writes=True)
     child.add_argument("ids", metavar="ID", nargs="+")
     child.add_argument("--to", metavar="FOLDER", required=True, help="移動先（パスか ID。/ は一番上）")
+
+    tag = group("tag", "資料のタグを操作します")
+    command(tag, "list", commands.cmd_tag_list, "使っているタグと、付いている資料の件数")
+    for name, help_text in (("add", "資料にタグを足します"), ("remove", "資料からタグを外します"),
+                            ("set", "資料のタグを、指定したものだけに置き換えます")):
+        child = command(tag, name, commands.cmd_tag_edit, help_text, writes=True)
+        child.add_argument("ids", metavar="ID", nargs="+")
+        child.add_argument("--tag", metavar="T", action="append", required=True, help="タグ（何度でも指定できます）")
+        dry_run(child)
+    child = command(tag, "rename", commands.cmd_tag_rename, "タグの名前を、付いているすべての資料で変えます（今あるタグの名前にすると 1 つにまとまります）", writes=True)
+    child.add_argument("old", metavar="今の名前")
+    child.add_argument("new", metavar="新しい名前")
+    dry_run(child)
+
+    biblio = group("biblio", "PDF の書誌（著者・年など）を操作します")
+    child = command(biblio, "set", commands.cmd_biblio_set, "書誌を書き換えます（指定した項目だけ。\"\" で消します）", writes=True)
+    item(child, "PDF の ID")
+    child.add_argument("--author", metavar="著者", help="筆頭著者")
+    child.add_argument("--year", metavar="年", help="4 桁の数字")
+    child.add_argument("--venue", metavar="掲載先", help="雑誌や会議の名前")
+    child.add_argument("--doi", metavar="DOI")
+    child.add_argument("--arxiv", dest="arxiv_id", metavar="ID", help="arXiv ID")
+    dry_run(child)
+
+    child = command(sub, "apply", commands.cmd_apply,
+                    "資料ごとに違うタグ・書誌・移動先を、まとめて 1 回で保存します（形は guide）", writes=True)
+    source = child.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file", metavar="F", help="変更の JSON ファイル（UTF-8）")
+    source.add_argument("--stdin", action="store_true", help="変更の JSON を標準入力から読みます（UTF-8）")
+    dry_run(child)
 
     folder = group("folder", "フォルダーを操作します")
     child = command(folder, "create", commands.cmd_folder_create, "フォルダーを作ります", writes=True)

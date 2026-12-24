@@ -15,6 +15,7 @@ from papeer.store.model import deleted_item_ids
 
 NOTE_TEMPLATE_KEY = "papeer.note-template"
 SUMMARY_KEY = "papeer.summary"
+BIBLIOGRAPHY_FIELDS = ("author", "year", "venue", "doi", "arxiv_id")
 
 
 def is_template(item: dict) -> bool:
@@ -23,6 +24,10 @@ def is_template(item: dict) -> bool:
 
 def is_summary(item: dict) -> bool:
     return item["kind"] == "markdown" and item["metadata"].get(SUMMARY_KEY) == "v1"
+
+
+def bibliography(item: dict) -> dict[str, str | None]:
+    return {field: item["metadata"].get(field) or None for field in BIBLIOGRAPHY_FIELDS}
 
 
 class Catalog:

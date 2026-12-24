@@ -74,7 +74,8 @@ def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
 
     (listed,) = cli.ok("ls", "ML/Inbox")
     assert listed == {"id": paper, "kind": "pdf", "title": row["title"], "folder": {"id": listed["folder"]["id"], "path": "ML/Inbox"},
-                      "ownerId": None, "tags": [], "read": False, "pageCount": 2, "translatedPages": 0, "summaryId": None}
+                      "ownerId": None, "tags": [], "read": False,
+                      "bibliography": dict.fromkeys(("author", "year", "venue", "doi", "arxiv_id")), "pageCount": 2, "translatedPages": 0, "summaryId": None}
     assert [folder["path"] for folder in cli.ok("folders")] == ["ML", "ML/Inbox"]
     assert cli.ok("show", paper)["translatedPageNumbers"] == []
 
@@ -132,6 +133,25 @@ def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
     assert cli.ok("mv", paper, "--to", "ML/Done") == {"moved": []}  # Already there.
     assert [row["id"] for row in cli.ok("ls", "ML/Done")] == [paper]
     assert cli.ok("ls", "ML/Inbox") == []
+
+    # Tags and bibliography, one item at a time and as a file of changes, which `revert` undoes.
+    assert cli.ok("tag", "add", paper, "--tag", "制御", "--tag", "TOREAD")["changes"][0]["after"] == {"tags": ["制御", "TOREAD"]}
+    assert cli.ok("biblio", "set", paper, "--year", "2024", "--arxiv", "arXiv:2101.00001v2")["changes"][0]["after"] == {
+        "bibliography": {"year": "2024", "arxiv_id": "2101.00001"}}
+    (tmp_path / "changes.json").write_text(json.dumps(
+        [{"id": paper, "removeTags": ["TOREAD"], "bibliography": {"author": "Ada Lovelace"}, "folder": "ML/Inbox"}]), "utf-8-sig")
+    planned = cli.ok("apply", "--file", str(tmp_path / "changes.json"), "--dry-run")
+    assert cli.ok("ls", "ML/Inbox") == []
+    applied = cli.ok("apply", "--file", str(tmp_path / "changes.json"))
+    assert applied == planned
+    (tagged,) = cli.ok("ls", "--tag", "制御")
+    assert (tagged["tags"], tagged["bibliography"]["author"], tagged["folder"]["path"]) == (["制御"], "Ada Lovelace", "ML/Inbox")
+    assert [hit["where"] for hit in cli.ok("search", "lovelace")] == ["bibliography"]
+    cli.ok("apply", "--stdin", stdin=json.dumps(applied["revert"], ensure_ascii=False))
+    assert cli.ok("tag", "list") == [{"tag": "TOREAD", "items": 1}, {"tag": "制御", "items": 1}]
+    assert cli.ok("ls", "--untagged", "--kind", "pdf") == []
+    wrong = cli.run("apply", "--stdin", stdin=json.dumps([{"id": paper, "tag": "x"}]))
+    assert wrong.code == 2 and wrong.error["details"]["errors"][0]["entry"] == 1
 
     dry = cli.ok("delete", paper, "--dry-run")
     assert dry["deletionId"] is None and {item["id"] for item in dry["items"]} >= {paper, note, created["id"]}
@@ -391,6 +411,31 @@ def test_note_text_comes_from_a_file_or_from_standard_input(tmp_path, monkeypatc
     assert body["content"] == "# 見出し" and body["baseDir"] == str(tmp_path) and body["expectVersion"] == "v"
     code, stdout, _ = run(["--json", "note", "edit", "n", "--expect-version", "v", "--stdin"], transport, stdin=b"\xff\xfe\x00bad")
     assert code == 2 and envelope(stdout)["error"]["code"] == "usage"
+
+
+def test_tag_biblio_and_apply_send_what_was_asked_and_show_before_and_after(tmp_path):
+    row = {"id": "p1", "title": "論文", "before": {"tags": [], "bibliography": {"year": None}, "folder": {"id": None, "path": ""}},
+           "after": {"tags": ["RL"], "bibliography": {"year": "2024"}, "folder": {"id": "f1", "path": "A/B"}}}
+    changed = answer({"changes": [row], "revert": []})
+    transport = FakeTransport({("POST", "/api/commands/" + route): changed for route in ("tag/edit", "tag/rename", "biblio/set", "apply")})
+    code, stdout, _ = run(["tag", "remove", "p1", "p2", "--tag", "A", "--tag", "B"], transport)
+    assert code == 0 and stdout == ("変更しました: 1 件\np1  論文\n  タグ: なし → RL\n  year: なし → 2024\n  フォルダー: / → A/B\n")
+    assert transport.calls[-1]["body"] == {"mode": "remove", "ids": ["p1", "p2"], "tags": ["A", "B"], "dryRun": False, "library": None}
+    assert "何も変えていません" in run(["tag", "rename", "旧", "新", "--dry-run"], transport)[1]
+    assert transport.calls[-1]["body"] == {"old": "旧", "new": "新", "dryRun": True, "library": None}
+    run(["biblio", "set", "p1", "--arxiv", "2101.00001", "--author", ""], transport)
+    assert transport.calls[-1]["body"]["values"] == {"author": "", "arxiv_id": "2101.00001"}
+    assert run(["apply", "--stdin"], transport, stdin='[{"id": "p1", "tags": []}]')[0] == 0
+    assert transport.calls[-1]["body"]["entries"] == [{"id": "p1", "tags": []}]
+
+    sent = len(transport.calls)
+    (tmp_path / "bad.json").write_bytes("[]".encode("utf-16"))
+    for argv, stdin, exit_code in ((["biblio", "set", "p1"], "", 2), (["apply", "--stdin"], "{}", 2), (["apply", "--stdin"], "[", 2),
+                                   (["apply", "--file", str(tmp_path / "none.json")], "", 4),
+                                   (["apply", "--file", str(tmp_path / "bad.json")], "", 2), (["apply"], "", 2),
+                                   (["tag", "add", "p1"], "", 2), (["ls", "--tag", "A", "--untagged"], "", 2)):
+        assert run(["--json", *argv], transport, stdin=stdin)[0] == exit_code, argv
+    assert len(transport.calls) == sent
 
 
 def test_an_unsure_write_is_not_sent_again_but_a_read_is(quick):

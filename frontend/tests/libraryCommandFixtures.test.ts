@@ -1,12 +1,13 @@
 // The rules the window (TypeScript) and the CLI (Python) both keep: which items a delete takes, how a folder
-// is removed, and how an AI translation or summary is registered. tests/commands/test_fixtures.py checks the
+// is removed, what tags and bibliography become, and how an AI translation or summary is registered. tests/commands/test_fixtures.py checks the
 // same file. After a rule changes: UPDATE_FIXTURES=1 node --test tests/libraryCommandFixtures.test.ts
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { lostTranslationPages, translationMapping, sourcePage } from '../src/adapters/desktop/ai/translationMapping.ts';
 import { rewriteSummary, summaryImageNames } from '../src/adapters/desktop/ai/summaryMarkdown.ts';
-import { deleteLibraryItems, removeLibraryFolder, resolveLibraryDeleteTargets } from '../src/features/library/canonicalLibraryOperations.ts';
+import { BIBLIOGRAPHY_FIELDS, deleteLibraryItems, normalizeBibliographyField, removeLibraryFolder, resolveLibraryDeleteTargets,
+  updateLibraryTags } from '../src/features/library/canonicalLibraryOperations.ts';
 import { DocumentEditSession } from '../src/features/reader/edit/DocumentEditSession.ts';
 import { TranslationPdfImportSession } from '../src/features/reader/translation/TranslationPdfImportSession.ts';
 import { resourceHash } from '../src/runtime/edits/contentPublication.ts';
@@ -48,6 +49,30 @@ function deletion() {
   });
   const folderRemoval = [ML, SUB, OTHER].map(folderId => ({ folderId, changes: removeLibraryFolder(library, folderId) }));
   return { library, deletionId: id('d0000000', 9), head: REVISION, cases, folderRemoval };
+}
+
+// --- tags and bibliography ---
+
+/** The value, or null for one that is refused. */
+const orNull = <T>(make: () => T) => { try { return make(); } catch { return null; } };
+
+function itemEdits() {
+  const current = ['A', 'B', ' C '], tagged = { ...library, items: [item(PDF, 'pdf', 1, { tags: current })] };
+  const tags = (['add', 'remove', 'set'] as const).flatMap(mode =>
+    [['B', 'D', 'D'], [' A\u3000'], ['a'], [' C '], ['A', 'B'], ['  '], ['x'.repeat(201)], ['\u{1F600}'.repeat(200)]].map(values => ({
+      mode, tags: values, expected: orNull(() => {
+        const [change] = updateLibraryTags(tagged, [PDF], mode === 'set'
+          ? { mode: 'replace', tags: values, expectedTags: { [PDF]: current } } : { mode, tags: values });
+        return change ? (change as { item: LibraryItem }).item.tags : current;
+      }) })));
+  const values = { author: ['  Lovelace, Ada ', '', 'x'.repeat(200), 'x'.repeat(201)], year: [' 2024 ', '24', '２０２４', '2024年'],
+    venue: ['  IEEE   Transactions\ton  Control ', ' ', 'x'.repeat(301)],
+    doi: ['https://doi.org/10.1000/xyz123.', 'doi: 10.1016/0021-9991(81)90145-5', '10.1000/a(b).)', '10.1000/abc def', 'doi:', 'abc'],
+    arxiv_id: ['arXiv:2101.00001v2', 'https://arxiv.org/pdf/2101.00001v1.pdf', 'hep-th/9901001', '10.48550/arXiv.2101.00001',
+      '２１０１.00001', '21.1', ' '] };
+  const bibliography = BIBLIOGRAPHY_FIELDS.flatMap(field => values[field].map(value => (
+    { field, value, expected: orNull(() => normalizeBibliographyField(field, value)) })));
+  return { current, tags, bibliography };
 }
 
 // --- translation registration ---
@@ -143,7 +168,7 @@ function summary() {
 test('the rules shared with the CLI match the fixture', async () => {
   const value = JSON.parse(JSON.stringify({
     comment: 'Made by frontend/tests/libraryCommandFixtures.test.ts and checked by it and tests/commands/test_fixtures.py.',
-    deletion: deletion(), translation: await translationCases(), summary: summary(),
+    deletion: deletion(), itemEdits: itemEdits(), translation: await translationCases(), summary: summary(),
   }));
   if (process.env.UPDATE_FIXTURES) writeFileSync(file, `${JSON.stringify(value, null, 1)}\n`);
   assert.deepEqual(value, JSON.parse(readFileSync(file, 'utf8')));

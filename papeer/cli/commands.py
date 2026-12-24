@@ -35,6 +35,7 @@ STORAGE_LABELS = {"local": "このPC", "google-drive": "Google ドライブ"}
 SYNC_TIMEOUT = 600.0
 MAX_SYNC_ROUNDS = 50
 EXIT_SYNC_INCOMPLETE = 6
+BIBLIOGRAPHY_FIELDS = ("author", "year", "venue", "doi", "arxiv_id")
 JOB_STATUS_LABELS = {"running": "実行中", "succeeded": "成功", "failed": "失敗", "cancelled": "中止"}
 IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
                     "image/svg+xml": ".svg", "image/bmp": ".bmp", "image/avif": ".avif"}
@@ -152,18 +153,20 @@ def cmd_library_list(ctx: Context) -> int:
 def _items_text(rows: list[dict[str, Any]], with_folder: bool) -> str:
     if not rows:
         return "資料がありません。"
-    headers = ["ID", "種類", "ページ", "訳", "要約", "既読", *(["フォルダー"] if with_folder else []), "題名"]
+    headers = ["ID", "種類", "ページ", "訳", "要約", "既読", *(["フォルダー"] if with_folder else []), "タグ", "題名"]
     body = [[row["id"], row["kind"], "" if row["pageCount"] is None else str(row["pageCount"]),
              "" if row["translatedPages"] is None else str(row["translatedPages"]),
              "あり" if row["summaryId"] else "", "既読" if row["read"] else "",
-             *([row["folder"]["path"] or "/"] if with_folder else []), row["title"]] for row in rows]
+             *([row["folder"]["path"] or "/"] if with_folder else []), ", ".join(row["tags"]), row["title"]] for row in rows]
     return table(body, headers)
 
 
 def cmd_ls(ctx: Context) -> int:
     args = ctx.args
-    answer = ctx.call("ls", {"folder": args.folder, "kind": args.kind, "all": args.all, "owner": args.owner})
-    return ctx.done(answer, _items_text(answer["data"], with_folder=args.all or args.owner is not None))
+    answer = ctx.call("ls", {"folder": args.folder, "kind": args.kind, "all": args.all, "owner": args.owner,
+                             "tags": args.tag, "untagged": args.untagged})
+    with_folder = args.all or args.owner is not None or bool(args.tag) or args.untagged
+    return ctx.done(answer, _items_text(answer["data"], with_folder=with_folder))
 
 
 def cmd_folders(ctx: Context) -> int:
@@ -345,6 +348,75 @@ def cmd_move(ctx: Context) -> int:
     answer = ctx.call("mv", {"ids": ctx.args.ids, "to": ctx.args.to})
     moved = answer["data"]["moved"]
     return ctx.done(answer, f"移動しました: {len(moved)} 件" if moved else "移動する資料はありません（すでにそこにあります）。")
+
+
+def _edited_text(data: dict[str, Any], dry_run: bool) -> str:
+    """What tag, biblio and apply changed (or would): a line per item, and one per tag list, field or folder."""
+    if not data["changes"]:
+        return "変わる資料はありません（すでにその内容です）。"
+    lines = [f"変更すると: {len(data['changes'])} 件（何も変えていません）" if dry_run else f"変更しました: {len(data['changes'])} 件"]
+    for row in data["changes"]:
+        lines.append(f"{row['id']}  {row['title']}")
+        before, after = row["before"], row["after"]
+        if "tags" in after:
+            lines.append(f"  タグ: {', '.join(before['tags']) or 'なし'} → {', '.join(after['tags']) or 'なし'}")
+        for field, value in after.get("bibliography", {}).items():
+            lines.append(f"  {field}: {before['bibliography'][field] or 'なし'} → {value or 'なし'}")
+        if "folder" in after:
+            lines.append(f"  フォルダー: {before['folder']['path'] or '/'} → {after['folder']['path'] or '/'}")
+    return "\n".join(lines)
+
+
+def _edited(ctx: Context, route: str, body: dict[str, Any]) -> int:
+    dry_run = ctx.args.dry_run
+    # Sent again after it was saved, it would change nothing and answer an empty `revert`.
+    answer = ctx.call(route, {**body, "dryRun": dry_run}, idempotent=dry_run)
+    return ctx.done(answer, lambda: _edited_text(answer["data"], dry_run))
+
+
+def cmd_tag_list(ctx: Context) -> int:
+    answer = ctx.call("tag/list")
+    rows = [[str(row["items"]), row["tag"]] for row in answer["data"]]
+    return ctx.done(answer, table(rows, ["資料", "タグ"]) if rows else "タグはまだありません。")
+
+
+def cmd_tag_edit(ctx: Context) -> int:
+    return _edited(ctx, "tag/edit", {"mode": ctx.args.tag_command, "ids": ctx.args.ids, "tags": ctx.args.tag})
+
+
+def cmd_tag_rename(ctx: Context) -> int:
+    return _edited(ctx, "tag/rename", {"old": ctx.args.old, "new": ctx.args.new})
+
+
+def cmd_biblio_set(ctx: Context) -> int:
+    values = {field: value for field in BIBLIOGRAPHY_FIELDS if (value := getattr(ctx.args, field)) is not None}
+    if not values:
+        raise CliError("書誌の項目を 1 つ以上指定してください。", code="usage",
+                       hint="--author --year --venue --doi --arxiv のどれか。\"\" を渡すとその項目を消します。")
+    return _edited(ctx, "biblio/set", {"id": ctx.args.id, "values": values})
+
+
+def _entries(ctx: Context) -> list[Any]:
+    """The changes `apply` was given: a JSON list, from --file or --stdin."""
+    try:
+        text = ctx.out.read_input() if ctx.args.file is None else Path(ctx.args.file).expanduser().read_text("utf-8-sig")
+        entries = json.loads(text)
+    except FileNotFoundError:
+        raise CliError(f"ファイルが見つかりません: {ctx.args.file}", code="not-found") from None
+    except OSError as error:
+        raise CliError(f"ファイルを読めません: {ctx.args.file}（{error.strerror or error}）", code="usage") from None
+    except UnicodeDecodeError:
+        raise CliError("変更の JSON は UTF-8 にしてください。", code="usage") from None
+    except ValueError as error:
+        raise CliError(f"変更の JSON を読めません: {error}", code="usage") from None
+    if not isinstance(entries, list):
+        raise CliError("変更は JSON の配列にしてください。", code="usage",
+                       hint='例: [{"id": "…", "addTags": ["強化学習"], "bibliography": {"year": "2024"}, "folder": "A/B"}]')
+    return entries
+
+
+def cmd_apply(ctx: Context) -> int:
+    return _edited(ctx, "apply", {"entries": _entries(ctx)})
 
 
 def cmd_folder_create(ctx: Context) -> int:

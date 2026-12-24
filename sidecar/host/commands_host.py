@@ -55,6 +55,9 @@ def _lease(authorization: str | None) -> Iterator[str | None]:
         return
     if status == "recovery-required" and state.get("reason") == "migration-required":
         raise _migration_required()
+    if status == "blocked":
+        raise CommandError("internal", "ライブラリのデータベースが使用中です。", hint="少し待ってから、もう一度実行してください。",
+                           details={"status": status})
     if status != "ready":
         raise CommandError("internal", "ライブラリのデータを確認できません。", hint="アプリを開いて確認してください。",
                            details={"status": status})

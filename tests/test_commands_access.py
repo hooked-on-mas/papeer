@@ -157,3 +157,11 @@ def test_the_default_library_of_this_pc(api):
     (paths.device_directory() / "settings.json").write_text(json.dumps({"cli": {"defaultLibrary": LIBRARY}}), "utf-8")
     with commands_host.reading(BEARER, None) as (library, _):
         assert library["id"] == LIBRARY and library["default"]
+
+
+def test_a_database_that_stays_locked_is_in_use_and_not_damaged(api, monkeypatch):
+    monkeypatch.setattr(commands_host, "discover_local_grant", lambda _path: {"status": "blocked", "reason": "database-busy"})
+    with pytest.raises(CommandError) as refused:
+        with commands_host.reading(BEARER, None):
+            raise AssertionError("not read")
+    assert refused.value.code == "internal" and "使用中" in refused.value.message

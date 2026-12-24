@@ -1,5 +1,5 @@
-"""search QUERY: the window's matching (NFKC, lower case, every word) over titles, tags, folder paths, note
-bodies and annotations; with fulltext, over the PDFs' text too (§4.3, §4.5)."""
+"""search QUERY: the window's matching (NFKC, lower case, every word) over titles, tags, bibliography, folder
+paths, note bodies and annotations; with fulltext, over the PDFs' text too (§4.3, §4.5)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -8,13 +8,13 @@ import unicodedata
 from typing import Any
 
 from papeer.commands import reading
-from papeer.commands.catalog import Catalog, is_template
+from papeer.commands.catalog import Catalog, bibliography, is_template
 from papeer.commands.errors import CommandError
 from papeer.commands.pdf_text import PageTexts
 
 DEFAULT_LIMIT = 50
 _CONTEXT = 20
-_PLACES = ("title", "tag", "folder", "markdown", "annotation", "pdf")
+_PLACES = ("title", "tag", "bibliography", "folder", "markdown", "annotation", "pdf")
 
 
 def normalize(text: str) -> str:
@@ -49,6 +49,9 @@ def _segments(catalog: Catalog, item: dict, content: dict | None,
     yield "title", None, item["title"]
     for tag in item["tags"]:
         yield "tag", None, tag
+    references = " / ".join(value for value in bibliography(item).values() if value)
+    if references:
+        yield "bibliography", None, references
     path = catalog.folder_path(item["folderId"])
     if path:
         yield "folder", None, path
