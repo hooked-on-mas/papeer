@@ -557,3 +557,163 @@ test('document builder receives the committed ID and base synchronously and exac
   await reopened.undo();
   assert.equal(reopened.getSnapshot().document!.pages[0].id, pageId);
 });
+
+const stroke = (): AnnotationChange & { type: 'create' } => ({ type: 'create', annotation: { ...structuredClone(annotation), id: crypto.randomUUID() } });
+/** Holds every commit until it is let through (or refused), so that the next stroke starts while the last is being saved. */
+async function heldSaves() {
+  const sent: string[] = [], waiting: { id: string; settle(result?: CommitResult): void }[] = [];
+  const context = await setup(value => ({ ...value, commit: async (batch, history) => {
+    sent.push(batch.id);
+    const refused = await new Promise<CommitResult | undefined>(resolve => { waiting.push({ id: batch.id, settle: resolve }); });
+    return refused ?? value.commit(batch, history);
+  } }));
+  const { session, token, pageId } = context;
+  const next = async () => { while (!waiting.length) await new Promise(resolve => setTimeout(resolve, 0)); return waiting.shift()!; };
+  const draw = () => {
+    assert.equal(session.setInput(pageId, token, 'drawing'), true, 'the pen is accepted');
+    const change = stroke(), base = session.getSnapshot().document!.version;
+    return { id: change.annotation.id, saved: session.commitPageInput(pageId, token, [change], base) };
+  };
+  const shown = () => session.getSnapshot().document!.pages[0].annotations.map(value => value.id);
+  return { ...context, sent, next, draw, shown };
+}
+
+test('strokes begun while earlier ones are being saved are kept and saved one after another, with one Undo each', async () => {
+  const { repository, session, sent, next, draw, shown, pageId, token } = await heldSaves();
+  const a = draw(), first = await next(), b = draw(), c = draw();
+  assert.deepEqual(shown(), [a.id, b.id, c.id], 'all are shown before any is durable');
+  assert.equal(session.canNavigate(), false); assert.equal(sent.length, 1, 'only the oldest is written');
+  first.settle(); const second = await next();
+  assert.deepEqual(shown(), [a.id, b.id, c.id]); assert.equal(session.getSnapshot().phase, 'saving');
+  const recoverable = (await repository.readIntent(fixture.document.id))?.intent.request;
+  assert.ok(recoverable && 'batch' in recoverable); assert.equal(recoverable.batch.id, second.id); assert.equal(second.id, sent[1]);
+  second.settle(); (await next()).settle();
+  for (const result of await Promise.all([a.saved, b.saved, c.saved])) assert.equal(result.status, 'applied');
+  assert.equal(session.getSnapshot().phase, 'idle'); assert.equal(session.canNavigate(), true); assert.equal(session.getSnapshot().ready, true);
+  const read = await repository.read(fixture.document.id);
+  assert.deepEqual(read.heads, [sent[2]]); assert.equal(await repository.readIntent(fixture.document.id), undefined);
+  const parents = new Map(read.checkpoint.batches.map(batch => [batch.id, batch.parents]));
+  assert.deepEqual(parents.get(sent[1]), [sent[0]]); assert.deepEqual(parents.get(sent[2]), [sent[1]]);
+  const settled = async (command: Promise<unknown>) => { (await next()).settle(); await command; return shown(); };
+  assert.deepEqual(await settled(session.undo()), [a.id, b.id]); assert.deepEqual(await settled(session.undo()), [a.id]);
+  assert.deepEqual(await settled(session.redo()), [a.id, b.id]); assert.deepEqual(await settled(session.redo()), [a.id, b.id, c.id]);
+  assert.equal(session.canEditPage(pageId, token), true);
+});
+
+test('a stroke still being drawn when the one before becomes durable keeps its base and page', async () => {
+  const { repository, session, token, pageId, next, draw, shown } = await heldSaves();
+  const a = draw(), first = await next();
+  assert.equal(session.setInput(pageId, token, 'drawing'), true);
+  const base = session.getSnapshot().document!.version;
+  first.settle(); await a.saved;
+  assert.equal(session.getSnapshot().phase, 'idle'); assert.equal(session.getSnapshot().ready, true);
+  assert.equal(session.getSnapshot().document!.version, base); assert.equal(session.canEditPage(pageId, token), true);
+  const change = stroke(), saved = session.commitPageInput(pageId, token, [change], base);
+  (await next()).settle(); assert.equal((await saved).status, 'applied');
+  assert.deepEqual(shown(), [a.id, change.annotation.id]);
+  assert.equal((await repository.read(fixture.document.id)).heads.length, 1);
+});
+
+test('no read separates two strokes: the pen is accepted again as soon as a save ends', async () => {
+  let hold = false, release!: () => void;
+  const { session, token, pageId } = await setup(value => ({ ...value, read: async id => {
+    if (hold) await new Promise<void>(resolve => { release = resolve; });
+    return value.read(id);
+  } }));
+  hold = true;
+  const saving = session.commitPageInput(pageId, token, [stroke()]);
+  while (!release) await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(session.getSnapshot().phase, 'idle'); assert.equal(session.getSnapshot().canUndo, true);
+  assert.equal(session.setInput(pageId, token, 'drawing'), true);
+  hold = false; release(); await saving;
+  assert.equal((await session.commitPageInput(pageId, token, [stroke()])).status, 'applied');
+  assert.equal(session.getSnapshot().document!.pages[0].annotations.length, 2);
+});
+
+for (const failure of ['aborted', 'unknown'] as const) test(`a failed save (${failure}) keeps the strokes after it; the retry saves all in order`, async () => {
+  const { repository, session, sent, next, draw, shown, token, pageId } = await heldSaves();
+  const a = draw(), first = await next(), b = draw();
+  assert.equal(session.setInput(pageId, token, 'drawing'), true);
+  first.settle({ status: failure, reason: 'disk' }); await a.saved;
+  assert.equal(session.getSnapshot().phase, failure); assert.deepEqual(shown(), [a.id, b.id]);
+  // The stroke in hand is finished; a further one waits for the retry.
+  assert.equal(session.canEditPage(pageId, token), true);
+  const c = stroke(); assert.equal((await session.commitPageInput(pageId, token, [c])).status, 'applied');
+  assert.deepEqual(shown(), [a.id, b.id, c.annotation.id]);
+  assert.equal(session.getSnapshot().phase, failure); assert.equal(session.setInput(pageId, token, 'drawing'), false);
+  assert.equal(session.canNavigate(), false); assert.equal(sent.length, 1);
+  const retry = session.retry();
+  for (let i = 0; i < 3; i++) (await next()).settle();
+  await retry;
+  assert.equal(sent[0], sent[1], 'the failed one is sent again as it was'); assert.equal(sent.length, 4);
+  assert.equal(session.getSnapshot().phase, 'idle'); assert.deepEqual(shown(), [a.id, b.id, c.annotation.id]);
+  assert.deepEqual((await repository.read(fixture.document.id)).heads, [sent[3]]);
+});
+
+test('Undo during saves takes back the newest stroke only, can be redone, and holds the pen until it is settled', async () => {
+  const { session, next, draw, shown, token, pageId } = await heldSaves();
+  const a = draw(), first = await next(), b = draw();
+  assert.equal(session.setInput(pageId, token, 'drawing'), true);
+  assert.deepEqual(await session.undo(), { status: 'refused', reason: 'input-active' });
+  session.setInput(pageId, token, 'idle');
+  const undoing = session.undo();
+  assert.equal(session.canEditPage(pageId, token), false);
+  first.settle(); (await next()).settle(); (await next()).settle(); // a, b, and b taken back
+  await undoing; assert.deepEqual(shown(), [a.id]); await b.saved;
+  assert.equal(session.getSnapshot().canRedo, true); assert.equal(session.canEditPage(pageId, token), true);
+  const redoing = session.redo(); (await next()).settle(); await redoing;
+  assert.deepEqual(shown(), [a.id, b.id]);
+});
+
+test('Undo behind a failed save takes back the strokes in reverse order without writing them', async () => {
+  const { repository, session, sent, next, draw, shown } = await heldSaves();
+  const a = draw(), first = await next(); draw();
+  first.settle({ status: 'aborted', reason: 'disk' }); await a.saved;
+  assert.equal((await session.undo()).status, 'applied'); assert.deepEqual(shown(), [a.id]);
+  assert.equal(session.getSnapshot().phase, 'aborted'); assert.equal(session.getSnapshot().canUndo, true);
+  assert.equal((await session.undo()).status, 'applied'); assert.deepEqual(shown(), []);
+  assert.equal(session.canNavigate(), true); assert.equal(sent.length, 1);
+  assert.equal((await repository.read(fixture.document.id)).checkpoint.batches.length, 0);
+});
+
+test('a stroke may follow the save of an Undo, and ends what could be redone', async () => {
+  const { session, next, draw, shown } = await heldSaves();
+  const a = draw(); (await next()).settle(); await a.saved;
+  const undoing = session.undo(), inverse = await next(), b = draw();
+  assert.deepEqual(shown(), [b.id]); inverse.settle(); (await next()).settle(); await undoing; await b.saved;
+  assert.deepEqual(shown(), [b.id]); assert.equal(session.getSnapshot().canRedo, false); assert.equal(session.getSnapshot().canUndo, true);
+});
+
+test('after a change to the pages nothing is accepted until its read ends, so the view can first move to its page', async () => {
+  let hold = false, release!: () => void;
+  const { session, token, pageId } = await setup(value => ({ ...value, read: async id => {
+    if (hold) await new Promise<void>(resolve => { release = resolve; });
+    return value.read(id);
+  } }));
+  hold = true;
+  const moving = session.editDocument([{ type: 'move', expected: pageExpectation(session.getSnapshot().document!.pages[0]), index: 1 }]);
+  while (!release) await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(session.getSnapshot().ready, false); assert.equal(session.canEditPage(pageId, token), false);
+  hold = false; release(); assert.equal((await moving).status, 'applied');
+  assert.equal(session.getSnapshot().ready, true); assert.equal(session.canEditPage(pageId, token), true);
+});
+
+test('a change to the pages is not written on until it is saved, and none starts during a save', async () => {
+  const { session, next, draw, token, pageId } = await heldSaves();
+  const a = draw(), first = await next(), move = [{ type: 'move' as const, expected: pageExpectation(session.getSnapshot().document!.pages[0]), index: 1 }];
+  assert.deepEqual(await session.editDocument(move), { status: 'refused', reason: 'pending-save' });
+  assert.equal(session.beginAnnotationDraft(pageId, token, { kind: 'create-sticky', anchor: { x: 10, y: 10 } }), null);
+  first.settle(); await a.saved;
+  const moving = session.editDocument([{ ...move[0], expected: pageExpectation(session.getSnapshot().document!.pages[0]) }]);
+  const second = await next(); assert.equal(session.canEditPage(pageId, token), false);
+  second.settle(); assert.equal((await moving).status, 'applied'); assert.equal(session.canEditPage(pageId, token), true);
+});
+
+test('strokes written while another device branches off stay together on this side of the conflict', async () => {
+  const { repository, session, next, draw, shown } = await heldSaves();
+  const a = draw(), first = await next(), b = draw();
+  await repository.receive([{ ...fixture.batches[0], id: crypto.randomUUID() }]);
+  first.settle(); (await next()).settle(); await b.saved;
+  assert.equal(session.getSnapshot().heads.length, 2); assert.deepEqual(shown(), [a.id, b.id]);
+  assert.ok(session.getSnapshot().heads.includes(session.getSnapshot().selectedVersion!));
+});
