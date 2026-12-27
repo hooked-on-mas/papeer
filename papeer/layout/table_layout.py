@@ -5,6 +5,9 @@ import pymupdf as fitz
 import re
 
 
+_TABLE_CAPTION = re.compile(r"Table\s*\d", re.I)
+
+
 def _horizontal_rules(page):
     """Join rule segments, including thin filled rectangles used by publishers."""
     rows = {}
@@ -43,6 +46,34 @@ def _horizontal_rules(page):
     return rules
 
 
+def trim_table_caption_overlap(page: fitz.Page, blocks: list[dict]) -> list[dict]:
+    """Keep a table header's font padding from restoring the preceding caption."""
+    if not any(b.get("kind") == "table" for b in blocks):
+        return blocks
+    endings = [fitz.Rect(b["regions"][-1]) for b in blocks
+               if b.get("kind") == "text" and b.get("regions") and _TABLE_CAPTION.match(b["text"].lstrip())]
+    rules = None
+    result = list(blocks)
+    for index, table in enumerate(blocks):
+        if table.get("kind") != "table" or len(table.get("regions", [])) > 1:
+            continue
+        box = fitz.Rect(table["bbox"])
+        for line in endings:
+            if not line.intersects(box) or (line.y0 + line.y1) / 2 >= box.y0:
+                continue
+            if rules is None:
+                rules = _horizontal_rules(page)
+            # Require the full top rule just below the caption, not a short
+            # underline or a rule separating rows farther into the table.
+            top = min((y for x0, x1, y in rules if abs(x0 - box.x0) <= 2 and abs(x1 - box.x1) <= 2
+                       and line.y1 <= y <= box.y0 + 5), default=None)
+            if top is not None and top - .5 > box.y0:
+                box.y0 = top - .5
+                result[index] = dict(table, bbox=list(box), regions=[list(box)])
+                break
+    return result
+
+
 def table_regions(page: fitz.Page) -> list[fitz.Rect]:
     rotation = page.rotation
     try:
@@ -66,7 +97,7 @@ def _table_regions(page: fitz.Page) -> list[fitz.Rect]:
         groups.setdefault(key, []).append(y)
     captions = [fitz.Rect(line["bbox"]) for block in page.get_text("dict")["blocks"]
                 for line in block.get("lines", [])
-                if re.match(r"Table\s*\d", "".join(s["text"] for s in line["spans"]).strip(), re.I)]
+                if _TABLE_CAPTION.match("".join(s["text"] for s in line["spans"]).strip())]
     for (left, right), ys in groups.items():
         runs = [[]]
         for y in sorted(set(ys)):
@@ -161,18 +192,20 @@ def separate_tables(items: list[dict], regions: list[fitz.Rect], number: int, ki
                     for char in chars[1:]:
                         box |= fitz.Rect(char["bbox"])
                     spans.append(dict(span, chars=chars, bbox=list(box)))
-            if touched and lines:
+            if not touched:
+                # Keep the ink bounds computed before splitting tables. Word
+                # spaces may use a larger font than the actual line. Rebuilding
+                # its box can pull the next line into an inline formula.
+                lines.append(line)
+                continue
+            if lines:
                 prose.append(dict(item, lines=lines))
                 lines = []
             if spans:
                 box = fitz.Rect(spans[0]["bbox"])
                 for span in spans[1:]:
                     box |= fitz.Rect(span["bbox"])
-                remaining = dict(line, spans=spans, bbox=list(box))
-                if touched:
-                    prose.append(dict(item, lines=[remaining]))
-                else:
-                    lines.append(remaining)
+                prose.append(dict(item, lines=[dict(line, spans=spans, bbox=list(box))]))
         if lines:
             prose.append(dict(item, lines=lines))
     tables = []

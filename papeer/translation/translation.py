@@ -52,6 +52,9 @@ BUILTIN_PROMPT_REVISION = 1
 # still holding one counts as that revision (like LEGACY_PROMPT_SHA256). Add the old text's
 # hash here whenever the built-in text changes.
 EARLIER_BUILTIN_PROMPTS = {
+    # Prior to guidance for table labels, headings and split sentences. Reuse
+    # translations of unaffected units. New cells and changed flows key separately.
+    "ea04585bcdd8f02849281c4f13f593dc69cc8b0ac36a5c516cf4e6aea118a34b": 1,
     # Before the Japanese style section was shared with the recovery prompts (revision 1).
     "3a67b4686483bdd0bdfd5aaaa6e48ea5ab4e4fb703575544aa01b93997831f60": 1,
 }

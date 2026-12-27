@@ -11,11 +11,12 @@ from collections import Counter, defaultdict
 import pymupdf as fitz
 
 
-LAYOUT_VERSION = 37
+LAYOUT_VERSION = 41
 MATH_TOKEN = re.compile(r"\[\[PD_MATH_[A-Za-z0-9_]+\]\]")
 _MATH_FONT = re.compile(r"(?:CMMI|CMSY|CMEX|MSAM|MSBM|CMBSY|CMMIB|Math|Symbol|MTMI|MTSY|MTEX|rsfs|LCIRCLE|AdvPSMP|HyhwpEQ)", re.I)
 _SYMBOL = re.compile(r"[=+−×÷∑∏∫√∞≤≥≠≈≡∼∝∂∇∆∈∉⊂⊆⊃⊇∀∃∥⊤⊥∧∨∩∪∅±¬ℝℕℤℚℂα-ωΑ-Ω]|[\U0001d400-\U0001d7ff]")
 _FUNCTIONS = {"sin", "cos", "tan", "log", "ln", "exp", "min", "max", "arg", "argmin", "argmax", "lim", "sup", "inf", "det", "diag", "conv", "var", "cov", "prob", "pr", "tr", "vec", "col", "erf", "erfc", "pid", "nan", "minimize", "maximize"}
+_DISPLAY_OPERATORS = _FUNCTIONS | {"ceil", "floor", "opt", "cvar", "gph", "supp", "obj", "sat", "opx"}
 _DIFFERENTIALS = {"dt", "dx", "dy", "dz", "ds", "du", "dv"}
 _MATH_LABELS = _FUNCTIONS | _DIFFERENTIALS | {"subject", "to", "state", "constraints", "s.t", "lb", "ub", "ref", "or", "and", "for", "if", "not", "otherwise", "else", "when", "then", "with", "cp", "pp", "rp", "lp", "qp", "sdp", "milp", "miqp"}
 _ATOM = r"(?:[A-Za-zα-ωΑ-Ω](?:_[A-Za-z0-9]+|\^[A-Za-z0-9]+)?(?:\([^()\n]{1,22}\))?|\d+(?:\.\d+)?)"
@@ -43,13 +44,47 @@ def has_prose_letters(text: str) -> bool:
 
 
 def formula_only_block(block: dict) -> bool:
-    """Recognize old cached equation fragments mislabeled as prose (e.g. dt)."""
+    """Recognize equations split into inline crops and upright type, including old caches."""
     if not block.get("formulas"):
         return False
-    remaining = MATH_TOKEN.sub("", block.get("translation_text", block["text"]))
+    protected = block.get("translation_text", block["text"])
+    remaining = MATH_TOKEN.sub(" ", protected)
     remaining = re.sub(r"\(\s*\d+[a-z]?\s*\)", "", remaining)
     remaining = re.sub(r"\b(?:dt|dx|dy|dz|ds|du|dv)+\b", "", remaining)
-    return not has_prose_letters(remaining)
+    if not has_prose_letters(remaining):
+        return True
+    # A cached continuation may have redistributed translated prose across its
+    # members. Its original fragment no longer describes what would be dropped.
+    if (_ASIAN_PROSE.search(remaining) or any("source_page" in f for f in block["formulas"])
+            or not MATH_TOKEN.search(protected)):
+        return False
+    # Function names like Prob and Opt can be set in the prose font. Reflowing
+    # their arguments separately tears limits and indices off the display.
+    words = re.findall(r"[A-Za-z]+", remaining)
+    if re.search(r"[=<>≤≥≠≈]", block["text"]) and all(w.lower() in _DISPLAY_OPERATORS for w in words):
+        return True
+    # A two-row cases brace can be encoded in the crop of its first
+    # condition. Reflowing that row alone would shrink and move the brace
+    # away from the left-hand side and the "otherwise" row.
+    if (words[-1:] == ["if"] and all(w.lower() in _DISPLAY_OPERATORS for w in words[:-1])
+            and len(block["formulas"]) >= 3 and block["text"].lstrip().startswith(("{", "⎧", "\x08"))
+            and "bbox" in block["formulas"][0] and "font_size" in block
+            and fitz.Rect(block["formulas"][0]["bbox"]).height >= block["font_size"] * 1.8):
+        return True
+    # A display ending in a comma can otherwise be joined to the prose on
+    # the next page. A stacked limit may interleave a variable with inf/sup.
+    if (len(block["formulas"]) >= 3 and re.search(r"[≤≥].*\bimplies\b.*[≤≥]", block["text"])
+            and all(w.lower() in _DISPLAY_OPERATORS or w == "implies"
+                    or re.fullmatch(r"Prob[A-Z]|[a-z](?:in|su)|[a-zA-Z]", w) for w in words)):
+        return True
+    # In numbered matrix equations, even operators can have unusable character
+    # mappings. Require several crops and only matrix products / short indices.
+    if len(block["formulas"]) < 3 or not (re.search(r"\(\d+(?:\.\d+)*[a-z]?\)\s*$", protected)
+                                         or re.match(r"\([A-Z]{1,5}\)\s", protected)):
+        return False
+    words = re.findall(r"[A-Za-z]+", re.sub(r"\bsubject\s+to\b", "", remaining))
+    return all(w.lower() in _DISPLAY_OPERATORS or
+               (w.lower() not in _SHORT_PROSE and re.fullmatch(r"[a-z]?(?:[A-Z]+[a-z]?[A-Z]*)?", w)) for w in words)
 
 
 def _chars(line: dict) -> list[dict]:
@@ -119,6 +154,14 @@ def _prose_words(line: dict) -> list[str]:
     text = "".join(c["c"] if _ASIAN_PROSE.search(c["c"])
                    or not c["math_font"] and c["size"] >= size * 0.85 else " " for c in chars)
     asian_words = _ASIAN_PROSE.findall(text)
+    # In wrapped prose, "x′, and y ..." and "for i = ..., and" can be
+    # the only words on their row. They still need translation. Do not
+    # promote case labels or a bare "and" between centred equations.
+    if re.search(r"\band\b", text):
+        row = "".join(c["c"] for c in chars).strip()
+        if (re.fullmatch(r"for\s+[^=]{1,6}=.+,\s*and", row) or
+                re.match(r"^[\U0001d400-\U0001d7ff][′']?,\s+and\s+[\U0001d400-\U0001d7ff]", row)):
+            return ["and"]
     text = re.sub(r"[A-Za-z]+", lambda m: " " * len(m[0])
                   if _italic_identifier(chars[m.start():m.end()], m[0]) else m[0], text)
     # Roman function names are not restricted to a vocabulary (Si, Range,
@@ -131,15 +174,25 @@ def _prose_words(line: dict) -> list[str]:
 def _text_size(chars: list[dict]) -> float:
     # A large bullet/operator must not make all the ordinary prose look like
     # superscripts. Use the prose's type size when the row contains prose.
-    overall = max((c["size"] for c in chars), default=1)
+    # A publisher may use a larger, unrelated face for word spaces. Ignore
+    # its size but retain the separators when counting ordinary words.
+    visible = [c for c in chars if not c["c"].isspace()]
+    overall = max((c["size"] for c in visible), default=1)
     ordinary = [c for c in chars if not c["math_font"] and c["c"].isalpha()]
     words = re.findall(r'[A-Za-z]{2,}', ''.join(c['c'] if not c['math_font'] else ' ' for c in chars))
     asian = sum(bool(_ASIAN_PROSE.search(c['c'])) for c in ordinary)
+    # A monospace call embedded in prose can be a little larger than every
+    # surrounding word. Its argument may contain '+' without making the
+    # entire sentence a display equation.
+    if len(words) >= 3:
+        dominant, count = Counter(round(c["size"], 2) for c in ordinary).most_common(1)[0]
+        if count >= len(ordinary) * .7 and overall * .65 < dominant < overall * .85:
+            return dominant
     if len(ordinary) >= 3 and (len(words) >= 2 or asian >= 3) and max(c['size'] for c in ordinary) < overall * .8:
         # A 20pt extension glyph can sit in a 10pt sentence. The sentence's
         # words, even when much smaller than that operator, set its baseline.
         return Counter(round(c['size'], 2) for c in ordinary).most_common(1)[0][0]
-    prose = max((c["size"] for c in chars if not c["math_font"]), default=overall)
+    prose = max((c["size"] for c in visible if not c["math_font"]), default=overall)
     # The only roman letters in a vector may be a long subscript (e.g. a
     # component name). Do not promote that script to the main type size.
     return prose if prose >= overall * .8 else overall
@@ -227,8 +280,11 @@ def _merge_inline_fragments(lines: list[dict]) -> list[dict]:
             continue
         rect = fitz.Rect(line["bbox"])
         candidates = []
-        plain = "".join(c["c"] if not c["math_font"] else " " for c in _chars(line))
+        glyphs = _chars(line)
+        plain = "".join(c["c"] if not c["math_font"] else " " for c in glyphs)
         worded = any(w.lower() not in _FUNCTIONS for w in re.findall(r"[A-Za-z]{2,}", plain))
+        visible = [c for c in glyphs if c["c"].strip()]
+        index = visible[0] if len(visible) == 1 and visible[0]["math_font"] and visible[0]["c"].isalnum() else None
         for anchor in anchors:
             # A short prose row (e.g. "over [interval]") is still its own
             # sentence row. Tall symbol boxes can touch the following row;
@@ -239,13 +295,25 @@ def _merge_inline_fragments(lines: list[dict]) -> list[dict]:
                 continue
             target = fitz.Rect(anchor["bbox"])
             size = max(s["size"] for s in anchor["spans"])
-            baseline_gap = abs(_prose_baseline(line) - _prose_baseline(anchor))
+            baseline = _prose_baseline(anchor)
+            baseline_gap = abs(_prose_baseline(line) - baseline)
+            # In a nested subscript the last index can be closer to the
+            # following prose baseline. Prefer its parent script only when
+            # the smaller glyph touches the lower right of that script.
+            if (index and index["size"] < size * .7 and size * .4 < index["origin"][1] - baseline < size
+                    and any(c["math_font"] and c["c"].isalpha() and index["size"] < c["size"] < size * .85
+                            and baseline < c["origin"][1] < index["origin"][1]
+                            and 0 <= rect.x0 - c["bbox"][2] < size * .12
+                            and c["bbox"][1] < rect.y0 <= c["bbox"][3]
+                            for c in _chars(anchor))):
+                candidates.append((0, anchor))
+                continue
             tall_operator = any(c["math_font"] and (c["c"].strip() or ord(c["c"]) < 32)
                                 and (fitz.Rect(c["bbox"]).height > size * 1.1
                                      or re.search(r'CMEX|MTEX|MathExtensions', c['font'], re.I)
                                      and fitz.Rect(c['bbox']).height > size * .8)
-                                for c in _chars(line))
-            small_script = (not worded and max(c["size"] for c in _chars(line)) < size * .85
+                                for c in glyphs)
+            small_script = (not worded and max(c["size"] for c in glyphs) < size * .85
                             and target.contains((rect.tl + rect.br) / 2) and baseline_gap < size * 1.3)
             if baseline_gap >= size * .6 and not tall_operator and not small_script:
                 continue
@@ -517,6 +585,14 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
     for match in _EXPRESSION.finditer(text):
         if not _ASIAN_PROSE.search(match[0]):
             selected[match.start():match.end()] = [True] * len(match[0])
+    # TeX can join a roman operator and its lowered index into a single
+    # apparent word ("inft", "maxQ"). Protect both if the type actually
+    # switches to a smaller mathematical glyph at the operator boundary.
+    for match in re.finditer(r"(?<![A-Za-z])(?:argmin|argmax|min|max|inf|sup|lim)([A-Za-zα-ωΑ-Ω])", text):
+        index = match.start(1)
+        sub = chars[index]
+        if sub["size"] < chars[index - 1]["size"] * .85 and (sub["math_font"] or sub["flags"] & 2):
+            selected[match.start():match.end()] = [True] * len(match[0])
     for match in re.finditer(r'\d+(?:\.\d+)?(?:[eE][+-]?\d+)?', text):
         a, b = match.span()
         # Upright numeric powers may use only the prose font. Keep the base
@@ -601,10 +677,21 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
     # Require a two-to-four digit year, so intervals such as [x+2] stay math.
     for match in re.finditer(r"\[[A-Za-z][A-Za-z0-9+., –-]{0,60}\d{2,4}[a-z]?\]", text):
         selected[match.start():match.end()] = [False] * len(match[0])
+    # An English ordinal ending can be set in mathematical italics. Protect
+    # just the variable, so "the ith column" can be written in target order.
+    for ordinal in re.finditer(r"\b(?:the|and|or)\s+[\U0001d44e-\U0001d467](𝑡ℎ)(?=\s+[a-zA-Z]|\s*$)", text):
+        selected[ordinal.start(1):ordinal.end(1)] = [False, False]
     indices = [i for i, value in enumerate(selected) if value]
     ranges = []
     for i in indices:
-        if ranges and re.fullmatch(r"[\s\d()\[\]{},.;:+*/^_<>|−-]*", text[ranges[-1][1]:i]):
+        gap = text[ranges[-1][1]:i] if ranges else ""
+        # A prose comma before a separate definition is a clause break.
+        # Keep commas inside vectors, function arguments and index sets.
+        separate = (gap.strip() == "," and not chars[ranges[-1][1] + gap.index(",")]["math_font"]
+                    and re.match(r"[^\s,=]{1,16}\s*(?:=|\b(?:denotes?|represents?|is|are)\b)", text[i:])
+                    and all(text[ranges[-1][0]:i].count(a) <= text[ranges[-1][0]:i].count(b)
+                            for a, b in ("()", "[]", "{}")))
+        if ranges and not separate and re.fullmatch(r"[\s\d()\[\]{},.;:+*/^_<>|−-]*", gap):
             ranges[-1] = (ranges[-1][0], i + 1)
         else:
             ranges.append((i, i + 1))
@@ -622,6 +709,8 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
 
 
 def _display(line: dict) -> bool:
+    if line.get("bitmap_display"):
+        return True
     chars = _chars(line)
     text = "".join(c["c"] for c in chars).strip()
     prose = _prose_words(line)
@@ -636,12 +725,37 @@ def _display(line: dict) -> bool:
         not prose and any(c["flags"] & 2 for c in chars) and len(text) < 90)
 
 
+def _separate_equation_numbers(lines: list[dict]) -> list[dict]:
+    """Preserve a right-aligned tag when the equation itself contains prose."""
+    result = []
+    for line in lines:
+        chars = _chars(line)
+        text = "".join(c["c"] for c in chars)
+        tag = re.search(r"\(\d+(?:\.\d+)*[a-z]?\)\s*$", text)
+        if tag and _SYMBOL.search(text) and _prose_words(line):
+            end = len(text[:tag.start()].rstrip())
+            if end and chars[tag.start()]["bbox"][0] - chars[end - 1]["bbox"][2] > 2.5 * _text_size(chars):
+                for glyphs, number in ((chars[:end], False), (chars[tag.start():], True)):
+                    rect = fitz.Rect()
+                    for glyph in glyphs:
+                        if glyph["c"].strip():
+                            rect |= fitz.Rect(glyph["bbox"])
+                    spans = [dict(c, chars=[c]) for c in glyphs]
+                    result.append(dict(line, spans=spans, bbox=list(rect), regions=[list(rect)],
+                                       merged=False, equation_number=number))
+                continue
+        result.append(line)
+    return result
+
+
 def layout_blocks(item: dict, page_number: int, first_index: int) -> list[dict]:
     """Split mixed text/display blocks at line boundaries, retaining all glyphs."""
     lines = [line for line in item["lines"] if _has_content(line)]
     if not item.get("algorithm") and not item.get('display_math'):
         lines = _merge_inline_fragments(lines)
-    kinds = [bool(item.get('display_math')) or _display(line) for line in lines]
+        if not item.get("algorithm_step"):
+            lines = _separate_equation_numbers(lines)
+    kinds = [bool(item.get('display_math') or line.get('equation_number')) or _display(line) for line in lines]
     if any(kinds) and not any(_prose_words(line) for line in lines):
         kinds = [not bool(_TOC_LEADER.search("".join(c['c'] for c in _chars(line)))) for line in lines]
     # Matrix brackets, limits, and equation numbers may be separate PDF lines.
@@ -686,7 +800,7 @@ def layout_blocks(item: dict, page_number: int, first_index: int) -> list[dict]:
                                  "baseline": _prose_baseline(line)})
                 parts.extend((text[offset:a], token))
                 offset = b
-            protected.append("".join(parts) + text[offset:])
+            protected.append(("".join(parts) + text[offset:]).replace("]]𝑡ℎ", "]]th"))
         blocks.append({"id": identity, "page": page_number, "bbox": list(rect),
                        "regions": [region for line in group for region in line["regions"]],
                        "text": "\n".join(original).strip(), "font_size": size,
@@ -733,6 +847,32 @@ def merge_overlapping_prose(blocks: list[dict]) -> list[dict]:
     return result
 
 
+def _ends_at_margin(block: dict) -> bool:
+    # A last line can have several overlapping text spans, or end with a
+    # lowered script. The order of those boxes is not the reading order.
+    right, bottom = block["bbox"][2:]
+    size = block["font_size"]
+    return any(right - x1 < size and bottom - y1 < size * .75
+               for _, _, x1, y1 in block.get("regions", [block["bbox"]]))
+
+
+def _wrapped_formula(previous: dict, block: dict) -> bool:
+    """Recognise an orphaned last variable or short definition on the next line."""
+    a, b = fitz.Rect(previous["bbox"]), fitz.Rect(block["bbox"])
+    size = previous["font_size"]
+    text = "".join(block["text"].split())
+    if (previous.get("kind") != "text" or not previous.get("formulas") or previous.get("algorithm_step")
+            or not _SYMBOL.search(text) or abs(a.x0 - b.x0) > size * .5
+            or not _ends_at_margin(previous)
+            or not 0 <= b.y0 - a.y1 < size * .7 or b.height > size * 1.5
+            or not size * .7 < block["font_size"] < size * 1.2):
+        return False
+    if b.width < size * 2 and re.fullmatch(r"[\U0001d400-\U0001d7ffα-ωΑ-Ω][\w′]{0,3}[,.]?", text):
+        return bool(re.search(r"(?:\b(?:and|or|of|is|as)|[a-z]{3,})$", previous["text"]))
+    return (b.width < a.width * .45 and text.endswith(".") and "=" in text
+            and bool(re.search(r"\b(?:is|equals|becomes)$", previous["text"])))
+
+
 def merge_continued_prose(blocks: list[dict]) -> list[dict]:
     """Reunite adjacent sentence fragments before translation, not after it.
 
@@ -746,6 +886,15 @@ def merge_continued_prose(blocks: list[dict]) -> list[dict]:
         previous = next((b for b in reversed(result) if b["page"] == block["page"]
                          and b["bbox"][1] <= box.y0 + 1
                          and min(b["bbox"][2], box.x1) > max(b["bbox"][0], box.x0)), None)
+        if previous and block.get("kind") == "formula" and _wrapped_formula(previous, block):
+            token = f"[[PD_MATH_{block['id']}_0]]"
+            crop = dict(token=token, text=block["text"], bbox=list(box), baseline=box.y1 - block["font_size"] * .2)
+            previous["formulas"] = [*previous["formulas"], crop]
+            previous["bbox"] = list(fitz.Rect(previous["bbox"]) | box)
+            previous["regions"] = previous["regions"] + block["regions"]
+            previous["translation_text"] += "\n" + token
+            previous["text"] += "\n" + block["text"]
+            continue
         join = False
         if (previous and previous["page"] == block["page"]
                 and previous.get("kind") == block.get("kind") == "text"
@@ -766,6 +915,18 @@ def merge_continued_prose(blocks: list[dict]) -> list[dict]:
             gap = b.y0 - a.y1
             join = aligned and (overlap or ((unfinished or sentence_tail or wrapped_word) and 0 <= gap <= min(
                 previous["font_size"], block["font_size"]) * .45))
+            # A publisher may start a fresh PDF block at every tall inline
+            # expression. Require an unfinished full-width line, a continuation
+            # flush with the column and either math or a divided word.
+            size = min(previous["font_size"], block["font_size"])
+            if (not join and -.15 * size < gap < size * .65 and -.5 * size < a.x0 - b.x0 < 2 * size
+                    and a.width > size * 15 and a.x1 >= b.x1 - size
+                    and _ends_at_margin(previous)
+                    and not re.search(r"[.!?:;]\s*$", previous["text"])
+                    and (previous.get("formulas") or block.get("formulas") or wrapped_word)
+                    and (re.match(r"[a-z]{2,}\b", block["text"]) or
+                         block["translation_text"].startswith("[[PD_MATH_"))):
+                join = True
         if not join:
             result.append(dict(block))
             continue

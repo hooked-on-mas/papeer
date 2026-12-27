@@ -17,6 +17,29 @@ def block(identity, page, box, text, size=10, kind='text'):
 
 
 class ReadingFlowTests(unittest.TestCase):
+    def test_caption_over_a_float_does_not_cut_a_sentence_between_pages(self):
+        preceding = block('a', 1, [310,560,556,747], 'The final condition in the experiment')
+        caption = block('c', 2, [90,50,510,80], 'Table 2\nThe results for all conditions')
+        table = block('t', 2, [90,82,510,140], 'data', kind='table')
+        tail = block('b', 2, [40,370,290,705], 'was satisfied for each test run.')
+        groups, _ = continuation_groups(dict(blocks=[preceding,caption,table,tail]))
+        self.assertEqual(groups[0]['blocks'], ['a','b'])
+        barrier = dict(table, kind='formula')
+        self.assertFalse(continuation_groups(dict(blocks=[preceding,barrier,tail]))[0])
+
+    def test_plot_heavy_page_reads_left_column_before_higher_right_text(self):
+        left = block('a',1,[38,610,289,745],'The predicted measurements remain inside the bounds in')
+        right = block('b',1,[307,510,556,740],'Fig. 2(c), even in the presence of a large disturbance.')
+        plots = [block('l',1,[45,60,278,554],'',kind='figure'),
+                 block('r',1,[317,60,546,452],'',kind='figure')]
+        captions = [block('cl',1,[38,555,289,606],'Fig. 1. The posterior means and uncertainty bounds for the sensors.'),
+                    block('cr',1,[307,455,556,504],'Fig. 2. The intervals obtained after the last sampling instant.')]
+        ordered, info = order_page([right,left,*plots,*captions],600,800)
+        self.assertEqual(info['columns'],2)
+        self.assertEqual([b['id'] for b in ordered],['l','cl','a','r','cr','b'])
+        groups,_ = continuation_groups(dict(blocks=ordered))
+        self.assertEqual(groups[0]['blocks'], ['a','b'])
+
     def test_three_columns_abstain_from_continuation_joining(self):
         items=[block(str(i),1,[40+180*i,100,190+180*i,700],
                      'A long paragraph with further details ' * 20) for i in range(3)]

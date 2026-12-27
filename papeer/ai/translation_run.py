@@ -30,6 +30,8 @@ from papeer.layout.ocr_pages import needs_ocr_message, ocr_markdown_note
 from papeer.layout.reading_flow import (expand_pages, join_unit_translations, materialize_flows, resolve_unit_joins,
                                         translation_blocks, unit_pages)
 from papeer.pdf.pdf_engine import PDF_LOCK, batches, build_translated_pdf, translation_units
+from papeer.pdf.pdf_navigation import replace_page_contents, restore_retained_navigation
+from papeer.pdf.pdf_outline import OUTLINE_LIMIT
 from papeer.pdf.pdf_typography import fonts_need_conversion, prepare_fonts_in_background
 from papeer.ai.backends import ProviderBackend, check_cancel
 from papeer.translation.translation import (RetryState, TranslationKey, page_fingerprint, page_source_fingerprint, same_page_source, shared_translations,
@@ -255,6 +257,7 @@ class TranslationRun:
         # Earlier translations of the selected pages, put back if this run stops before redoing them.
         self.superseded = earlier & selected
         self.run_folder = preview_page(folder, preview, 1).parent
+        self.retained_toc = None
         for number in sorted(earlier):
             source, index = translated_page(folder, number - 1)
             if source is None:
@@ -262,6 +265,11 @@ class TranslationRun:
             destination = preview_page(folder, preview, number) if number in retained else self._previous_page(number)
             destination.parent.mkdir(parents=True, exist_ok=True)
             with PDF_LOCK, fitz.open(source) as previous, fitz.open() as single:
+                if number in retained and self.retained_toc is None and source == self.files.translated_pdf:
+                    try:
+                        self.retained_toc = previous.get_toc()[:OUTLINE_LIMIT]
+                    except (ValueError, RuntimeError, IndexError):
+                        self.retained_toc = []
                 single.insert_pdf(previous, from_page=index, to_page=index)
                 single.save(destination)
         files = self.files
@@ -503,11 +511,11 @@ class TranslationRun:
         report = build_translated_pdf(self.files.original_pdf, self.document, translated, staged,
                                       translate_page_numbers=set(preview["pages"]) - retained)
         if retained:
-            with PDF_LOCK, fitz.open(staged) as assembled:
+            with PDF_LOCK, fitz.open(staged) as assembled, fitz.open(self.files.original_pdf) as original:
                 for number in sorted(retained):
                     with fitz.open(preview_page(folder, preview, number)) as previous:
-                        assembled.delete_page(number - 1)
-                        assembled.insert_pdf(previous, start_at=number - 1)
+                        replace_page_contents(assembled, number, previous)
+                restore_retained_navigation(original, assembled, self.document["blocks"], retained, self.retained_toc)
                 merged = staged.with_name("merged.pdf")
                 assembled.save(merged)
             replace_file(merged, staged)
@@ -563,4 +571,9 @@ class TranslationRun:
                           restore_formula_text(resolve_unit_joins(rendered_text[block["id"]]), block), ""]
             elif block.get("kind") in {"formula", "table", "reference", "figure", "algorithm"} and block["page"] in preview["pages"]:
                 lines += [f"## p.{block['page']} / {block['id']}", "", block["text"], ""]
+                for cell in block.get("text_cells", []):
+                    if cell["id"] in rendered_text:
+                        lines += [f"- {cell['text']} — {resolve_unit_joins(rendered_text[cell['id']])}"]
+                if block.get("text_cells"):
+                    lines.append("")
         atomic_write_text(self.files.translation_md, "\n".join(lines))

@@ -56,6 +56,115 @@ def test_leading_is_tightened_before_the_type_shrinks(tmp_path):
     assert {round(size, 2) for _, size in spans} == {10}
 
 
+@pytest.mark.parametrize("label", ["(12)", "(A.2)"])
+def test_right_aligned_tag_keeps_its_position_above_the_translated_paragraph(tmp_path, label):
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((330, 100), label, fontsize=10)
+        page.insert_text((40, 114), "where the state is constrained.", fontsize=10)
+        pdf.save(tmp_path / "source.pdf")
+    paragraph = block("body", [40, 89, 352, 128], f"{label}\nwhere the state is constrained.",
+                      regions=[[330, 89, 352, 103], [40, 104, 352, 128]])
+    translations = {"body": f"{label}\nここで状態に制約を課す。"}
+    build(tmp_path, [paragraph], translations)
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        page = pdf[0]
+        tag, = page.search_for(label)
+        assert tag.x0 == pytest.approx(330)
+        assert page.search_for("ここで")[0].y0 > tag.y1
+        assert not page.search_for("where")
+    assert translations["body"].startswith(label + "\n")
+    assert paragraph["bbox"][1] == 89
+
+
+def test_standalone_appendix_tag_is_not_retypeset(tmp_path):
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((330, 100), "(A.1)", fontsize=10)
+        pdf.save(tmp_path / "source.pdf")
+    label = block("tag", [330, 89, 352, 103], "(A.1)", regions=[[330, 89, 352, 103]])
+    report, _ = build(tmp_path, [label], {"tag": "（A.1）"})
+    assert report["preserved_formula_blocks"] == 1
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        assert pdf[0].get_text().strip() == "(A.1)"
+
+
+def test_unchanged_running_head_keeps_original_type_and_position(tmp_path):
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((30, 25), "M. Adams et al.", fontsize=7)
+        pdf.save(tmp_path / "source.pdf")
+    header = block("head", [30, 17, 80, 28], "M. Adams et al.", size=7, running_header=True)
+    build(tmp_path, [header], {"head": "M。Adams et al。"})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        assert pdf[0].search_for("M. Adams et al.")[0].x0 == pytest.approx(30)
+
+
+def test_let_above_an_equation_is_a_translatable_lead_in(tmp_path):
+    intro = block("intro", [40, 55, 300, 90], "A paragraph before a displayed equation. " * 2)
+    lead = block("lead", [56, 98, 71, 108], "Let")
+    equation = dict(block("eq", [90, 120, 240, 145], "y = x"), kind="formula")
+    _, spans = build(tmp_path, [intro, lead, equation], {"lead": "次のようにおく。"})
+    assert any("次のようにおく。" in text for text, _ in spans)
+
+
+def test_numbered_conditions_in_separate_blocks_keep_their_rows(tmp_path):
+    blocks = [block("intro", [40, 40, 300, 85], "A short paragraph introducing the four conditions below. " * 2)]
+    translations = {}
+    for i in range(1, 5):
+        y = 100 + 11 * i
+        token = f"[[PD_MATH_c{i}_0]]"
+        row = block(f"c{i}", [40, y, 170, y + 10], f"{i}. If x is positive", size=8)
+        row["formulas"] = [dict(token=token, text="x", bbox=[65, y, 73, y + 9], baseline=y + 7)]
+        blocks.append(row)
+        translations[row["id"]] = f"{i}. {token} が正の場合"
+    build(tmp_path, blocks, translations)
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        rows = [pdf[0].search_for(f"{i}.")[0] for i in range(1, 5)]
+        assert all(row.x0 == pytest.approx(rows[0].x0) for row in rows)
+        assert all(b.y0 - a.y0 > 8 for a, b in zip(rows, rows[1:]))
+
+
+def test_tall_leading_reflows_at_full_size_when_the_ink_fits():
+    from papeer.pdf.pdf_engine import _fit_story_canvas
+    from papeer.pdf.pdf_typography import font_archive, text_html
+
+    text = "対象" * 10
+    markup = text_html(text, TextStyle("body", 10, 2.2), {}, story_canvas=True)
+    placement = fitz.Rect(30, 50, 139, 88)
+    _, factor, data = _fit_story_canvas(placement, markup, font_archive(text), fitz.Rect(0, 0, 600, 800),
+                                        reclaim_space=True)
+    assert factor == 1
+    with fitz.open(stream=data, filetype="pdf") as pdf:
+        assert "".join(pdf[0].get_text().split()) == text
+        assert all(fitz.Rect(box) in placement for kind, box in pdf[0].get_bboxlog() if kind == "fill-text")
+
+
+def test_fraction_uses_empty_vertical_space_without_crossing_its_box(tmp_path):
+    token = "[[PD_MATH_body_0]]"
+    blocks = fenced("body", [40, 100, 290, 118])
+    blocks[1]["formulas"] = [dict(token=token, text="x/y", bbox=[55, 100, 118, 118], baseline=109)]
+    report, spans = build(tmp_path, blocks, {"body": "ここで" + token + "は比を表す。"})
+    assert not report["scaled_blocks"]
+    assert max(size for text, size in spans if "ここで" in text) >= 8
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        image, = pdf[0].get_image_info()
+        assert fitz.Rect(image["bbox"]) in fitz.Rect(40, 100, 290, 118)
+
+
+def test_indented_math_line_and_short_tail_share_paragraph_space(tmp_path):
+    token = "[[PD_MATH_intro_0]]"
+    intro = block("intro", [55, 100, 300, 112], "The upper bound x is given")
+    intro["formulas"] = [dict(token=token, text="x", bbox=[150, 100, 158, 110], baseline=108)]
+    middle = block("middle", [40, 114, 300, 126], "by the following expression for")
+    tail = block("tail", [40, 128, 126, 140], "each variable.")
+    build(tmp_path, [intro, middle, tail], {"intro": "上限" + token, "middle": "を変数ごとに", "tail": "求める。"})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        start, = pdf[0].search_for("上限")
+        end, = pdf[0].search_for("求める")
+        assert end.y0 == pytest.approx(start.y0)
+
+
 def test_footnotes_and_captions_keep_their_own_smaller_size(tmp_path):
     body_text = "We study the behavior of an uncertain linear system and design a controller for it. " * 3
     blocks = [block("body", [40, 60, 360, 200], body_text),

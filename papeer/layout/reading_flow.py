@@ -8,7 +8,9 @@ import re
 from statistics import median
 from papeer.layout.math_layout import MATH_TOKEN, formula_only_block
 
-_CAPTION = re.compile(r'^(?:Fig(?:ure)?\.?|Table|Algorithm|Appendix|References|Bibliography)\b', re.I)
+_LABEL = re.compile(r'^(?:Fig(?:ure)?\.?|Table)\s*(?:[A-Z]?\d+|[IVXLCDM]+)(?:\.(?!\d)|:|[ \t]*\n|\s+[–—-])', re.I)
+_CAPTION = re.compile(r'^(?:Algorithm|Appendix|References|Bibliography)\b', re.I)
+_FLOAT_REFERENCE = re.compile(r'^(?:Fig(?:ure)?\.?|Table)\s*\d+\s*\([a-z]\)[, ]', re.I)
 _HEADING = re.compile(r'^(?:\d+(?:\.\d+)*\.?|[IVX]+\.|[A-Z]\.)\s+\S')
 
 
@@ -18,7 +20,7 @@ def _prose(b):
     return (b.get('kind','text') == 'text' and not b.get('running_header') and not b.get('needs_ocr')
             and not b.get('algorithm_step')
             and not b.get('reading_margin') and not b.get('reading_ambiguous') and not formula_only_block(b)
-            and not _CAPTION.match(text) and len(text.split()) >= 5
+            and not _CAPTION.match(text) and not _LABEL.match(text) and len(text.split()) >= 5
             and not (_HEADING.match(text) and len(text.split()) < 16))
 
 
@@ -87,6 +89,15 @@ def order_page(blocks, width, height):
                     for item in blocks:
                         item.update(reading_ambiguous=True, flow_lane=-1, flow_band=0)
                     return sorted(blocks,key=lambda item:(item['bbox'][1],item['bbox'][0])),dict(columns=3, supported=False)
+    # On a results page the two columns may contain little except plots and
+    # their captions. Use their horizontal extents as additional evidence,
+    # excluding wide floats (which start a new band below).
+    floats = [b for b in blocks if b.get('kind') in ('figure','table')
+              and width*.31 <= b['bbox'][2]-b['bbox'][0] <= width*.47]
+    if floats:
+        prose += [b for b in blocks if b.get('kind') == 'text'
+                  and (_LABEL.match(b['text'].strip()) or (_prose(b) and len(b['text']) <= 60))
+                  and width*.30 < b['bbox'][2]-b['bbox'][0] < width*.48]
     candidates = sorted({(a['bbox'][2]+b['bbox'][0])/2 for a in prose for b in prose
                          if 5 < b['bbox'][0]-a['bbox'][2] < width*.18
                          and width*.28 < (a['bbox'][2]+b['bbox'][0])/2 < width*.72})
@@ -101,7 +112,10 @@ def order_page(blocks, width, height):
             # A column can consist of one long paragraph. Require overlapping
             # vertical coverage and substantial text on both sides.
             overlap = min(max(b['bbox'][3] for b in left), max(b['bbox'][3] for b in right)) - max(min(b['bbox'][1] for b in left), min(b['bbox'][1] for b in right))
-            if overlap < height*.15 or min(sum(len(b['text']) for b in side) for side in (left,right)) < 400:
+            aligned = (any(a['bbox'][2] <= gutter+2 for a in floats)
+                       and any(a['bbox'][0] >= gutter-2 for a in floats)
+                       and any(_prose(a) for a in left) and any(_prose(a) for a in right))
+            if not aligned and (overlap < height*.15 or min(sum(len(b['text']) for b in side) for side in (left,right)) < 400):
                 continue
         score = sum(len(b['text']) for b in left+right)-2*sum(len(b['text']) for b in crossing)
         if best is None or score > best[0]: best=(score,gutter)
@@ -133,7 +147,14 @@ def order_page(blocks, width, height):
 
 
 def continuation_groups(document):
-    ordered=[b for b in document['blocks'] if not b.get('reading_margin') and not b.get('running_header')]
+    # A figure and its caption are read separately from a sentence carried
+    # over a page/column break. Do not skip a display equation or a heading.
+    floats = {b['page'] for b in document['blocks'] if b.get('kind') in ('figure','table')}
+    ordered=[b for b in document['blocks'] if not b.get('reading_margin') and not b.get('running_header')
+             and not b.get('preserve_source')
+             and b.get('kind') not in ('figure','table')
+             and not (b['page'] in floats and _LABEL.match(b['text'].strip()))
+             and not re.match(r'^[*∗†‡]?\s*Corresponding author\b', b['text'], re.I)]
     groups=[]; decisions=[]
     for a,b in zip(ordered,ordered[1:]):
         boundary = ('page' if b['page']==a['page']+1 else
@@ -145,7 +166,9 @@ def continuation_groups(document):
             end=a['text'].rstrip();start=b['text'].lstrip()
             # A terminal period/colon, heading, or list starts a new unit.
             if re.search(r'[.!?:;][\s\)\]”\"\']*$',end): reason='sentence_end'
-            elif not re.match(r'(?:[a-z(\[∈∀∃]|[A-Z](?:\s|[.,)\]]))',start): reason='uncertain_start'
+            elif (not re.match(r'(?:[a-z(\[∈∀∃]|[A-Z](?:\s|[.,)\]]))',start)
+                  and not (_FLOAT_REFERENCE.match(start) and re.search(r'\b(?:in|of|see|from|by|as shown in)$',end,re.I))):
+                reason='uncertain_start'
             elif len(a.get('translation_text',end))+len(b.get('translation_text',start))>6000: reason='too_long'
             else: reason='joined'
         decisions.append(dict(before=a['id'],after=b['id'],boundary=boundary,decision=reason))
@@ -166,6 +189,8 @@ def translation_blocks(document):
     tails={k for g in groups.values() for k in g['blocks'][1:]}
     result=[]
     for b in document['blocks']:
+        if b.get('kind') == 'table' and not b.get('needs_ocr'):
+            result.extend(b.get('text_cells', ()))
         if b['id'] in tails: continue
         if b['id'] not in groups: result.append(b);continue
         group=groups[b['id']];members=[lookup[k] for k in group['blocks']]

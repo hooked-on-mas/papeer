@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
+from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap_math, trailing_bitmap_mark
 from papeer.layout.math_layout import LAYOUT_VERSION, MATH_TOKEN, _math_ranges, annotate_math_fonts, formula_only_block, layout_blocks, merge_inline_items, merge_overlapping_prose, merge_continued_prose
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf, translation_units
 from papeer.ai.service import PaperService
@@ -41,6 +42,165 @@ def make_math_pdf(path, rotation=0):
 
 
 class MathLayoutTests(unittest.TestCase):
+    @staticmethod
+    def _row(text, wide_gap=None):
+        spans = []
+        x = 40
+        for i, char in enumerate(text):
+            if i == wide_gap:
+                x += 50
+            glyph = dict(c=char, bbox=[x, 92, x + 5, 100], origin=(x, 100))
+            spans.append(dict(font="STIXMath" if ord(char) > 127 or char == "=" else "Times",
+                              size=10, flags=0, chars=[glyph]))
+            x += 5
+        return dict(bbox=[40, 92, x, 100], spans=spans)
+
+    def test_ordinal_suffix_is_translatable_without_moving_the_variable(self):
+        line = self._row("Use the 𝑖𝑡ℎ and 𝑗𝑡ℎ columns for 𝑥𝑡ℎ = 𝑦.")
+        row, = layout_blocks(dict(lines=[line]), 1, 1)
+        self.assertEqual(MATH_TOKEN.sub("#", row["translation_text"]), "Use the #th and #th columns for #.")
+        self.assertEqual([f["text"] for f in row["formulas"]], ["𝑖", "𝑗", "𝑥𝑡ℎ = 𝑦"])
+
+    def test_prose_comma_separates_definitions_without_splitting_vector_entries(self):
+        row, = layout_blocks(dict(lines=[self._row("Given 𝑝(𝜉), 𝑎 denotes the coefficient.")]), 1, 1)
+        self.assertEqual([f["text"] for f in row["formulas"]], ["𝑝(𝜉)", "𝑎"])
+        row, = layout_blocks(dict(lines=[self._row("Given 𝑝(𝜉, 𝑎 = 𝑥), we proceed.")]), 1, 1)
+        self.assertEqual([f["text"] for f in row["formulas"]], ["𝑝(𝜉, 𝑎 = 𝑥)"])
+
+    def test_right_aligned_number_survives_translation_of_a_mixed_condition(self):
+        body = "𝛿 ∈ {𝑥 that satisfies (10a)} "
+        blocks = layout_blocks(dict(lines=[self._row(body + "(11c)", len(body))]), 1, 1)
+        self.assertEqual([b["kind"] for b in blocks], ["text", "formula"])
+        self.assertEqual(blocks[1]["text"], "(11c)")
+        self.assertIn("(10a)", blocks[0]["translation_text"])
+        self.assertLess(blocks[0]["bbox"][2], blocks[1]["bbox"][0])
+        together, = layout_blocks(dict(lines=[self._row(body + "(11c)")]), 1, 1)
+        self.assertIn("(11c)", together["text"])
+
+    def test_mathematical_condition_with_connectives_is_in_the_translation(self):
+        row, = layout_blocks(dict(lines=[self._row("for 𝑖 = 1, … , 𝑁, and")]), 1, 1)
+        self.assertEqual(row["kind"], "text")
+        self.assertIn("and", row["translation_text"])
+
+    def test_wrapped_variable_finishes_a_sentence_without_swallowing_a_display(self):
+        a = dict(id="p1b1", page=1, kind="text", font_size=9, bbox=[30, 42, 260, 62],
+                 text="The variance of 𝑍 for each sample", translation_text="The variance of [[PD_MATH_p1b1_0]] for each sample",
+                 formulas=[dict(token="[[PD_MATH_p1b1_0]]")], regions=[[30, 42, 260, 62]])
+        tail = dict(id="p1b2", page=1, kind="formula", font_size=9, bbox=[30, 65, 35, 71],
+                    text="𝑠", translation_text="𝑠", formulas=[], regions=[[30, 65, 35, 71]])
+        row, = merge_continued_prose([a, tail])
+        self.assertEqual(row["formulas"][-1]["text"], "𝑠")
+        self.assertIn(row["formulas"][-1]["token"], row["translation_text"])
+        for display in (dict(tail, bbox=[100, 65, 105, 71]), dict(tail, text="𝑠 = 𝑢 + 𝑣"),
+                        dict(tail, bbox=[30, 77, 35, 83])):
+            self.assertEqual(merge_continued_prose([a, display]), [a, display])
+
+    def test_wrapped_expression_crosses_indented_first_line_but_not_a_paragraph_break(self):
+        a = dict(id="p1b1", page=1, kind="text", font_size=9, bbox=[44, 42, 260, 62],
+                 text="The probability of violation for 𝑍 =", translation_text="The probability of violation for [[PD_MATH_p1b1_0]]",
+                 formulas=[dict(token="[[PD_MATH_p1b1_0]]")], regions=[[44, 42, 260, 62], [110, 59, 117, 62]])
+        b = dict(a, id="p1b2", bbox=[30, 66, 260, 78], text="𝑋 is bounded.", translation_text="[[PD_MATH_p1b2_0]] is bounded.",
+                 formulas=[dict(token="[[PD_MATH_p1b2_0]]")], regions=[[30, 66, 260, 78]])
+        row, = merge_continued_prose([a, b])
+        self.assertEqual(len(row["formulas"]), 2)
+        self.assertEqual(len(merge_continued_prose([dict(a, text="A completed sentence."), b])), 2)
+        self.assertEqual(len(merge_continued_prose([a, dict(b, bbox=[30, 78, 260, 93])])), 2)
+
+    def test_larger_inline_call_is_not_a_display_equation(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((40, 90), "Simulation trials use the seed ", fontsize=8)
+            page.insert_text((145, 90), "rng(1000+i)", fontname="cour", fontsize=9.7)
+            spans = [s for b in page.get_text("rawdict")["blocks"] for line in b["lines"] for s in line["spans"]]
+        blocks = layout_blocks(dict(lines=[dict(spans=spans, bbox=[40, 79, 215, 93])]), 1, 1)
+        unit, = translation_units({"blocks": blocks})
+        self.assertIn("Simulation trials use the seed", unit["text"])
+        self.assertEqual(blocks[0]["formulas"][0]["text"], "rng(1000+i)")
+
+    def test_bitmap_math_between_sentence_fragments_reaches_the_translation(self):
+        # The publisher places each glyph as a one-bit image mask. There
+        # are no characters for the expression in the PDF text layer.
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=220)
+            page.insert_text((40, 75), "The value", fontsize=10)
+            page.insert_text((125, 75), "is increasing.", fontsize=10)
+            mask = doc.get_new_xref()
+            doc.update_object(mask, "<< /Type/XObject /Subtype/Image /Width 4 /Height 6 "
+                                    "/ImageMask true /BitsPerComponent 1 >>")
+            doc.update_stream(mask, b"\x30\x30\x60\x60\xc0\xc0")
+            resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+            doc.xref_set_key(resources, "XObject", f"<< /mask {mask} 0 R >>")
+            stream = page.get_contents()[-1]
+            masks = "".join(f"q 3 0 0 6 {87+3*j} 145 cm /mask Do Q\n" for j in range(12))
+            doc.update_stream(stream, doc.xref_stream(stream) + b"\n" + masks.encode())
+            glyphs = bitmap_glyphs(page)
+            items = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]
+        self.assertEqual(len(glyphs), 12)
+        # Rows rebuilt from Type 3 glyphs have origins only on the characters.
+        for line in items[0]["lines"]:
+            for span in line["spans"]:
+                span.pop("origin", None)
+        # A mark in the next column and another on the next line are not part of this formula.
+        insert_bitmap_math(items, glyphs + [fitz.Rect(225, 69, 231, 75), fitz.Rect(88, 82, 95, 88)])
+        block, = layout_blocks(items[0], 1, 1)
+        unit, = translation_units({"blocks": [block]})
+        self.assertEqual(MATH_TOKEN.sub("@", unit["text"]), "The value @ is increasing.")
+        formula, = block["formulas"]
+        self.assertEqual(formula["bbox"], [87, 69, 123, 75])
+        self.assertEqual(formula["baseline"], 75)
+
+    def test_bitmap_condition_and_number_are_not_a_paragraph(self):
+        label = dict(text="for\n(24)", font_size=10, bbox=[40, 60, 200, 70],
+                     regions=[[40, 60, 52, 70], [180, 60, 200, 70]])
+        masks = [fitz.Rect(55, 61, 61, 69)]
+        self.assertTrue(bitmap_label(label, masks))
+        self.assertFalse(bitmap_label(dict(label, text="for the next step"), masks))
+        self.assertFalse(bitmap_label(label, [fitz.Rect(55, 75, 61, 82)]))
+
+    def test_isolated_square_after_proof_is_not_part_of_the_paragraph(self):
+        proof = dict(font_size=10, bbox=[40, 60, 280, 115], regions=[[40, 60, 280, 70], [40, 105, 100, 115]])
+        square = fitz.Rect(273, 106, 280, 113)
+        self.assertEqual(trailing_bitmap_mark(proof, [square]), square)
+        merged = dict(proof, bbox=[40, 60, 280, 128], regions=proof["regions"] + [[40, 118, 280, 128]])
+        self.assertEqual(trailing_bitmap_mark(merged, [square]), square)
+        self.assertIsNone(trailing_bitmap_mark(proof, [fitz.Rect(273, 67, 280, 74)]))
+        self.assertIsNone(trailing_bitmap_mark(dict(proof, regions=[[40, 105, 275, 115]]), [square]))
+
+    def test_bitmap_constraint_does_not_take_the_lead_in_below_it(self):
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((90, 75), "subject to", fontsize=10)
+            page.insert_text((40, 90), "where", fontsize=10)
+            lines = [line for b in page.get_text("rawdict")["blocks"] for line in b["lines"]]
+        item = dict(type=0, bbox=[40, 63, 140, 94], lines=lines)
+        start = lines[0]["bbox"][2] + 10.5
+        insert_bitmap_math([item], [fitz.Rect(start, 69, start + 6, 75)])
+        constraint, prose = layout_blocks(item, 1, 1)
+        self.assertEqual(constraint["kind"], "formula")
+        self.assertEqual(prose["translation_text"], "where")
+        self.assertEqual(prose["kind"], "text")
+
+    def test_roman_operator_keeps_its_math_subscript_without_matching_ordinary_words(self):
+        for op, index, condition in [("inf", "t", ">0"), ("max", "Q", "∈M"), ("argmin", "λ", "∈Δ")]:
+            prefix = "The maximum is "
+            text = prefix + op + index + condition
+            chars = [dict(c=c, font="CMR10", size=10, flags=0, math_font=False) for c in text]
+            for char in chars[len(prefix + op):]:
+                char.update(font="CMMI7", size=7, math_font=True)
+            self.assertEqual(_math_ranges(chars), [(len(prefix), len(text))])
+
+    def test_large_word_space_does_not_hide_prose_beside_a_variable(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((40, 110), "nodes", fontsize=8)
+            page.insert_text((61.35, 110), " ", fontname="tiro", fontsize=10)
+            page.insert_text((63.85, 110), "x", fontname="tiit", fontsize=8)
+            spans = [s for b in page.get_text("rawdict")["blocks"] for line in b["lines"] for s in line["spans"]]
+        line = dict(spans=spans, bbox=[40, 101, 69, 112])
+        blocks = layout_blocks({"lines": [line]}, 1, 1)
+        unit, = translation_units({"blocks": blocks})
+        self.assertEqual(MATH_TOKEN.sub("@", unit["text"]), "nodes @")
+
     def test_disjoint_inline_fragments_join_within_a_known_column_only(self):
         items = []
         fragments = [(40, 60, 'The left column describes the proposed control method.', 'tiro'),
@@ -100,6 +260,41 @@ class MathLayoutTests(unittest.TestCase):
         self.assertIn('~', formula['text'])
         self.assertIn([90, 95], formula['glyph_origins'])
         self.assertIn([90, 100], formula['glyph_origins'])
+
+    def test_nested_subscript_stays_with_math_above_intervening_prose(self):
+        # A subscript on the delta of kappa_delta is closer in baseline
+        # to the next row, sometimes even inside a word on that row.
+        def span(text, x, baseline, size, width, top, bottom, math=False):
+            return dict(font="Math" if math else "Times-Roman", math_font=math, flags=0, size=size,
+                        chars=[dict(c=c, origin=[x + j * width, baseline],
+                                    bbox=[x + j * width, top, x + (j + 1) * width, bottom])
+                               for j, c in enumerate(text)])
+
+        for tail, start, expected in [("intermediate", 32, True), ("therefore", 5, True),
+                                      ("intermediate", 32, False)]:
+            with self.subTest(tail=tail, nested=expected):
+                top = dict(bbox=[10, 94, 49, 104], spans=[
+                    span("implies", 10, 100, 8, 3.5, 94, 100),
+                    span(" ", 34.5, 100, 10, 3.5, 94, 100),
+                    span("𝜅", 38, 100, 8, 4, 96, 100, True),
+                    span("𝛿", 42, 103.7, 6, 2.4, 99.7, 103.8, True),
+                    span("(q)", 45, 101.4, 5, 1.3, 97, 101.5, True)])
+                x = 44.8 if expected else 53
+                index = dict(bbox=[x, 103.1, x + 1, 106.3],
+                             spans=[span("𝑖", x, 106.1, 5, 1, 103.1, 106.3, True)])
+                next_line = dict(bbox=[start, 105.8, start + 4 * len(tail) + 2, 113.7],
+                                 spans=[span(tail, start, 111.8, 8, 4, 105.8, 113.7),
+                                        span(" ", start + 4 * len(tail), 111.8, 10, 2, 105.8, 113.7)])
+                item = dict(type=0, bbox=[5, 94, 80, 114], lines=[top, index, next_line])
+                merged, = merge_inline_items([item])
+                first, second = merged["lines"]
+                self.assertEqual(index["spans"][0] in first["spans"], expected)
+                self.assertEqual(index["spans"][0] in second["spans"], not expected)
+                if expected:
+                    block, = layout_blocks(merged, 1, 1)
+                    self.assertIn(tail, block["translation_text"])
+                    self.assertEqual(len(block["formulas"]), 1)
+                    self.assertIn([x, 106.1], block["formulas"][0]["glyph_origins"])
 
     def test_short_word_after_equation_is_prose_not_an_equation_number(self):
         with fitz.open() as pdf:
@@ -502,6 +697,52 @@ class MathLayoutTests(unittest.TestCase):
         self.assertTrue(formula_only_block(block))
         self.assertEqual(translation_units({"blocks": [block]}), [])
         self.assertFalse(formula_only_block(dict(block, translation_text="The integrand is [[PD_MATH_p3b11_0]]")))
+
+    def test_roman_operators_between_formula_crops_keep_the_whole_display(self):
+        block = dict(id="p1b2", page=1, kind="text", text="(4.2) Prob {Opt(L) > Opt*} ≤ Σ r",
+                     translation_text="(4.2) Prob [[PD_MATH_p1b2_0]]Opt[[PD_MATH_p1b2_1]]",
+                     formulas=[dict(token="[[PD_MATH_p1b2_0]]"), dict(token="[[PD_MATH_p1b2_1]]")])
+        self.assertEqual(translation_units({"blocks": [block]}), [])
+        for prefix in ["Since ", "条件は", "If "]:
+            self.assertFalse(formula_only_block(dict(block, translation_text=prefix + block["translation_text"])))
+        # An old multi-page translation may now use this space for some of the next paragraph.
+        moved = [dict(f, source_page=1) for f in block["formulas"]]
+        self.assertFalse(formula_only_block(dict(block, formulas=moved)))
+
+    def test_optimization_operators_and_overlined_arguments_keep_the_display_together(self):
+        for op in ("Sat", "Obj", "Opx"):
+            block = dict(text=f"P = {op}[R¯r(x)]", formulas=[dict(token=f"[[PD_MATH_{i}]]") for i in range(3)],
+                         translation_text=f"[[PD_MATH_0]] {op}[ [[PD_MATH_1]]¯[[PD_MATH_2]]")
+            self.assertTrue(formula_only_block(block))
+            self.assertFalse(formula_only_block(dict(block, translation_text=block["translation_text"] + " if ")))
+
+    def test_case_condition_with_its_own_tall_brace_stays_aligned_to_otherwise(self):
+        block = dict(text="\x08 P{f(Opx[R]) > 0} if x > 0", font_size=10,
+                     formulas=[dict(bbox=[80, 100, 95, 124]), dict(bbox=[97, 100, 130, 110]),
+                               dict(bbox=[150, 100, 185, 110])],
+                     translation_text="[[PD_MATH_0]](Opx[ [[PD_MATH_1]] if [[PD_MATH_2]]")
+        self.assertTrue(formula_only_block(block))
+        self.assertFalse(formula_only_block(dict(block, text=block["text"][2:])))
+        self.assertFalse(formula_only_block(dict(block, translation_text=block["translation_text"] + " holds")))
+        block["formulas"][0]["bbox"][3] = 110
+        self.assertFalse(formula_only_block(block))
+
+    def test_numbered_matrix_products_with_scrambled_operator_codes_stay_together(self):
+        block = dict(text="k\nZ ðk þ 1Þ ¼ AkZ ð1Þ þ X AkBu ðiÞ (54)",
+                     translation_text="k\n[[PD_MATH_p1b3_0]]k [[PD_MATH_p1b3_1]] AkZ [[PD_MATH_p1b3_2]] (54)",
+                     formulas=[dict(token=f"[[PD_MATH_p1b3_{i}]]") for i in range(3)])
+        self.assertTrue(formula_only_block(block))
+        self.assertFalse(formula_only_block(dict(block, translation_text=block["translation_text"].replace(
+            "(54)", "as in (54)"))))
+        self.assertFalse(formula_only_block(dict(block, translation_text=block["translation_text"].replace(
+            "(54)", ""))))
+
+    def test_math_implication_at_a_page_break_is_not_a_sentence_fragment(self):
+        block = dict(text="tin>f0 log x ≤ 0 implies ProbP {X = 1} ≤ ε,",
+                     translation_text="tin[[PD_MATH_a]]f0 log [[PD_MATH_b]] implies ProbP [[PD_MATH_c]]",
+                     formulas=[dict(token=f"[[PD_MATH_{c}]]") for c in "abc"])
+        self.assertTrue(formula_only_block(block))
+        self.assertFalse(formula_only_block(dict(block, translation_text="This bound " + block["translation_text"])))
 
     def test_prose_ligature_in_inferred_math_font_is_not_a_formula(self):
         text = "Mathematics Subject Classiﬁcation"
