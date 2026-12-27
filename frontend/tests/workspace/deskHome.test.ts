@@ -8,17 +8,15 @@ import { readRecent, rememberRecent, withRecent } from '../../src/features/works
 const item = (id: string, value: Partial<LibraryItem> = {}) => ({ id, kind: 'pdf', title: id, read: false, tags: [], metadata: {}, ...value }) as LibraryItem;
 const ids = (items: readonly { id: string }[]) => items.map(value => value.id);
 
-test('the desk shows what was opened last, then the unread papers not already there', () => {
+test('the desk shows what was opened last and nothing else, up to a few', () => {
   const items = [item('a'), item('b', { read: true }), item('c'), item('note', { kind: 'markdown' })];
-  const desk = deskItems(items, ['note', 'c', 'gone']);
-  assert.deepEqual(ids(desk.recent), ['note', 'c']);
-  assert.deepEqual(ids(desk.unread), ['a']);
-  assert.equal(desk.unreadCount, 2, 'the count covers every unread paper, also those shown as recent');
+  assert.deepEqual(ids(deskItems(items, ['note', 'c', 'gone'])), ['note', 'c']);
+  assert.deepEqual(ids(deskItems(items, ['c', 'b', 'a'], 2)), ['c', 'b']); assert.deepEqual(deskItems(items, []), []);
 });
 
 test('an attached note opened last brings its paper to the desk once', () => {
   const items = [item('paper'), item('memo', { kind: 'markdown', ownerId: 'paper' })];
-  assert.deepEqual(ids(deskItems(items, ['memo', 'paper']).recent), ['paper']);
+  assert.deepEqual(ids(deskItems(items, ['memo', 'paper'])), ['paper']);
 });
 
 test('a running head names the venue and year, or the kind of note', () => {

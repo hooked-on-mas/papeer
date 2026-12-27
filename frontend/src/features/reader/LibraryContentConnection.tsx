@@ -292,7 +292,7 @@ function WorkspaceShell({
             </Button>
             <Button type="button" variant="ghost" size="icon" aria-label="デスク" aria-pressed={deskShown}
               className={deskShown ? 'bg-accent text-primary hover:bg-accent hover:text-primary' : undefined}
-              title={deskShown && binding ? '読んでいた資料に戻る' : 'デスク（続きを読む・未読の論文）'}
+              title={deskShown && binding ? '読んでいた資料に戻る' : 'デスク（続きを読む）'}
               onClick={() => { if (binding) setDeskAsked(value => !value); if (narrow) setCatalogOpen(false); }}>
               <LayoutGrid className="size-[1.125rem]" />
             </Button>
@@ -364,8 +364,7 @@ function WorkspaceShell({
               </WorkspaceHeaderSlotContext.Provider>
             </div>}
             {deskShown && <div className="absolute inset-0" onKeyDown={event => { if (event.key === 'Escape' && binding) { event.stopPropagation(); setDeskAsked(false); } }}>
-              <DeskHome binding={base} navigation={navigation} receiving={receiving} documentOpen={!!binding} showActions={sidebarHidden || narrow} onOpened={itemOpened}
-                onShowUnread={() => { void base.sessions.getLibrary().query.setQuery({ read: 'unread' }); setCatalogOpen(true); }} />
+              <DeskHome binding={base} navigation={navigation} receiving={receiving} documentOpen={!!binding} showActions={sidebarHidden || narrow} onOpened={itemOpened} />
             </div>}
           </div>
           <aside ref={panelRef} id="workspace-related-panel"
