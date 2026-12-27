@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Columns2, ImagePlus, PanelRight, Redo2, Undo2, X } from 'lucide-react';
+import { Columns2, ImagePlus, Redo2, Square, Undo2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { ReaderWorkspace } from '../../reader/ReaderWorkspace';
@@ -9,12 +9,15 @@ import { CanonicalMarkdownPreview } from './CanonicalMarkdownPreview';
 import { MarkdownTemplates } from './MarkdownTemplates';
 import { MarkdownConflictPanel } from './MarkdownConflictPanel';
 import { useFocusFileChooser } from '../../workspace/useFocusFileChooser';
+import { DocumentHeader, ToolbarSlot, ToolbarSlotProvider } from '../../workspace/WorkspaceHeaderSlot';
 
 
 function Preview({ content, view }: { content: string; view: MarkdownLibraryView }) {
   return <CanonicalMarkdownPreview content={content} imageResources={view.state.imageResources} resources={view.resources} />;
 }
 
+/** Words beside a toolbar icon, while there is room for them. */
+const TOOL_LABEL = 'hidden @min-[44rem]/note:inline';
 const SIDE_BY_SIDE_MIN_WIDTH = 700; // index.css hides the preview at or below this workspace width.
 
 /** True while the observed element is too narrow to show preview and editor side by side. */
@@ -49,42 +52,43 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
   const blocked = view.loading || !view.editable || view.state.editingBlocked;
   const selected = view.state.accepted?.version ?? '';
   return <>
-    <div ref={toolbarRef} role="toolbar" aria-label="Markdownノートの操作" className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
-      {!view.embedded && <>
+    <div ref={toolbarRef} role="toolbar" aria-label="Markdownノートの操作" className="@container/note flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-background px-2 py-1 text-xs in-data-[workspace-focus=true]:pr-[var(--focus-exit-width,11rem)]">
+      {!view.embedded && <div className="flex items-center">
         <Button type="button" variant="ghost" size="sm" disabled={blocked} aria-disabled={sideBySideBlocked || undefined}
-          className={sideBySideBlocked ? 'opacity-50' : undefined}
+          className={sideBySideBlocked ? 'opacity-50' : undefined} aria-label={view.placement === 'center' ? 'プレビューと並べる' : '並べて表示をやめる'}
           title={view.placement !== 'center' ? undefined : sideBySideBlocked ? '画面が狭いため並べられません（左右のパネルを閉じると並べられます）' : '左にプレビュー、右に編集欄を並べます'}
           onClick={() => {
             if (sideBySideBlocked) { setWidthHint(true); return; }
             void view.moveEditor(view.placement === 'center' ? 'right' : 'center');
           }}>
-          {view.placement === 'center' ? <><PanelRight className="size-3.5" />プレビューと並べる</> : <><Columns2 className="size-3.5" />並べて表示をやめる</>}
+          {view.placement === 'center' ? <><Columns2 /><span className={TOOL_LABEL}>プレビューと並べる</span></> : <><Square /><span className={TOOL_LABEL}>並べて表示をやめる</span></>}
         </Button>
-        {showWidthHint && <span role="status" className="text-muted-foreground">画面が狭いため並べられません（左右のパネルを閉じると並べられます）</span>}
-        <span className="mx-1 h-4 border-l" />
-      </>}
-      <Button type="button" variant="ghost" size="sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
-        <Undo2 className="size-3.5" /><span className="hidden sm:inline">元に戻す</span>
+        <span className="mx-1 h-5 w-px bg-foreground/15" />
+      </div>}
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
+        <Undo2 />
       </Button>
-      <Button type="button" variant="ghost" size="sm" aria-label="やり直す" title="やり直す" disabled={blocked || !view.state.canRedo} onClick={view.redo}>
-        <Redo2 className="size-3.5" /><span className="hidden sm:inline">やり直す</span>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="やり直す" title="やり直す" disabled={blocked || !view.state.canRedo} onClick={view.redo}>
+        <Redo2 />
       </Button>
       {view.canAppendImage && <>
         <input ref={imagePicker.attach} type="file" accept="image/*" aria-label="追加する画像" className="hidden"
           disabled={blocked || view.state.imagePending || view.state.imageSaving}
           onClick={imagePicker.begin} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; imagePicker.selected(file ? view.appendImage(file) : undefined); }} />
         <Button type="button" variant="ghost" size="sm" disabled={blocked || view.state.imagePending || view.state.imageSaving}
-          onClick={imagePicker.open}>
-          <ImagePlus className="size-3.5" />画像を末尾に追加
+          aria-label="画像を末尾に追加" title="画像を末尾に追加" onClick={imagePicker.open}>
+          <ImagePlus /><span className={TOOL_LABEL}>画像</span>
         </Button>
       </>}
       {view.state.imagePending && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={view.cancelImage}>
-        <X className="size-3.5" />画像の追加を取り消す
+        <X />画像の追加を取り消す
       </Button>}
+      <ToolbarSlot className="flex min-w-0 flex-auto flex-wrap items-center gap-1" />
     </div>
-    {view.heads.length > 1 && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs">
+    {showWidthHint && <p role="status" className="shrink-0 border-t bg-muted px-3 py-1.5 text-xs">画面が狭いため並べられません（左右のパネルを閉じると並べられます）</p>}
+    {view.heads.length > 1 && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-warning/12 px-3 py-1.5 text-xs">
       <span>複数の端末で変更されています。確認する版を選んでください。各版の内容は保持しています。</span>
-      <NativeSelect aria-label="確認する版" className="h-7 w-auto text-xs" value={selected} disabled={view.state.dirty || view.state.saving}
+      <NativeSelect aria-label="確認する版" className="h-8 w-auto text-xs" value={selected} disabled={view.state.dirty || view.state.saving}
         onChange={event => view.checkout(event.target.value)}>
         <option value="" disabled>版を選択</option>
         {selected && !view.heads.includes(selected) && <option value={selected}>現在表示中の版</option>}
@@ -92,7 +96,7 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
       </NativeSelect>
     </div>}
     {(view.heads.length > 1 || view.conflict.canDiscardRejected) && <MarkdownConflictPanel port={view.conflict} />}
-    {view.error && <div role="alert" className="flex shrink-0 items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+    {view.error && <div role="alert" className="flex shrink-0 items-center gap-2 border-t bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
       <span>{view.error}</span><Button type="button" variant="outline" size="xs" onClick={view.retry}>再試行</Button>
     </div>}
   </>;
@@ -109,7 +113,7 @@ export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
         renderTemplates={(content, insert) => <MarkdownTemplates binding={view.binding} currentContent={content} onInsert={insert} onOpenChange={view.setTemplateOpen} />}
         renderPreview={content => <Preview content={content} view={view} />} />
         : <div className="min-h-0 flex-1 overflow-auto p-4">
-          <p role="status" className="mb-3 rounded border bg-muted/40 p-2 text-xs text-muted-foreground">{view.loading ? 'ノートを読み込んでいます…'
+          <p role="status" className="mx-auto mb-4 max-w-[46rem] rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{view.loading ? 'ノートを読み込んでいます…'
             : view.deleted ? 'この資料は削除されています。新しい編集はできません。'
             : !state.ready && view.heads.length > 1 ? '確認する版を選んでください。'
               : view.scopeWriteHeld ? 'ライブラリの変更を確認しています。編集は一時停止しています。'
@@ -124,9 +128,9 @@ export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
 
 /** The same editor fitted into the side panel, beside the paper it belongs to. */
 export function EmbeddedMarkdownView({ view }: { view: MarkdownLibraryView }) {
-  return <div ref={view.rootRef} className="flex h-full min-h-0 min-w-0 flex-col">
-    <p role="status" className="shrink-0 border-b px-3 py-1 text-right text-xs text-muted-foreground">{view.status}</p>
+  return <ToolbarSlotProvider><div ref={view.rootRef} className="flex h-full min-h-0 min-w-0 flex-col">
+    <DocumentHeader title={null} status={<p role="status" className="shrink-0 text-xs text-muted-foreground">{view.status}</p>} />
     <CanonicalMarkdownToolbar view={view} />
     <div className="min-h-0 flex-1"><CanonicalMarkdownView view={view} /></div>
-  </div>;
+  </div></ToolbarSlotProvider>;
 }

@@ -9,7 +9,7 @@ import { ReferencePaperPane } from '../DocumentPaperPane';
 
 /** Deliberately contains no editing, selection, capture or annotation writer callbacks. */
 export type DocumentReferenceView = {
-  page: Page; asset: CanonicalPdfAsset | null; assetError: string; retryAsset(): void;
+  page: Page; asset: CanonicalPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void;
   inputBundle: CanonicalManagedInputBundle; paneRef: RefObject<HTMLDivElement | null>; scopeRef: RefObject<HTMLDivElement | null>;
   pointerLease: object; zoom: number; setZoom(value: number): void; allowTouch(): boolean; allowContinuation(): boolean;
   reportMeasurement(measurement: ReferenceMeasurement): void;
@@ -24,7 +24,7 @@ export function DocumentReferenceSurface({ view }: { view: DocumentReferenceView
     && a.binding.resourceId === p.background.resourceId && a.binding.sourceRevision === p.background.sourceRevision
     && a.binding.pdfPage === p.background.pdfPage && a.binding.widthPt === p.widthPt && a.binding.heightPt === p.heightPt;
   return <div className="h-full min-h-0 min-w-0" data-canonical-page={p.id} data-background-revision={p.backgroundRevision}>
-    <PdfSurface asset={matches ? a : null} assetError={view.assetError || (a && !matches ? 'pdf-page-mismatch' : '')}
+    <PdfSurface waiting={view.assetWaiting} asset={matches ? a : null} assetError={view.assetError || (a && !matches ? 'pdf-page-mismatch' : '')}
       retryAsset={view.retryAsset} zoom={view.zoom} paneRef={view.paneRef} scopeRef={view.scopeRef} inputBundle={view.inputBundle}
       pointer={{ zoom: { get: () => view.zoom, set: view.setZoom }, allowTouch: view.allowTouch, allowContinuation: view.allowContinuation, inkGesture: noInk,
         lifetimeKey: view.pointerLease, activate: noActivation }} onMetrics={noActivation} onReferenceMeasurement={view.reportMeasurement}

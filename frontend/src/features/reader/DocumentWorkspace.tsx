@@ -120,7 +120,7 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
     }}>
     {/* In 左右, the side that pens and notes go to is marked; tapping the other side moves them there. */}
     {view.display === 'split' && <span title={pane.active ? `書き込みは${label}に入ります` : `押すと${label}に書き込めます`}
-      className={`pointer-events-none absolute right-2 top-1 z-20 rounded px-2 text-xs ${pane.active ? 'bg-primary text-primary-foreground' : 'bg-background/90 text-muted-foreground'}`}>
+      className={`pointer-events-none absolute top-1.5 right-2 z-20 rounded-full px-2.5 py-0.5 text-xs ${pane.active ? 'bg-primary text-primary-foreground' : 'bg-card/90 text-muted-foreground'}`}>
       {label}
     </span>}
     {pane.status === 'ready' ? renderSurface(resolved) : <UnavailableSurface surface={surface} status={pane.status} />}
@@ -128,7 +128,7 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
 }
 
 function UnavailableSurface({ surface, status }: { surface: 'original' | 'translated'; status: 'missing' | 'ambiguous' }) {
-  return <div role="status" className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center">
+  return <div role="status" className="flex h-full flex-col items-center justify-center gap-2 bg-reader-bg p-6 text-center">
     <span>{status === 'ambiguous' ? '対応する訳文が複数あるため、このページは表示できません。'
       : surface === 'translated' ? 'このページの訳文はまだありません。' : '表示するページがありません。'}</span>
     {status === 'missing' && surface === 'translated' && <span className="text-xs text-muted-foreground">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  FilePlus2, FolderPlus, Loader2, MoreHorizontal, Paperclip, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
+  FilePlus2, FolderPlus, Loader2, MoreHorizontal, NotebookPen, Plus, Redo2, RefreshCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
@@ -19,7 +19,9 @@ import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import type { LibraryCreateInput } from '../LibrarySession';
-import { LibraryChildRowView, LibraryFolderRowView, LibraryPaperRowView } from '../LibraryRows';
+import { RECEIVE_INTERRUPTED } from '../firstReceive';
+import { ArrivingPaperRow } from '../files/ArrivingPaperRow';
+import { LibraryChildRowView, LibraryFolderRowView } from '../LibraryRows';
 import { defaultNoteTitle } from './defaultNoteTitle';
 import { titleHighlightParts } from './titleHighlight';
 import { LibraryTagEditor, type LibraryTagDraft } from './LibraryTagEditor';
@@ -32,6 +34,9 @@ import { LibraryHierarchy } from '../tree/LibraryHierarchy';
 import { canonicalLibraryRows, canonicalFolderKey, canonicalItemKey } from '../tree/canonicalLibraryTree';
 import { reorderLibraryEntry } from '../tree/canonicalLibraryReorder';
 import { canDropLibraryLinks, canLinkLibraryItems } from '../canonicalLibraryOperations';
+import { FileArrivalsStatus } from '../files/FileArrivalsStatus';
+import { itemFiles } from '../files/itemFiles';
+import { useArrivals } from '../files/useFileArrivals';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
 import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
@@ -54,8 +59,10 @@ const readLibraryPdfText: LibraryPdfTextExtractor = async (...args) => (await im
 const guessPdfTitle = async (bytes: Uint8Array, fileName: string) => (await import('../pdfTitleReader')).guessPdfTitle(bytes, fileName);
 
 /** The same catalog and creation authority surrounds both host-specific rendering adapters. */
-export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen }: {
+export function LibraryCatalogPanel({ binding, navigation, selection, receiving, onItemOpen }: {
   binding: LibraryScopeBinding; navigation: ContentNavigationSession; selection?: WorkspaceSelectionSession | null; onItemOpen?: () => void;
+  /** What the first receive of a synced library is doing; '' once an empty list means an empty library. */
+  receiving: string;
 }) {
   const library = useMemo(() => binding.sessions.getLibrary(), [binding.sessions]);
   const commands = useWorkspaceCommands();
@@ -65,22 +72,9 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   useEffect(() => { library.query.setCorpus(corpus); }, [library, corpus]);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
+  const awaiting = useArrivals(binding.repository, files => !!files?.online && files.missing.size > 0);
   const localOnly = useLocalOnlyLibrary();
-  const showSuspended = replication.suspended && !localOnly;
-  // A synced library lists nothing until its first receive finishes, so "no items" is not yet "empty".
-  const [firstReceiveDone, setFirstReceiveDone] = useState(false);
-  const sawReceiving = useRef(false);
-  useEffect(() => {
-    if (replication.running) sawReceiving.current = true;
-    else if (sawReceiving.current) setFirstReceiveDone(true);
-  }, [replication.running]);
-  useEffect(() => {
-    if (firstReceiveDone || replication.running) return;
-    // A receive that never starts (nothing to receive from) must not keep the list on "loading".
-    const timer = window.setTimeout(() => setFirstReceiveDone(true), 8000);
-    return () => window.clearTimeout(timer);
-  }, [firstReceiveDone, replication.running]);
-  const awaitingFirstReceive = !localOnly && !firstReceiveDone && !replication.suspended && !replication.error;
+  const showSuspended = replication.suspended && !replication.starting && !localOnly;
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
   const [createDraft, setCreateDraft] = useState<{ title: string; kind: LibraryCreateInput['kind'] } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(() => display.query.scope !== 'metadata' || display.query.tag !== ''
@@ -236,6 +230,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   useEffect(() => {
     if (enabled && !replication.running && !replication.error && active.current) void library.refresh();
   }, [enabled, replication.running, replication.error, library]);
+  // What arrived is shown as soon as it is stored; confirming it to Drive takes the pass a while longer.
+  useEffect(() => {
+    if (enabled && replication.received && active.current) void library.refresh();
+  }, [enabled, replication.received, library]);
   // place: the page of a text match; if that page cannot be shown, the item still opens as usual.
   const open = async (id: string, place?: LibraryCorpusPlace) => {
     if (!enabled || opening || formOpen) return;
@@ -293,10 +291,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
   panelActions.current = {
     createAttachedNote: (ownerId, onCreated) => { if (!panelOwner(ownerId)) return false; startCreate(ownerId); createdCallback.current = onCreated; return true; },
     attachFile: ownerId => panelOwner(ownerId) && startAttach(ownerId),
+    createNote: () => { if (!canEdit || formOpen) return false; startCreate(null, null); return true; },
+    importPdf: () => { if (!canEdit || formOpen || !pdfInput.current) return false; chooseFile(pdfInput.current); return true; },
   };
   useEffect(() => commands?.registerCatalogActions({}, {
     createAttachedNote: (ownerId, onCreated) => panelActions.current.createAttachedNote(ownerId, onCreated),
     attachFile: ownerId => panelActions.current.attachFile(ownerId),
+    createNote: () => panelActions.current.createNote?.() ?? false,
+    importPdf: () => panelActions.current.importPdf?.() ?? false,
   }), [commands]);
   // The related panel may show the new note itself; otherwise it opens as before.
   const openCreated = async (id: string, kind: LibraryCreateInput['kind']) => {
@@ -488,6 +490,11 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     [state.items, display.query.tag],
   );
 
+  const unreadCount = useMemo(() => state.items.filter(item => item.kind === 'pdf' && !item.ownerId && !item.read).length, [state.items]);
+  const syncNow = () => {
+    const sync = replication.suspended ? Promise.resolve() : binding.replication.flush().catch(() => undefined);
+    void sync.then(() => library.refresh()).then(() => library.query.retry());
+  };
   const setSearchText = (text: string) => {
     const restore = !text && widened.current;
     if (restore) widened.current = false;
@@ -500,8 +507,15 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     event.preventDefault(); event.stopPropagation();
     setContextMenu({ kind, id, x: event.clientX, y: event.clientY, startMove }); setContextOpen(true);
   };
+  // Files that are still to arrive can be asked for before the rest; opening one does the same for that one alone.
+  const receiveFirst = async (ids: readonly string[]) => { binding.repository.arrivals?.prefer(await itemFiles(binding.repository, ids, state.items)); };
+  const inFolder = (folderId: string) => {
+    const within = (id: string | null): boolean => id !== null && (id === folderId || within(folderById.get(id)?.parentId ?? null));
+    return state.items.filter(item => within(item.folderId)).map(item => item.id);
+  };
   // The same items serve the "…" button and the right-click menu.
   const renderFolderMenu = (folderId: string, startMove?: () => void) => <>
+    {awaiting && <><DropdownMenuItem onClick={() => { void receiveFirst(inFolder(folderId)); }}>このフォルダーのPDFを先に受け取る</DropdownMenuItem><DropdownMenuSeparator /></>}
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => startCreate(null, folderId)}>このフォルダーにノートを作成</DropdownMenuItem>
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: folderId })}>子フォルダーを作成</DropdownMenuItem>
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => {
@@ -520,6 +534,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     }}>フォルダーを削除（内容を残す）</DropdownMenuItem>
   </>;
   const renderItemMenu = (item: (typeof state.items)[number], startMove?: () => void) => <>
+    {/* The box beside a title waits for a pointer to hover, so on a touch screen a selection starts here. */}
+    <DropdownMenuItem disabled={!enabled || state.busy || formOpen} onClick={() => setChecked(values => values.includes(item.id) ? values.filter(value => value !== item.id) : [...values, item.id])}>
+      {checked.includes(item.id) ? '選択から外す' : '選択（まとめて操作）'}
+    </DropdownMenuItem>
+    {awaiting && <DropdownMenuItem onClick={() => { void receiveFirst([item.id]); }}>PDFなどを先に受け取る</DropdownMenuItem>}
+    <DropdownMenuSeparator />
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
       {item.read ? '未読にする' : '既読にする'}
     </DropdownMenuItem>
@@ -572,50 +592,51 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           if (file && ownerId) void importAttachment(file, ownerId).finally(() => finishFile(token));
           else finishFile(token);
         }} />, portalHost)}
-    <input ref={attachPdf} type="file" accept="application/pdf,.pdf" multiple className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
-      onChange={event => { const files = [...event.currentTarget.files ?? []]; event.currentTarget.value = '';
-        const token = chooser.current.current() ?? chooser.current.begin()!;
-        if (files.length > 1) void importMany(files).finally(() => finishFile(token));
-        else if (files.length) void importPdf(files[0]).finally(() => finishFile(token)); else finishFile(token); }} />
+    {portalHost && createPortal(
+      <input ref={attachPdf} type="file" accept="application/pdf,.pdf" multiple className="hidden" aria-label="取り込むPDF" disabled={!canEdit || formOpen}
+        onChange={event => { const files = [...event.currentTarget.files ?? []]; event.currentTarget.value = '';
+          const token = chooser.current.current() ?? chooser.current.begin()!;
+          if (files.length > 1) void importMany(files).finally(() => finishFile(token));
+          else if (files.length) void importPdf(files[0]).finally(() => finishFile(token)); else finishFile(token); }} />, portalHost)}
     {portalHost && fileDragging && canEdit && !formOpen && createPortal(<LibraryDropOverlay folderName={selectedFolder?.title ?? '未分類'} />, portalHost)}
     {portalHost && deleteNotice && createPortal(<LibraryDeleteNotice id={String(deleteNotice.seq)} message={deleteNotice.message}
       onUndo={deleteNotice.deletionId && state.deletions.some(record => record.id === deleteNotice.deletionId) ? () => { void undoDelete(deleteNotice).then(ok => { if (ok) setDeleteNotice(null); }); } : undefined}
       onClose={() => setDeleteNotice(null)} />, portalHost)}
 
-    <div role="search" aria-label="資料検索" className="shrink-0 space-y-2 border-b px-2.5 py-2">
+    <div role="search" aria-label="資料検索" className="shrink-0 space-y-2 px-2.5 pt-1.5 pb-2">
       <div className="flex items-center gap-1">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" id="library-search-input" aria-label="資料の検索語" aria-keyshortcuts="/" placeholder={finePointer ? '資料を検索（/）' : '資料を検索…'} maxLength={1000} value={display.query.text}
-            className="h-7 pl-7 pr-6 text-xs [&::-webkit-search-cancel-button]:appearance-none"
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" id="library-search-input" aria-label="資料の検索語" aria-keyshortcuts="/" placeholder={finePointer ? '資料を検索（/）' : '資料を検索'} maxLength={1000} value={display.query.text}
+            className="pr-8 pl-8.5 [&::-webkit-search-cancel-button]:appearance-none"
             onChange={event => { setSearchText(event.target.value); }} />
           {display.query.text && (
             <button type="button" aria-label="検索語をクリア"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              className="absolute top-1/2 right-1 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground touch:size-9"
               onClick={() => { setSearchText(''); }}>
-              <X className="size-3" />
+              <X className="size-3.5" />
             </button>
           )}
         </div>
-        <Button type="button" variant={filtersOpen || hasActiveFilters ? 'secondary' : 'ghost'} size="icon-sm"
+        <Button type="button" variant={filtersOpen || hasActiveFilters ? 'secondary' : 'ghost'} size="icon" className="text-muted-foreground"
           aria-label="検索・並び替え条件" title="検索・並び替え条件" aria-expanded={filtersOpen}
           onKeyDown={event => { if (event.key === 'Escape' && filtersOpen) { event.stopPropagation(); setFiltersOpen(false); } }}
           onClick={() => setFiltersOpen(value => !value)}>
-          <SlidersHorizontal className="size-3.5" />
+          <SlidersHorizontal />
         </Button>
       </div>
-      {filtersOpen && <div className="grid grid-cols-2 gap-1.5 rounded-md border bg-background p-2 text-xs"
+      {filtersOpen && <div className="grid grid-cols-2 gap-2.5 rounded-lg border bg-background p-3 text-xs"
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setFiltersOpen(false); } }}>
         <label className="col-span-2 space-y-1">
           <span className="text-muted-foreground">検索範囲</span>
-          <NativeSelect aria-label="資料の検索範囲" className="h-7 text-xs" value={display.query.scope}
+          <NativeSelect aria-label="資料の検索範囲" className="h-8 text-xs" value={display.query.scope}
             onChange={event => { widened.current = false; void library.query.setQuery({ scope: event.target.value as LibraryQuery['scope'] }); }}>
             <option value="metadata">名前・タグ・書誌情報</option><option value="content">保存済み本文</option><option value="all">すべて（名前・タグ・本文）</option>
           </NativeSelect>
         </label>
         <label className="space-y-1">
           <span className="text-muted-foreground">タグ</span>
-          <NativeSelect aria-label="資料のタグ条件" className="h-7 text-xs" value={display.query.tag}
+          <NativeSelect aria-label="資料のタグ条件" className="h-8 text-xs" value={display.query.tag}
             onChange={event => { void library.query.setQuery({ tag: event.target.value }); }}>
             <option value="">すべてのタグ</option>
             {allTags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
@@ -623,14 +644,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         </label>
         <label className="space-y-1">
           <span className="text-muted-foreground">読書状態</span>
-          <NativeSelect aria-label="資料の読書状態" className="h-7 text-xs" value={display.query.read}
+          <NativeSelect aria-label="資料の読書状態" className="h-8 text-xs" value={display.query.read}
             onChange={event => { void library.query.setQuery({ read: event.target.value as LibraryQuery['read'] }); }}>
             <option value="all">すべて</option><option value="read">既読</option><option value="unread">未読</option>
           </NativeSelect>
         </label>
         <label className="space-y-1">
           <span className="text-muted-foreground">並び順</span>
-          <NativeSelect aria-label="資料の並び順" className="h-7 text-xs" value={display.query.sort}
+          <NativeSelect aria-label="資料の並び順" className="h-8 text-xs" value={display.query.sort}
             onChange={event => { void library.query.setQuery({ sort: event.target.value as LibraryQuery['sort'] }); }}>
             <option value="position">手動の並び順</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option>
           </NativeSelect>
@@ -643,41 +664,55 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           <Button type="button" variant="ghost" size="xs" className="whitespace-nowrap" onClick={() => { void library.query.clear(); }}>表示条件を解除</Button>
         </div>
       </div>}
+      <div className="flex items-center gap-1.5">
+        <Button type="button" size="sm" className="flex-1" aria-label="PDF取込" title="PDFを取り込む（この画面へのドロップでも取り込めます）"
+          disabled={!canEdit || formOpen} onClick={() => chooseFile(pdfInput.current)}>
+          <FilePlus2 />PDF取込
+        </Button>
+        <Button type="button" variant="outline" size="sm" className="flex-1" aria-label="ノート作成" title="ノートを作成" disabled={!canEdit || formOpen}
+          onClick={() => startCreate(null)}>
+          <NotebookPen />ノート
+        </Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="フォルダーを作成" title="フォルダーを作成"
+          disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: selectedFolder?.id ?? null })}>
+          <FolderPlus />
+        </Button>
+      </div>
     </div>
 
-    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
-      <Button type="button" variant="outline" size="xs" aria-label="ノート作成" title="ノートを作成" disabled={!canEdit || formOpen}
-        onClick={() => startCreate(null)}>
-        <Plus className="size-3.5" />ノート
-      </Button>
-      <Button type="button" variant="outline" size="xs" aria-label="PDF取込" title="PDFを取り込む"
-        disabled={!canEdit || formOpen} onClick={() => chooseFile(pdfInput.current)}>
-        PDF取込
-      </Button>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="フォルダーを作成" title="フォルダーを作成"
-        disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'create', title: '', parentId: selectedFolder?.id ?? null })}>
-        <FolderPlus className="size-3.5" />
-      </Button>
-      <div className="ml-auto flex items-center gap-0.5">
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="資料の変更を元に戻す" title="資料の変更を元に戻す"
-          disabled={!canEdit || formOpen || !state.canUndo} onClick={() => { void library.undo(); }}>
-          <Undo2 className="size-3.5" />
-        </Button>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="資料の変更をやり直す" title="資料の変更をやり直す"
-          disabled={!canEdit || formOpen || !state.canRedo} onClick={() => { void library.redo(); }}>
-          <Redo2 className="size-3.5" />
-        </Button>
+    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2.5 pb-1.5 text-xs">
+      <div role="group" aria-label="表示する資料" className="mr-auto flex min-w-0 items-center gap-1">
+        {([['all', 'すべて', null], ['unread', '未読', unreadCount]] as const).map(([read, label, count]) => (
+          <button key={read} type="button" aria-pressed={display.query.read === read} title={read === 'unread' ? '未読の資料だけを表示' : 'すべての資料を表示'}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors touch:h-9 ${display.query.read === read ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-foreground/6 hover:text-foreground'}`}
+            onClick={() => { void library.query.setQuery({ read }); }}>
+            {label}{!!count && <span className="tabular-nums opacity-75">{count}</span>}
+          </button>
+        ))}
+        {display.query.tag && <button type="button" aria-label={`タグ「${display.query.tag}」の絞り込みを解除`} title="タグの絞り込みを解除"
+          className="inline-flex h-7 min-w-0 items-center gap-1 rounded-full bg-accent pr-1.5 pl-2.5 font-medium touch:h-9" onClick={() => { void library.query.setQuery({ tag: '' }); }}>
+          <span className="truncate">{display.query.tag}</span><X className="size-3 shrink-0" />
+        </button>}
+      </div>
+      <div className="-mr-1 flex shrink-0 items-center text-muted-foreground">
+        {(state.canUndo || state.canRedo) && <>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="資料の変更を元に戻す" title="資料の変更を元に戻す（Ctrl+Z）"
+            disabled={!canEdit || formOpen || !state.canUndo} onClick={() => { void library.undo(); }}>
+            <Undo2 />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="資料の変更をやり直す" title="資料の変更をやり直す（Ctrl+Shift+Z）"
+            disabled={!canEdit || formOpen || !state.canRedo} onClick={() => { void library.redo(); }}>
+            <Redo2 />
+          </Button>
+        </>}
         <Button type="button" variant="ghost" size="icon-xs" aria-label={localOnly ? '一覧を更新' : '同期'} title={localOnly ? '一覧を更新' : '同期して一覧を更新'}
-          disabled={!enabled || state.busy} onClick={() => {
-            const sync = replication.suspended ? Promise.resolve() : binding.replication.flush().catch(() => undefined);
-            void sync.then(() => library.refresh()).then(() => library.query.retry());
-          }}>
-          <RefreshCw className={state.busy || replication.running ? 'size-3.5 animate-spin' : 'size-3.5'} />
+          disabled={!enabled || state.busy} onClick={syncNow}>
+          <RefreshCw className={state.busy || replication.running ? 'animate-spin' : undefined} />
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="一覧の操作" title="一覧の操作"
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
-            <MoreHorizontal className="size-3.5" />
+            className="inline-flex size-7 items-center justify-center rounded-md hover:bg-foreground/7 hover:text-foreground touch:size-9">
+            <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-max min-w-44">
             <DropdownMenuItem disabled={!selected.documentId || !itemById.has(selected.documentId)} onClick={() => {
@@ -694,14 +729,14 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
     </div>
 
     {selectedFolder && (
-      <div className="flex shrink-0 items-center justify-between border-b bg-muted/40 px-2.5 py-1 text-[0.75rem] text-muted-foreground">
-        <span className="truncate">選択中: {selectedFolder.title}</span>
-        <button type="button" className="shrink-0 rounded px-1 hover:bg-muted hover:text-foreground" onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>選択を解除</button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-0.5 text-xs text-muted-foreground">
+        <span className="truncate" title={`新しい資料は「${selectedFolder.title}」に入ります`}>追加先: <span className="text-foreground">{selectedFolder.title}</span></span>
+        <Button type="button" variant="ghost" size="xs" className="-mr-1.5 text-muted-foreground" onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>選択を解除</Button>
       </div>
     )}
 
     {checkedIds.length > 0 && (
-      <div className="shrink-0 space-y-1.5 border-b bg-accent/50 px-2.5 py-1.5 text-xs">
+      <div className="shrink-0 space-y-2 border-b bg-accent/60 px-3 py-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium">{checkedIds.length}件を選択</span>
           <div className="flex items-center gap-1">
@@ -710,6 +745,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           </div>
         </div>
         <div className="flex flex-wrap gap-1">
+          {awaiting && <Button type="button" variant="outline" size="xs" onClick={() => { void receiveFirst(checkedIds); }}>先に受け取る</Button>}
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => { void library.setRead(checkedIds, true); }}>既読にする</Button>
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => { void library.setRead(checkedIds, false); }}>未読にする</Button>
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => editTags('add', checkedIds)}>タグを追加</Button>
@@ -728,7 +764,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       || state.error || display.preferenceError || display.loading || display.flat || display.query.scope !== 'metadata' && display.query.text
       || display.missingIds.length > 0 || display.partialIds.length > 0 || display.unsupportedIds.length > 0 || display.error || state.pendingId
       || (state.attachment && !state.pendingId) || showCreatedBanner || state.heads.length > 1 || library.canDiscardRejectedResolution()) && (
-      <div className="shrink-0 space-y-1.5 border-b px-2.5 py-1.5 text-xs">
+      <div className="shrink-0 space-y-1.5 border-b px-3 py-1.5 text-xs">
         {(!state.ready && !state.error || state.busy) && <p role="status" className="text-muted-foreground">資料を確認しています…</p>}
         {showSuspended && <p role="status" className="text-muted-foreground">同期停止中（未送信の変更は保持されます）</p>}
         {replication.error && !replication.suspended && <p role="alert" className="text-destructive">同期を確認できませんでした。一覧を更新して再試行できます。</p>}
@@ -790,21 +826,21 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       </div>
     )}
 
-    {state.ready && state.selectedVersion && !state.items.length && awaitingFirstReceive && (
+    {state.ready && state.selectedVersion && !state.items.length && receiving && (
       <p role="status" className="flex shrink-0 items-center justify-center gap-2 px-3 py-5 text-center text-xs text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" />ライブラリを読み込んでいます…
+        {receiving !== RECEIVE_INTERRUPTED && <Loader2 className="size-3.5 shrink-0 animate-spin" />}{receiving}
       </p>
     )}
-    {state.ready && state.selectedVersion && !state.items.length && !awaitingFirstReceive && (
-      <div className="shrink-0 space-y-2 px-3 py-5 text-center text-xs">
+    {state.ready && state.selectedVersion && !state.items.length && !receiving && (
+      <div className="shrink-0 space-y-3 px-4 py-6 text-center text-xs">
         <p className="text-muted-foreground">資料はまだありません。</p>
         <div className="flex flex-col gap-1.5">
           <Button type="button" size="sm" disabled={!canEdit || formOpen} onClick={() => chooseFile(pdfInput.current)}>
-            <FilePlus2 className="size-3.5" />最初のPDFを取り込む
+            <FilePlus2 />最初のPDFを取り込む
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={!canEdit || formOpen}
             onClick={() => startCreate(null)}>
-            <Plus className="size-3.5" />最初のノートを作成
+            <Plus />最初のノートを作成
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">PDF をこの画面にドロップしても取り込めます。</p>
@@ -845,7 +881,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           onToggle={actions.toggle}
           onContextMenu={event => openContextMenu(event, 'folder', row.id, actions.startMove)}
           onClick={() => { selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}
-          name={<button type="button" className="w-full truncate text-left font-medium" aria-label={`「${row.label}」を選択`} title={row.label}
+          name={<button type="button" className="w-full truncate py-1.5 text-left font-medium" aria-label={`「${row.label}」を選択`} title={row.label}
             onClick={event => { event.stopPropagation(); selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}>
             {row.label}
           </button>}
@@ -853,7 +889,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`フォルダー「${row.label}」の操作`}
                 onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
-                className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
+                className="ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 hover:bg-foreground/8 hover:text-foreground hover:opacity-100 touch:size-9 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-max min-w-44" onClick={event => event.stopPropagation()}>
@@ -875,7 +911,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <button type="button" disabled={!canEdit || formOpen}
               aria-label={`「${owner.title}」と「${target.title}」の関連を解除`}
               title="関連を解除"
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100"
+              className="ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 hover:bg-foreground/8 hover:text-foreground hover:opacity-100 touch:size-9 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100"
               onPointerDown={event => event.stopPropagation()}
               onClick={event => { event.stopPropagation(); void library.removeLinks([row.link!]); }}>
               <X className="size-3" />
@@ -888,56 +924,49 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
         const isCurrent = item.id === selected.documentId;
         const pdfSummary = item.kind === 'pdf' ? [
           typeof item.metadata.author === 'string' ? item.metadata.author : '',
-          typeof item.metadata.year === 'string' && item.metadata.year ? `(${item.metadata.year})` : '',
+          typeof item.metadata.year === 'string' ? item.metadata.year : '',
           typeof item.metadata.venue === 'string' ? item.metadata.venue : '',
-        ].filter(Boolean).join(' ') : '';
+        ].filter(Boolean).join(' · ') : '';
         const flatLocation = display.flat ? (item.ownerId ? `元の資料: ${itemById.get(item.ownerId)?.title ?? ''}`
           : item.folderId ? `フォルダー: ${folderById.get(item.folderId)?.title ?? ''}` : '未分類') : '';
         const snippet = display.flat ? display.snippets[item.id] : undefined;
-        // While a search lists the matches, the title wraps to two lines and shows which words matched.
+        // While a search lists the matches, the title shows which words matched.
         const titleQuery = display.flat ? display.query.text.trim() : '';
-        return <LibraryPaperRowView level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
-          className={isCurrent && !isChecked ? 'bg-accent/50' : ''}
-          notebook={item.kind === 'notebook'} markdown={item.kind === 'markdown'} expandable={!!row?.expandable} expanded={!!row?.expanded}
+        return <ArrivingPaperRow repository={binding.repository} resourceId={item.resourceId} level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
+          kind={item.kind} unread={!item.read && item.kind === 'pdf'} selecting={checkedIds.length > 0} expandable={!!row?.expandable} expanded={!!row?.expanded}
           onToggle={actions?.toggle}
           onContextMenu={event => openContextMenu(event, 'item', item.id, actions?.startMove)}
-          icon={item.kind === 'attachment' ? <Paperclip className="mr-1.5 mt-0.5 size-4 shrink-0 text-muted-foreground" /> : undefined}
           onClick={() => { if (enabled && !opening && (!selected.busy || navigation.isRestoring()) && !formOpen) void open(item.id); }}
-          leading={
+          checkbox={
             <input type="checkbox" aria-label={`「${item.title}」を選択`} checked={isChecked} disabled={!enabled || state.busy || formOpen}
-              className={`mr-1.5 mt-1 size-3.5 shrink-0 accent-primary ${checkedIds.length > 0 || isChecked ? 'opacity-100' : 'opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:focus:opacity-100'}`}
+              className="size-4 shrink-0 accent-primary"
               onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
               onChange={event => { const nextSelected = event.currentTarget.checked;
                 setChecked(values => nextSelected ? values.includes(item.id) ? values : [...values, item.id] : values.filter(value => value !== item.id)); }} />
           }
           label={
-            <div className="flex items-center gap-1.5">
-              {!item.read && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="未読" aria-label="未読" />}
-              <button type="button" className={`min-w-0 flex-1 text-left ${titleQuery ? '' : 'truncate'} ${item.read ? 'text-foreground/80' : 'font-medium text-foreground'}`}
-                title={item.title}
-                disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
-                aria-current={isCurrent ? 'page' : undefined}
-                onClick={event => { event.stopPropagation(); void open(item.id); }}>
-                {titleQuery ? <span className="line-clamp-2 whitespace-normal break-words">
-                  {titleHighlightParts(item.title, titleQuery).map((part, index) => part.hit
-                    ? <mark key={index} className="rounded-sm bg-primary/20 font-semibold text-foreground">{part.text}</mark> : part.text)}
-                </span> : item.title}
-              </button>
-            </div>
+            <button type="button" className={`w-full text-left ${item.read || item.kind !== 'pdf' ? 'font-medium text-foreground/85' : 'font-semibold text-foreground'}`}
+              title={item.title}
+              disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
+              aria-current={isCurrent ? 'page' : undefined}
+              onClick={event => { event.stopPropagation(); void open(item.id); }}>
+              {/* A note is often named after its paper, so what tells it apart comes at the end of its title. */}
+              <span className={`[overflow-wrap:anywhere] ${item.ownerId ? 'line-clamp-3' : 'line-clamp-2'}`}>
+                {titleQuery ? titleHighlightParts(item.title, titleQuery).map((part, index) => part.hit
+                  ? <mark key={index} className="rounded-sm bg-warning/25 text-foreground">{part.text}</mark> : part.text) : item.title}
+              </span>
+            </button>
           }
-          detail={(flatLocation || pdfSummary) ? <>
-            {flatLocation && <span>{flatLocation}</span>}
-            {pdfSummary && <span className="truncate">{pdfSummary}</span>}
-          </> : undefined}
+          detail={[pdfSummary, flatLocation].filter(Boolean).join(' · ') || undefined}
           tags={snippet || item.tags.length > 0 ? <>
             {snippet && <button type="button" data-library-snippet="" disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
               aria-label={snippet.place ? `「${item.title}」の${snippetPlaceLabel(snippet)}の一致箇所を開く` : `「${item.title}」の一致箇所を開く`}
-              className="mt-1 block w-full rounded px-1 py-0.5 text-left text-[0.75rem] leading-4 text-muted-foreground hover:bg-muted disabled:opacity-60"
+              className="mt-1 block w-full rounded border-l-2 border-input py-0.5 pl-2 text-left text-xs leading-[1.4] text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-60"
               onPointerDown={event => event.stopPropagation()}
               onClick={event => { event.stopPropagation(); void open(item.id, snippet.place); }}>
               <span className="line-clamp-2 break-words">
                 {snippet.place && <span className="mr-1 font-medium tabular-nums text-foreground/70">{snippetPlaceLabel(snippet)}</span>}
-                {snippet.before}<mark className="rounded-sm bg-primary/20 px-0.5 font-semibold text-foreground">{snippet.hit}</mark>{snippet.after}
+                {snippet.before}<mark className="rounded-sm bg-warning/25 px-0.5 text-foreground">{snippet.hit}</mark>{snippet.after}
                 {snippet.more > 0 && <span className="ml-1 whitespace-nowrap">ほか{snippet.more}件</span>}
               </span>
             </button>}
@@ -949,7 +978,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`「${item.title}」の操作`}
                 onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
-                className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
+                className="ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 hover:bg-foreground/8 hover:text-foreground hover:opacity-100 touch:size-9 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-focus-within/row:opacity-100 data-popup-open:opacity-100">
                 <MoreHorizontal className="size-3.5" />
               </DropdownMenuTrigger>
               {/* The menu is portaled, but its clicks still bubble through the row in React and would open the item. */}
@@ -961,7 +990,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
       }} />
 
 
-    {state.deletedItems.length > 0 && <details className="shrink-0 border-t bg-muted/20 px-2.5 py-1.5 text-xs">
+    <FileArrivalsStatus repository={binding.repository} />
+    {state.deletedItems.length > 0 && <details className="shrink-0 border-t px-3 py-2 text-xs">
       <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">削除した資料（{state.deletedItems.length}件）</summary>
       <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
         {state.deletedItems.map(deletedItem => {
@@ -969,7 +999,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, onItemOpen
           const ownerTitle = deletedItem.ownerId ? (itemById.get(deletedItem.ownerId)?.title ?? deletedItemById.get(deletedItem.ownerId)?.title) : undefined;
           const ownerStillDeletedElsewhere = !!deletedItem.ownerId && !itemById.has(deletedItem.ownerId)
             && !(deletion?.itemIds.includes(deletedItem.ownerId));
-          return <li key={deletedItem.id} className="space-y-1 rounded border bg-background p-1.5">
+          return <li key={deletedItem.id} className="space-y-1.5 rounded-md border bg-card p-2">
             <div className="truncate font-medium">{deletedItem.title}</div>
             {ownerTitle && <div className="text-muted-foreground">元の資料: {ownerTitle}</div>}
             <div className="flex flex-wrap gap-1">

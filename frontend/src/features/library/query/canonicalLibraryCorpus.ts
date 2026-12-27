@@ -11,10 +11,12 @@ const annotationText = (page: Page) => page.annotations.map(annotation => annota
   : `${annotation.text}\n${annotation.quote ?? ''}`).join('\n');
 
 /** Saved, locally available content only. No Drive, network index, editor acquisition or invented OCR. */
-export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository, 'scope' | 'read'> & Partial<Pick<ContentRepository, 'readResource' | 'resourceMetadata'>>,
+export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository, 'scope' | 'read'> & Partial<Pick<ContentRepository, 'readResource' | 'resourceMetadata' | 'arrivals'>>,
   extractPdf?: LibraryPdfTextExtractor): LibraryCorpusPort {
   return { async revision(items, signal) {
-    const revisions: unknown[] = [];
+    // Files still arriving would otherwise start a search over with each of them. It takes them in once they are all here.
+    const arrivals = repository.arrivals?.getSnapshot(), settled = arrivals?.missing.size && !arrivals.active.size ? arrivals.missing : undefined;
+    const revisions: unknown[] = [arrivals?.active.size ? 'arriving' : ''];
     for (const item of items) {
       signal.throwIfAborted(); if (item.kind === 'attachment') continue;
       try {
@@ -30,7 +32,7 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
         const available: unknown[] = [];
         for (const [id, expectedHash] of [...resources].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
           const metadata = await repository.resourceMetadata?.(id); signal.throwIfAborted();
-          available.push([id, expectedHash, metadata ?? null]);
+          available.push([id, expectedHash, metadata ?? null, ...(settled?.has(id) ? ['not-here'] : [])]);
         }
         revisions.push([item.id, read.checkpoint.root.version, [...read.heads].sort(), [...read.waiting].sort(), available]);
       } catch { signal.throwIfAborted(); revisions.push([item.id, 'missing']); }
@@ -69,7 +71,7 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
             let pending = pdfText.get(key);
             if (!pending) {
               pending = (async () => {
-                const resource = await repository.readResource?.(background.resourceId); signal.throwIfAborted();
+                const resource = await repository.readResource?.(background.resourceId, { wait: false }); signal.throwIfAborted();
                 if (!resource || resource.metadata.id !== background.resourceId || resource.metadata.sha256 !== background.sourceRevision
                   || resource.metadata.mediaType !== 'application/pdf' || resource.metadata.byteLength !== resource.bytes.length
                   || await resourceHash(resource.bytes) !== background.sourceRevision) throw new Error('library-corpus-resource');

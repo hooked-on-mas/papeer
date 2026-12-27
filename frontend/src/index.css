@@ -3,16 +3,12 @@
 @source "../web/index.html";
 @source "../e2e";
 
-@media (prefers-reduced-motion: no-preference) {
-  .reference-node { animation: reference-appear 350ms ease-out; transition: opacity 180ms ease; }
-  @keyframes reference-appear { from { opacity: 0; } }
-}
 @import "@fontsource-variable/geist";
 
-.startup-gate { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 2rem; text-align: center; }
+.startup-gate { min-height: 100dvh; background: var(--reader-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 2rem; text-align: center; }
 .startup-gate h1 { font-size: 1.5rem; font-weight: 650; }
 .startup-gate p { max-width: 32rem; line-height: 1.7; }
-.startup-gate button { border: 1px solid var(--border); border-radius: .5rem; padding: .6rem 1rem; background: var(--secondary); color: var(--secondary-foreground); cursor: pointer; }
+.startup-gate button { border: 1px solid var(--border); border-radius: .5rem; padding: .6rem 1rem; background: var(--card); color: var(--foreground); cursor: pointer; }
 
 /* dark: follows the theme setting (data-theme), not only the OS preference. */
 @custom-variant dark {
@@ -26,10 +22,15 @@
   }
 }
 
+/* A second pointer variant: fingers and pens need bigger targets than a mouse. */
+@custom-variant touch (@media (pointer: coarse));
+
 @theme {
-  /* Japanese: Windows, macOS, then what Linux distributions install (fonts-noto-cjk, Source Han, IPA). */
-  --font-sans: "Geist Variable", "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "IPAexGothic", sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  /* UI: Geist for Latin letters and figures; Japanese from the UD faces of each system (Windows, macOS/iOS, Linux). */
+  --font-sans: "Geist Variable", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "IPAexGothic", sans-serif;
+  /* The titles of papers, set the way papers set them. */
+  --font-paper: "Times New Roman", "Times", "Hiragino Mincho ProN", "BIZ UDPMincho", "Yu Mincho", "Noto Serif CJK JP", serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, "BIZ UDGothic", "DejaVu Sans Mono", monospace;
 }
 
 @theme inline {
@@ -37,18 +38,20 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--foreground);
-  --color-popover: var(--card);
+  --color-popover: var(--popover);
   --color-popover-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-secondary: var(--muted);
   --color-secondary-foreground: var(--foreground);
   --color-border: var(--border);
-  --color-input: var(--border);
+  --color-input: var(--input);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-mark: var(--mark);
+  --color-mark-foreground: var(--mark-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--primary-foreground);
   --color-success: var(--success);
@@ -56,75 +59,93 @@
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-reader-bg: var(--reader-bg);
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 9px;
+  --radius-xl: 14px;
+  --shadow-float: var(--float-shadow);
+  --shadow-paper: var(--paper-shadow);
 }
 
+/*
+ * The colours come from the app's mark: its green page, and its vermilion page, which
+ * is the ink of corrections (朱). Green is what can be pressed or is chosen; vermilion only ever means
+ * writing in progress or not read yet, so it stays easy to spot. Paper itself is always white.
+ */
 :root {
-  --map-group-1: oklch(0.58 0.16 245);
-  --map-group-2: oklch(0.56 0.15 155);
-  --map-group-3: oklch(0.60 0.17 55);
-  --map-group-4: oklch(0.57 0.16 310);
-  --map-group-5: oklch(0.57 0.17 15);
-  --map-group-6: oklch(0.57 0.12 200);
-  --map-group-7: oklch(0.58 0.15 85);
-  --map-group-8: oklch(0.57 0.13 275);
-  --background: oklch(0.985 0.004 80);
-  --foreground: oklch(0.22 0.01 260);
+  --background: oklch(0.992 0.002 160);
+  --foreground: oklch(0.255 0.018 172);
   --card: oklch(1 0 0);
-  --muted: oklch(0.955 0.005 80);
-  --muted-foreground: oklch(0.50 0.01 260);
-  --border: oklch(0.90 0.006 80);
-  --accent: oklch(0.94 0.02 250);
-  --primary: oklch(0.55 0.16 250);
-  --primary-foreground: oklch(0.99 0 0);
-  --destructive: oklch(0.58 0.2 25);
-  --success: oklch(0.62 0.15 150);
-  --warning: oklch(0.75 0.15 80);
+  --popover: oklch(1 0 0);
+  --muted: oklch(0.956 0.007 165);
+  --muted-foreground: oklch(0.48 0.018 170);
+  --border: oklch(0.905 0.009 165);
+  --input: oklch(0.84 0.013 165);
+  --accent: oklch(0.925 0.03 165);
+  --primary: oklch(0.42 0.072 166);
+  --primary-foreground: oklch(0.985 0.01 120);
+  --mark: oklch(0.575 0.16 35);
+  --mark-foreground: oklch(0.99 0.01 60);
+  --destructive: oklch(0.52 0.19 18);
+  --success: oklch(0.48 0.1 155);
+  --warning: oklch(0.52 0.11 75);
   --ring: var(--primary);
-  --sidebar: var(--muted);
-  --reader-bg: oklch(0.94 0.006 80);
+  --sidebar: oklch(0.968 0.006 165);
+  --reader-bg: oklch(0.9 0.012 165);
+  --paper-shadow: 0 1px 2px oklch(0.2 0.03 168 / 0.14), 0 6px 18px -8px oklch(0.2 0.03 168 / 0.3);
+  --float-shadow: 0 0 0 1px oklch(0.25 0.03 168 / 0.08), 0 4px 10px -2px oklch(0.25 0.03 168 / 0.1), 0 14px 32px -10px oklch(0.25 0.03 168 / 0.24);
   color-scheme: light;
 }
 
 /* Dark tokens apply when chosen explicitly, or when following a dark system theme. */
 :root[data-theme="dark"] {
-  --background: oklch(0.17 0.006 260);
-  --foreground: oklch(0.93 0.005 80);
-  --card: oklch(0.21 0.006 260);
-  --muted: oklch(0.24 0.006 260);
-  --muted-foreground: oklch(0.68 0.008 260);
-  --border: oklch(0.29 0.006 260);
-  --accent: oklch(0.27 0.03 250);
-  --primary: oklch(0.72 0.14 250);
-  --primary-foreground: oklch(0.15 0.02 250);
-  --destructive: oklch(0.70 0.18 25);
-  --success: oklch(0.75 0.14 150);
-  --warning: oklch(0.82 0.14 80);
+  --background: oklch(0.215 0.01 172);
+  --foreground: oklch(0.93 0.008 150);
+  --card: oklch(0.25 0.012 172);
+  --popover: oklch(0.262 0.013 172);
+  --muted: oklch(0.275 0.013 170);
+  --muted-foreground: oklch(0.725 0.014 165);
+  --border: oklch(0.315 0.013 170);
+  --input: oklch(0.4 0.016 170);
+  --accent: oklch(0.325 0.036 167);
+  --primary: oklch(0.78 0.095 163);
+  --primary-foreground: oklch(0.2 0.03 168);
+  --mark: oklch(0.71 0.14 40);
+  --mark-foreground: oklch(0.18 0.03 40);
+  --destructive: oklch(0.72 0.16 20);
+  --success: oklch(0.76 0.12 155);
+  --warning: oklch(0.82 0.12 80);
   --ring: var(--primary);
-  --sidebar: oklch(0.15 0.006 260);
-  --reader-bg: oklch(0.13 0.005 260);
+  --sidebar: oklch(0.185 0.009 172);
+  --reader-bg: oklch(0.155 0.008 172);
+  --paper-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 20px -8px oklch(0 0 0 / 0.6);
+  --float-shadow: 0 0 0 1px oklch(1 0 0 / 0.09), 0 6px 14px -4px oklch(0 0 0 / 0.5), 0 16px 36px -10px oklch(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    --background: oklch(0.17 0.006 260);
-    --foreground: oklch(0.93 0.005 80);
-    --card: oklch(0.21 0.006 260);
-    --muted: oklch(0.24 0.006 260);
-    --muted-foreground: oklch(0.68 0.008 260);
-    --border: oklch(0.29 0.006 260);
-    --accent: oklch(0.27 0.03 250);
-    --primary: oklch(0.72 0.14 250);
-    --primary-foreground: oklch(0.15 0.02 250);
-    --destructive: oklch(0.70 0.18 25);
-    --success: oklch(0.75 0.14 150);
-    --warning: oklch(0.82 0.14 80);
+    --background: oklch(0.215 0.01 172);
+    --foreground: oklch(0.93 0.008 150);
+    --card: oklch(0.25 0.012 172);
+    --popover: oklch(0.262 0.013 172);
+    --muted: oklch(0.275 0.013 170);
+    --muted-foreground: oklch(0.725 0.014 165);
+    --border: oklch(0.315 0.013 170);
+    --input: oklch(0.4 0.016 170);
+    --accent: oklch(0.325 0.036 167);
+    --primary: oklch(0.78 0.095 163);
+    --primary-foreground: oklch(0.2 0.03 168);
+    --mark: oklch(0.71 0.14 40);
+    --mark-foreground: oklch(0.18 0.03 40);
+    --destructive: oklch(0.72 0.16 20);
+    --success: oklch(0.76 0.12 155);
+    --warning: oklch(0.82 0.12 80);
     --ring: var(--primary);
-    --sidebar: oklch(0.15 0.006 260);
-    --reader-bg: oklch(0.13 0.005 260);
+    --sidebar: oklch(0.185 0.009 172);
+    --reader-bg: oklch(0.155 0.008 172);
+    --paper-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 20px -8px oklch(0 0 0 / 0.6);
+    --float-shadow: 0 0 0 1px oklch(1 0 0 / 0.09), 0 6px 14px -4px oklch(0 0 0 / 0.5), 0 16px 36px -10px oklch(0 0 0 / 0.6);
     color-scheme: dark;
   }
 }
@@ -151,32 +172,42 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  button, [role="button"], summary, select, label:has(input[type="checkbox"], input[type="radio"]) { cursor: pointer; }
+  button:disabled, select:disabled { cursor: default; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+  ::selection { background: color-mix(in oklch, var(--primary) 24%, transparent); }
+
+  /* Quiet scrollbars on systems that always draw them. */
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--foreground) 24%, transparent) transparent; }
+
+  /* Bare controls (small panels that do not use components/ui) share the same shape. */
+  button:not([class], [data-slot]) { border: 1px solid var(--input); border-radius: 7px; background: var(--card); padding: .375rem .75rem; font-weight: 500; }
+  button:not([class], [data-slot]):not(:disabled):hover { background: var(--muted); }
+  button:not([class], [data-slot]):disabled { opacity: .5; }
+  input:not([class], [type="checkbox"], [type="radio"], [type="color"], [type="range"], [type="file"]), select:not([class]), textarea:not([class]) { border: 1px solid var(--input); border-radius: 7px; background: var(--card); padding: .375rem .625rem; }
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 }
 
-/* Typography styles for Prose */
-.prose {
-  max-width: 72ch;
-  margin: 0 auto;
-  font-size: 0.9375rem;
-  line-height: 1.8;
+/* The arrow of a native <select>; a mask keeps it in the text colour of either theme. */
+@layer components {
+  .native-select {
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-size: 5px 5px;
+    background-position: right 15px center, right 10px center;
+    background-repeat: no-repeat;
+  }
+  .native-select option { background: var(--popover); color: var(--foreground); }
 }
 
-.prose p {
-  margin-bottom: 0.9em;
+/* A row of tools: it wraps, except on a phone, where it scrolls sideways and fades at the edge to show there is more. */
+.tool-strip { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.tool-strip::-webkit-scrollbar { display: none; }
+@container ink (width < 30rem) {
+  .tool-strip { padding-right: 1.25rem; mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent); }
 }
 
-.prose h1, .prose h2, .prose h3 {
-  font-weight: 600;
-  margin-top: 1.5em;
-  margin-bottom: 0.5em;
-}
-
-/* Article typography is scoped so chat and notes retain their compact layout. */
-.summary-page {
-  min-height: 100%;
-  background: var(--background);
-}
-
+/* Notes, summaries and previews. */
 .summary-prose {
   max-width: none;
   font-size: 0.9375rem;
@@ -267,48 +298,6 @@
   .document-workspace-docked { grid-template-columns: minmax(0, 1fr); }
   .document-workspace-reference { display: none; }
 }
-.canonical-paper-dialog label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.canonical-paper-dialog :is(input, select) { width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 4px; padding: 4px; background: var(--background); }
-.document-writing-toolbar.ink-tools {
-  position: relative;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  width: 100%;
-  gap: 4px;
-  padding: 4px;
-  font-size: .8125rem;
-  background: var(--background);
-}
-.document-writing-toolbar.ink-tools > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: auto;
-  min-width: 40px;
-  min-height: 40px;
-  padding: 4px 8px;
-  white-space: nowrap;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
-  cursor: pointer;
-}
-.document-writing-toolbar.ink-tools :is(label, select) { white-space: nowrap; font-size: inherit; }
-.document-writing-toolbar.ink-tools label { display: inline-flex; align-items: center; gap: 4px; }
-.document-writing-toolbar.ink-tools select { min-height: 32px; border: 1px solid var(--border); border-radius: 4px; background: var(--background); }
-.document-writing-toolbar.ink-tools input[type="color"] { width: 28px; height: 28px; padding: 0; border: 0; }
-.document-writing-toolbar.ink-tools > [role="status"] {
-  flex: 0 0 19em;
-  width: 19em;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.document-writing-toolbar.ink-tools > button:not(:disabled):hover { background: var(--accent); }
-.document-writing-toolbar.ink-tools > button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
-.document-writing-toolbar.ink-tools > button:disabled { opacity: .45; cursor: default; }
 
 /* Indeterminate progress (no done/total in the job message). */
 [data-slot="progress-indicator"][data-indeterminate] {
@@ -328,18 +317,10 @@
   }
 }
 
-/* Canonical reader controls share the same host-independent input affordances. */
-.canonical-reader-frame { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-@layer base {
-  .canonical-reader-frame :where(button:not([data-slot])) { border: 1px solid var(--border); background: var(--background); padding: 5px 9px; border-radius: 6px; font: inherit; color: inherit; cursor: pointer; }
-  .canonical-reader-frame :where(button:not([data-slot]):hover) { background: var(--muted); }
-  .canonical-reader-frame :where(button:disabled) { opacity: .5; cursor: default; }
-  .canonical-reader-frame :where(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-  .canonical-reader-frame :where(input, select, textarea) { font: inherit; color: inherit; }
-}
+/* 16px form text keeps Safari from zooming the page when a field is focused. */
 @media (max-width: 600px), (max-height: 500px) {
-  .canonical-reader-frame :where(button, summary, a) { touch-action: manipulation; }
-  .canonical-reader-frame input:not([type="checkbox"]):not([type="color"]),
-  .canonical-reader-frame select, .canonical-reader-frame textarea,
-  .canonical-reader-frame .document-writing-toolbar.ink-tools select { font-size: 1rem; min-height: 44px; }
+  input:not([type="checkbox"], [type="radio"], [type="color"], [type="range"]), select, textarea { font-size: 1rem !important; }
+}
+@media (pointer: coarse) {
+  button, summary, a, select, [role="treeitem"] { touch-action: manipulation; }
 }

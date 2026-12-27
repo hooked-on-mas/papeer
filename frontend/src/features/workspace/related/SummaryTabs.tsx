@@ -1,11 +1,11 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { Button } from '../../../components/ui/button';
+import { cn } from '@/lib/utils';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { useWorkspaceCommands } from '../WorkspaceCommandContext';
 import { projectRelatedContent } from './relatedContent';
 
-/** 「本文 | 要約」above a PDF that has a generated summary, and above that summary. */
+/** 「本文 | 要約」beside the title of a PDF that has a generated summary, and of that summary. */
 export function SummaryTabs({ binding, navigation }: { binding: LibraryScopeBinding; navigation: ContentNavigationSession }) {
   const commands = useWorkspaceCommands(), library = binding.sessions.getLibrary();
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
@@ -27,13 +27,16 @@ export function SummaryTabs({ binding, navigation }: { binding: LibraryScopeBind
   };
   const tab = (label: string, target: { id: string; kind: 'pdf' | 'markdown' }) => {
     const current = selected.documentId === target.id;
-    return <Button type="button" size="xs" variant="ghost" aria-current={current ? 'page' : undefined}
-      className={current ? 'bg-primary/10 font-semibold text-primary hover:bg-primary/10 hover:text-primary' : 'text-muted-foreground'}
-      disabled={!commands || selected.busy} onClick={() => { void open(target); }}>{label}</Button>;
+    return <button type="button" aria-current={current ? 'page' : undefined}
+      className={cn('h-7 rounded-md px-3 text-xs transition-colors disabled:opacity-45 touch:h-9',
+        current ? 'bg-card font-semibold text-primary shadow-[0_1px_2px_oklch(0.2_0.03_168/0.16)]' : 'text-muted-foreground hover:text-foreground')}
+      disabled={!commands || selected.busy} onClick={() => { void open(target); }}>{label}</button>;
   };
-  return <nav aria-label="本文と要約の切り替え" className="flex shrink-0 items-center gap-1 border-b bg-background px-3 py-1">
-    {tab('本文', { id: owner.id, kind: 'pdf' })}
-    {tab('要約', { id: summaryId, kind: 'markdown' })}
+  return <nav aria-label="本文と要約の切り替え" className="flex shrink-0 items-center gap-2">
+    <div className="inline-flex items-center rounded-lg bg-muted p-0.5">
+      {tab('本文', { id: owner.id, kind: 'pdf' })}
+      {tab('要約', { id: summaryId, kind: 'markdown' })}
+    </div>
     {failed === selected.documentId && <p role="alert" className="text-xs text-destructive">開けません。入力と保存状態を確認してください。</p>}
   </nav>;
 }

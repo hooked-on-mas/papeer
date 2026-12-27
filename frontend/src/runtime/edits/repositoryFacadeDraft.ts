@@ -14,11 +14,12 @@ const operations: Record<RepositoryMethod, { operation: RepositoryOperation; wri
   installedDatasets: { operation: 'datasets', write: false }, installDataset: { operation: 'install-dataset', write: true },
   readIntent: { operation: 'read-intent', write: false }, pendingIntents: { operation: 'pending-intents', write: false }, replaceIntent: { operation: 'replace-intent', write: true },
   initialize: { operation: 'initialize', write: true }, read: { operation: 'read', write: false }, checkpoint: { operation: 'checkpoint', write: false }, installCheckpoint: { operation: 'install-checkpoint', write: true },
-  storeResource: { operation: 'store-resource', write: true }, readResource: { operation: 'read-resource', write: false }, resourceMetadata: { operation: 'resource-metadata', write: false },
+  expectResources: { operation: 'store-resource', write: true }, storeResource: { operation: 'store-resource', write: true }, readResource: { operation: 'read-resource', write: false }, resourceMetadata: { operation: 'resource-metadata', write: false },
   commit: { operation: 'commit', write: true }, publish: { operation: 'publish', write: true }, receive: { operation: 'receive-records', write: true },
   receiveRecords: { operation: 'receive-records', write: true }, receivePublications: { operation: 'receive-records', write: true }, receipt: { operation: 'receipt', write: false },
   pending: { operation: 'pending', write: false }, pendingRecords: { operation: 'pending-records', write: false }, pendingPublications: { operation: 'pending-publications', write: false },
   acknowledgeUpload: { operation: 'acknowledge-upload', write: true }, acknowledgeImport: { operation: 'acknowledge-import', write: true },
+  acknowledgeImports: { operation: 'acknowledge-import', write: true },
 };
 /** Construct a fresh evaluator and database closure per public call; no mutable current-operation field. */
 export function createPlannedRepositoryDraft(scope: EditScope, host: RepositoryOperationHost, inspection?: ResourceInspectionPort): ContentRepository {

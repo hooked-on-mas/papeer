@@ -24,12 +24,15 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
   const dragging = useRef<string[]>([]);
   const hierarchyDrag = useRef<LibraryTreeEntry | null>(null), pendingFocus = useRef<string | null>(null);
   const [moving, setMoving] = useState<LibraryTreeEntry | null>(null);
+  // Where the dragged row would land: a line between two rows, or the whole row.
+  const [drop, setDrop] = useState<{ key: string; at: LibraryTreePlacement } | null>(null);
+  const showDrop = (next: { key: string; at: LibraryTreePlacement } | null) => setDrop(value => value?.key === next?.key && value?.at === next?.at ? value : next);
   const [limits, setLimits] = useState(new Map<string | null, number>());
   const displayed = paginateCanonicalLibraryRows(rows, limits, focusedKey);
   const current = canonicalTreeFocus(displayed, previous.current, focusedKey);
   const windowed = displayed.length > 100;
   const focusedIndex = displayed.findIndex(row => row.key === current);
-  const virtual = useVirtualizer({ count: displayed.length, getScrollElement: () => tree.current, estimateSize: () => 36,
+  const virtual = useVirtualizer({ count: displayed.length, getScrollElement: () => tree.current, estimateSize: () => 52,
     getItemKey: index => displayed[index].key, overscan: 8, enabled: windowed, initialRect: { width: 280, height: 480 },
     rangeExtractor: range => [...new Set([...defaultRangeExtractor(range), ...(focusedIndex >= 0 ? [focusedIndex] : [])])].sort((a, b) => a - b) });
   const revealFocusedNode = (node: HTMLDivElement) => {
@@ -116,7 +119,7 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
       draggable={isDraggable}
       tabIndex={row.key === current ? 0 : -1}
       style={start === undefined ? undefined : { position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${start}px)` }}
-      className={`group/row relative text-[0.8125rem] ${LIBRARY_FOCUS_RING}`}
+      className={`group/row relative text-[0.8125rem] ${LIBRARY_FOCUS_RING} ${drop?.key === row.key && drop.at === 'inside' ? 'rounded-md bg-accent outline-2 -outline-offset-2 outline-primary' : ''}`}
       onFocus={() => focus(row.key)}
       onDragStart={event => {
         if (!event.dataTransfer) return;
@@ -135,19 +138,23 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
           event.dataTransfer.setData('application/x-papeer-library-entry', JSON.stringify(rowEntry));
         }
       }}
-      onDragEnd={() => { dragging.current = []; hierarchyDrag.current = null; }}
+      onDragEnd={() => { dragging.current = []; hierarchyDrag.current = null; showDrop(null); }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(value => value?.key === row.key ? null : value); }}
       onDragOver={event => {
         if (!event.dataTransfer) return;
         const source = readHierarchy(event), target = entry(row);
         if (source) {
-          if (target && canMoveEntry?.(source, target, placement(event, row))) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; }
+          const at = placement(event, row);
+          if (target && canMoveEntry?.(source, target, at)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; showDrop({ key: row.key, at }); }
+          else showDrop(null);
           return;
         }
         if (row.kind !== 'item') return;
         const ids = readDragged(event);
-        if (ids.length && canDropOnItem?.(ids, row.id)) { event.preventDefault(); event.dataTransfer.dropEffect = 'link'; }
+        if (ids.length && canDropOnItem?.(ids, row.id)) { event.preventDefault(); event.dataTransfer.dropEffect = 'link'; showDrop({ key: row.key, at: 'inside' }); }
       }}
       onDrop={event => {
+        showDrop(null);
         if (!event.dataTransfer) { dragging.current = []; hierarchyDrag.current = null; return; }
         const source = readHierarchy(event), target = entry(row), at = placement(event, row);
         hierarchyDrag.current = null;
@@ -172,6 +179,7 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
           event.preventDefault(); if (row.kind === 'folder') selectFolder(row.id); else if (row.kind === 'item') selectItem(row.id); else if (row.kind === 'link') openItem(row.id);
         }
       }}>
+      {drop?.key === row.key && drop.at !== 'inside' && <span aria-hidden className={`pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-primary ${drop.at === 'before' ? '-top-px' : '-bottom-px'}`} />}
       {row.kind === 'more' ? (
         <div className="py-1" style={{ paddingLeft: `${row.depth * 16 + 8}px` }}>
           <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => more(row)}>{row.label}</Button>
@@ -203,12 +211,12 @@ export function LibraryHierarchy({ rows, focusedKey, focusRequest, selectedFolde
     </div>;
   };
   return <div className="flex min-h-0 flex-1 flex-col">
-    {moving && <div role="group" aria-label="移動・並べ替えの対象" className="flex flex-wrap items-center gap-1.5 border-b bg-accent/50 px-2.5 py-1.5 text-xs shrink-0">
+    {moving && <div role="group" aria-label="移動・並べ替えの対象" className="flex flex-wrap items-center gap-1.5 shrink-0 border-b bg-accent/60 px-3 py-2 text-xs">
       <span className="text-muted-foreground">移動先を選択:</span>
       <Button type="button" variant="outline" size="xs" disabled={!canMoveEntry?.(moving, null, 'inside')} onClick={() => { moveEntry?.(moving, null, 'inside'); setMoving(null); }}>未分類の末尾へ移動</Button>
       <Button type="button" variant="ghost" size="xs" onClick={() => setMoving(null)}>移動・並べ替えを取り消す</Button>
     </div>}
-    <div ref={tree} role="tree" aria-label="資料の階層" className="min-h-0 flex-1 overflow-y-auto px-1 py-1"
+    <div ref={tree} role="tree" aria-label="資料の階層" className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5"
       onFocusCapture={() => { held.current = true; }}
       onBlurCapture={event => { if (event.relatedTarget && !tree.current?.contains(event.relatedTarget as Node)) held.current = false; }}>
       {windowed ? <div style={{ height: virtual.getTotalSize(), position: 'relative', width: '100%' }}>

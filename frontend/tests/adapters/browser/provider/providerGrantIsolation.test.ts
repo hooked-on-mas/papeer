@@ -5,7 +5,8 @@ import { ProviderGrantIssuer } from '../../../../src/adapters/browser/ownership/
 import type { HostLease } from '../../../../src/features/bootstrap/bootstrapPorts.ts';
 import type { ActiveLibraryProof } from '../../../../src/features/bootstrap/bootstrapPorts.ts';
 import type { HostOperation, LocalHostAuthority } from '../../../../src/adapters/browser/localHostAuthority.ts';
-import { createProviderReplication } from '../../../../src/adapters/browser/provider/providerReplication.ts';
+import { scopeArrivals } from '../../../../src/adapters/browser/scopeArrivals.ts';
+import { createProviderReplication, VERIFY_INTERVAL } from '../../../../src/adapters/browser/provider/providerReplication.ts';
 
 test('file denial permanently revokes its selected handle while another selected Library retains the same live principal grant', async () => {
   const lease = Object.freeze({}) as HostLease, namespace = crypto.randomUUID();
@@ -165,4 +166,60 @@ test('provider initial admission failure stays suspended and stopped late comple
   assert.equal(fixture.counts().renewals, 3); assert.equal(fixture.counts().acquisitions, 3);
   t.mock.timers.tick(5000); await settleProviderTimers(); assert.equal(fixture.counts().acquisitions, 4, 'fresh explicit resume owns automatic polling');
   fixture.replication.suspend(); t.mock.timers.tick(20000); await settleProviderTimers(); assert.equal(fixture.counts().acquisitions, 4);
+});
+
+// Repository steps answer nothing: no control record first, then nothing pending. What is under test is the question to
+// Google around every file, which come beside the pass.
+function providerVerifyFixture(files: number, onDownload: (index: number) => void = () => {}) {
+  let steps = 0, refreshes = 0, downloads = 0, denied = false;
+  const check = () => { if (denied) throw new Error('provider-operation-invalid'); };
+  const scope = { accountId: crypto.randomUUID(), libraryId: crypto.randomUUID(), epoch: crypto.randomUUID() }; let group = new AbortController();
+  const authority = {
+    admittedPeerId: () => crypto.randomUUID(), beginProviderSync: async () => ({ assertCurrent: check, release() {} }),
+    captureProviderReplication: () => { check(); return {}; }, withOperationDatabase: async () => steps++ ? [] : undefined, refreshProvider: async () => { refreshes++; },
+  } as unknown as LocalHostAuthority;
+  const unexpected = async (): Promise<never> => { assert.fail('nothing to send'); };
+  const metadata = Array.from({ length: files }, (_, index) => ({ id: crypto.randomUUID(), sha256: String(index).padStart(64, '0'), mediaType: 'image/png', byteLength: 1 }));
+  const replication = createProviderReplication(authority, {} as HostLease, { scope } as ActiveLibraryProof, {
+    pull: async () => ({ edits: [], imports: [], resources: metadata }), upload: unexpected, uploadResource: unexpected, imported: unexpected,
+    downloadResource: async item => { onDownload(downloads++); return { metadata: item, bytes: new Uint8Array([1]) }; },
+  }, { signal: () => group.signal, cancel: () => group.abort(), renew: () => { if (group.signal.aborted) group = new AbortController(); } }, undefined, async () => metadata);
+  const arrivals = scopeArrivals(authority, scope);
+  /** The pass and then the files, however long after it they take. */
+  const receive = async () => { await replication.resume(); while (arrivals.busy) await settleProviderTimers(); };
+  return { replication, arrivals, receive, deny: () => { denied = true; }, counts: () => ({ refreshes, downloads }) };
+}
+
+test('Google is asked about the library file every ten seconds, not around every file', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const quick = providerVerifyFixture(12);
+  await quick.receive(); await quick.replication.suspendAndWait();
+  assert.deepEqual(quick.counts(), { refreshes: 1, downloads: 12 }, 'asked once after the pull, and that answer stands for the next ten seconds');
+  assert.equal(quick.arrivals.getSnapshot().missing.size, 0); assert.equal(quick.arrivals.getSnapshot().online, false);
+
+  const slow = providerVerifyFixture(12, index => { if (index === 4 || index === 8) t.mock.timers.setTime(Date.now() + VERIFY_INTERVAL); });
+  await slow.receive(); await slow.replication.suspendAndWait();
+  const { refreshes, downloads } = slow.counts();
+  assert.equal(downloads, 12); assert.ok(refreshes >= 3 && refreshes <= 7, `asked again after each ten seconds, not per file: ${refreshes}`);
+
+  const back = providerVerifyFixture(3, index => { if (index === 1) t.mock.timers.setTime(Date.now() - 60_000); });
+  await back.receive(); await back.replication.suspendAndWait();
+  assert.ok(back.counts().refreshes >= 2, 'a clock set back does not stretch an old answer');
+});
+
+test('a login lost while files arrive stops them without asking Google, and stores none after it', { timeout: 5000 }, async () => {
+  const fixture = providerVerifyFixture(12, index => { if (index === 2) fixture.deny(); });
+  await assert.rejects(fixture.receive(), /provider-operation-invalid/); await fixture.replication.suspendAndWait();
+  assert.equal(fixture.counts().refreshes, 1); assert.ok(fixture.counts().downloads <= 5);
+  assert.ok(fixture.arrivals.getSnapshot().missing.size >= 10);
+});
+
+test('a resume waiting for its access check is told apart from a stopped sync, however that check ends', { timeout: 5000 }, async () => {
+  const held = providerTimerGate(), fixture = providerTimerFixture(async (_call, signal) => {
+    await Promise.race([held.promise, new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))]); });
+  const { suspended, starting } = fixture.replication.getSnapshot(); assert.deepEqual([suspended, !!starting], [true, false]);
+  const failed = assert.rejects(fixture.replication.resume()); await settleProviderTimers();
+  assert.equal(fixture.replication.getSnapshot().starting, true); assert.equal(fixture.replication.getSnapshot().suspended, true);
+  fixture.replication.suspend(); assert.equal(fixture.replication.getSnapshot().starting, false);
+  await failed; assert.equal(fixture.replication.getSnapshot().starting, false);
 });

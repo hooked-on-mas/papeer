@@ -1,7 +1,7 @@
 import type { ContentRepository, EditScope } from './ports.ts';
 import { selectorKey, type EditPlanView, type ScopeRead } from './repositoryPlan.ts';
 
-export type RepositoryMethod = Exclude<keyof ContentRepository, 'scope'>;
+export type RepositoryMethod = Exclude<keyof ContentRepository, 'scope' | 'arrivals'>;
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value) ? value as ObjectValue : undefined;
@@ -52,10 +52,13 @@ export function seedRepositoryReads(scope: EditScope, method: RepositoryMethod, 
       break;
     }
     case 'receipt': if (target !== undefined) reads.push({ kind: 'edit-by-id', scope, batchId: target }); break;
-    case 'pending': case 'pendingRecords': case 'pendingPublications': case 'acknowledgeUpload': case 'acknowledgeImport':
+    case 'pending': case 'pendingRecords': case 'pendingPublications': case 'acknowledgeUpload': case 'acknowledgeImport': case 'acknowledgeImports':
       reads.push({ kind: 'edits', scope }); break;
     case 'readResource': case 'resourceMetadata':
       if (target !== undefined) reads.push({ kind: 'resource', scope, resourceId: target }); break;
+    case 'expectResources':
+      if (Array.isArray(args[0])) for (const entry of args[0]) { const id = string(object(entry)?.id); if (id !== undefined) reads.push({ kind: 'resource', scope, resourceId: id }); }
+      break;
     case 'storeResource': {
       const id = string(input?.id), sha = string(input?.sha256);
       if (id !== undefined) reads.push({ kind: 'resource', scope, resourceId: id });

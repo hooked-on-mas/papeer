@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { isImeKey } from "@/lib/imeKeys";
 import { withShortcutLabels } from "@/lib/platform";
 
-const button = "p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none shrink-0";
+const button = "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-foreground/75 hover:bg-foreground/8 hover:text-foreground disabled:pointer-events-none disabled:opacity-35 touch:size-10";
 
 /**
  * ‹ [page] › of the reading toolbars: the page field (also what Ctrl+G focuses, by its id) between the
@@ -44,7 +44,7 @@ export function PageNavigatorView({ paperId, currentPage, count, atStart, atEnd,
 
   return <>
     <button onClick={() => onMove(-1)} disabled={disabled || atStart} className={button} aria-label="前のページ" title={shortcuts ? "前のページ（← / PageUp / ページ先頭でホイール上）" : "前のページ"}>
-      <ChevronLeft className="w-4 h-4" />
+      <ChevronLeft className="size-[1.125rem]" />
     </button>
     <input
       id={inputId}
@@ -70,8 +70,8 @@ export function PageNavigatorView({ paperId, currentPage, count, atStart, atEnd,
       aria-label="ページ番号"
       title={shortcuts ? withShortcutLabels("ページ番号を入力し、Enterで移動（Ctrl+G）") : "ページ番号を入力し、Enterで移動"}
       className={compact
-        ? "w-9 h-6 shrink-0 text-center border border-transparent rounded bg-transparent hover:border-border focus:border-border focus:bg-background focus:ring-2 focus:ring-ring focus:outline-none tabular-nums"
-        : "w-11 h-6 shrink-0 text-center border rounded bg-background focus:ring-2 focus:ring-ring focus:outline-none tabular-nums"}
+        ? "h-8 w-10 shrink-0 rounded-md border border-input bg-card text-center text-[0.8125rem] tabular-nums hover:border-primary/45 focus:border-ring focus:ring-3 focus:ring-ring/25 focus:outline-none touch:h-10 touch:w-12"
+        : "h-8 w-11 shrink-0 rounded-md border border-input bg-card text-center tabular-nums focus:ring-3 focus:ring-ring/25 focus:outline-none"}
     />
     {/* Seen as 「/ 12」 and read as 「全12ページ」, after the field it counts. */}
     {compact && <span className="shrink-0 text-muted-foreground tabular-nums whitespace-nowrap">
@@ -79,12 +79,12 @@ export function PageNavigatorView({ paperId, currentPage, count, atStart, atEnd,
       {count > 0 && <span className="sr-only">全{count}ページ</span>}
     </span>}
     {showGo && (
-      <button onClick={() => commitPage(true)} disabled={disabled} className="h-6 px-2 shrink-0 rounded border text-[0.75rem] hover:bg-muted">
+      <button onClick={() => commitPage(true)} disabled={disabled} className="h-8 shrink-0 rounded-md border border-input px-2 text-xs hover:bg-muted">
         移動
       </button>
     )}
     <button onClick={() => onMove(1)} disabled={disabled || atEnd} className={button} aria-label="次のページ" title={shortcuts ? "次のページ（→ / PageDown / ページ末尾でホイール下）" : "次のページ"}>
-      <ChevronRight className="w-4 h-4" />
+      <ChevronRight className="size-[1.125rem]" />
     </button>
   </>;
 }

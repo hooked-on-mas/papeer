@@ -73,7 +73,7 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
     return <div role="status" onPointerEnter={() => setNoticeHover(true)} onPointerLeave={() => setNoticeHover(false)}
       onFocus={() => setNoticeFocus(true)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNoticeFocus(false); }}
-      className="fixed bottom-4 left-1/2 z-50 flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border bg-background p-2.5 text-sm shadow-lg">
+      className="fixed bottom-4 left-1/2 z-50 flex w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg bg-popover p-2.5 pl-4 text-sm shadow-float">
       <span className="min-w-0 flex-1 truncate">{name ? `『${name}』に追加しました` : 'ノートに追加しました'}</span>
       {state.error && <span role="alert" className="basis-full text-xs text-destructive">追記は保存済みですが、復旧情報を整理できませんでした。</span>}
       {state.error && <Button type="button" variant="outline" size="xs" disabled={state.busy} onClick={append.retry}>再試行</Button>}
@@ -104,12 +104,12 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
     <Button ref={createButton} type="button" variant={createFirst ? 'default' : 'outline'} size="sm" disabled={state.busy || !!state.destinationId || !!state.creation || !newTitle.trim()}
       onClick={() => append.createAndSubmit?.({ title: newTitle })}>ノートを作成して追加</Button>
   </div>;
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-    <div role="dialog" aria-label="引用をノートへ追加" className="w-full max-w-md space-y-3 rounded-lg border bg-background p-4 text-sm shadow-lg">
-      <div className="font-semibold">引用をノートへ追加</div>
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-[oklch(0.2_0.03_168/0.42)] p-4">
+    <div role="dialog" aria-label="引用をノートへ追加" className="max-h-full w-full max-w-md space-y-4 overflow-y-auto rounded-xl bg-popover p-6 text-sm shadow-float">
+      <div className="text-base font-semibold">引用をノートへ追加</div>
       <p className="text-muted-foreground">{state.request.input.kind === 'annotations' ? `一覧の注釈 ${state.request.input.result.rows.length}件と出典を追加します。`
         : state.request.input.kind === 'quote' ? '選択した文章を引用として追加します。' : '選択範囲の画像と出典を追加します。'}</p>
-      {state.request.input.kind === 'quote' && <blockquote className="line-clamp-2 break-words border-l-2 pl-2 text-xs text-muted-foreground">{state.request.input.text}</blockquote>}
+      {state.request.input.kind === 'quote' && <blockquote className="line-clamp-3 border-l-2 border-mark/60 pl-3 font-paper text-sm leading-relaxed break-words">{state.request.input.text}</blockquote>}
       {createFirst ? <>
         {createBlock}
         {state.candidates.length > 0 && <div className="space-y-2 border-t pt-3">
@@ -125,7 +125,7 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
       </>}
       {state.creation && <p className="text-xs text-muted-foreground">作成の再試行では同じノートを使います。追加を取り消しても、作成済みのノートは残ります。</p>}
       {state.busy && <p role="status" className="text-xs text-muted-foreground">追加しています…</p>}
-      {state.phase === 'failed' && <div role="alert" className="flex flex-wrap items-center gap-2 rounded border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+      {state.phase === 'failed' && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
         <span>追加できませんでした。内容を保持しています。</span>
         <Button type="button" variant="outline" size="xs" disabled={state.busy} onClick={append.retry}>再試行</Button>
       </div>}

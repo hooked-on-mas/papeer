@@ -39,7 +39,7 @@ export type DocumentPdfSelectionSurface = {
 };
 
 export type DocumentSurfaceView = Pick<DocumentLibraryView,
-  'inputBundle' | 'page' | 'asset' | 'assetError' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
+  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
   surface: 'original' | 'translated'; active: boolean; status: 'ready' | 'missing' | 'ambiguous';
 };
 
@@ -64,7 +64,7 @@ export type DocumentLibraryView = {
     reorder(amount: -1 | 1): Promise<DocumentCommandResult>;
     applyPaper(request: { pageId: string; expected: PageExpectation; widthPt: number; heightPt: number; spec: PaperSpec; fit?: boolean }): Promise<DocumentCommandResult>;
   };
-  page: Page | null; asset: CanonicalPdfAsset | null; assetError: string; retryAsset(): void; pageIndex: number; pageCount: number;
+  page: Page | null; asset: CanonicalPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void; pageIndex: number; pageCount: number;
   canPrevious: boolean; canNext: boolean;
   /** Where Back would return to (page number as in the page box) and how deep the history is. */
   /** `top` is the newest history entry itself: a new object after every jump, so a jump at the full history cap is noticed too. */

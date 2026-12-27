@@ -28,14 +28,14 @@ export function PdfSelectionMenu({ placement, commands, hide }: {
   }
   const item = (name: string, label: string, Icon: typeof Copy, command: (() => void) | null, kind: string): ReactNode => command && (
     <button key={kind} type="button" aria-label={name} title={name} data-pdf-selection-command={kind}
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 text-sm hover:bg-muted ${pointed ? 'h-8 w-full justify-start' : 'h-9 justify-center'}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[0.8125rem] font-medium hover:bg-accent ${pointed ? 'h-9 w-full justify-start' : 'h-10 justify-center'}`}
       onPointerDown={event => event.preventDefault()}
       onClick={() => { command(); hide(); }}>
       <Icon className="size-4" />{label}
     </button>
   );
   return <div role="toolbar" aria-label="選択した文章の操作" data-pdf-selection-menu=""
-    className={`fixed flex rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ${pointed ? 'min-w-44 flex-col' : 'items-center gap-0.5'}`}
+    className={`fixed flex rounded-lg bg-popover p-1 text-popover-foreground shadow-float ${pointed ? 'min-w-44 flex-col' : 'items-center gap-0.5'}`}
     style={{ ...style, pointerEvents: 'auto', zIndex: 60 }}>
     {item('選択した文章をコピー', 'コピー', Copy, commands.copy, 'copy')}
     {item('選択した文章をハイライト', 'ハイライト', Highlighter, commands.highlight, 'highlight')}

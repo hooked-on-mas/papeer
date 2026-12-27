@@ -19,7 +19,7 @@ export function EditableDocumentTitle({ title, onRename }: { title: string; onRe
     if (restoreFocus) queueMicrotask(() => pencil.current?.focus());
   }} />;
   return <div className="group/title flex min-w-0 flex-1 items-center gap-1">
-    <h1 className="min-w-0 cursor-text truncate text-sm font-medium text-foreground" title={title}
+    <h1 className="min-w-0 cursor-text truncate text-sm font-semibold text-foreground" title={title}
       onPointerDown={event => { pointerType.current = event.pointerType; }}
       onClick={() => { if (pointerType.current !== 'touch') setEditing(true); pointerType.current = ''; }}>{title}</h1>
     <Button ref={pencil} type="button" variant="ghost" size="icon-xs" aria-label="名前を変更" title="名前を変更"
@@ -60,7 +60,7 @@ function TitleEditor({ title, onRename, onDone }: { title: string; onRename(titl
   };
   return <div className="flex min-w-0 flex-1 items-center gap-2">
     <input ref={input} type="text" aria-label="資料の名前" value={draft} disabled={pending} maxLength={300}
-      className="h-6 min-w-0 flex-1 rounded border border-input bg-background px-1.5 text-sm font-medium text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+      className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-sm font-semibold text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-60"
       onChange={event => { setDraft(event.target.value); }}
       onKeyDown={event => {
         if (event.key === 'Escape' && !isImeKey(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); if (!saving.current) finish(true); return; }

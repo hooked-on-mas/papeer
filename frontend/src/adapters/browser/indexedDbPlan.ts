@@ -103,6 +103,7 @@ function covered(reads: readonly ScopeRead[], mutation: EditMutation): boolean {
   case 'put-control':return match('control'); case 'put-root':return match('roots',mutation.scope,mutation.root.id);
   case 'put-edit':return match('edits',mutation.scope,mutation.edit.batch.targetId); case 'put-intent':return match('intents',mutation.scope,mutation.targetId);
   case 'put-dataset':return match('datasets',mutation.scope,mutation.manifest.id); case 'put-resource':return match('resource',mutation.scope,mutation.resource.metadata.id)&&match('resource-bytes',mutation.scope,mutation.resource.metadata.sha256);
+  case 'expect-resource':return match('resource',mutation.scope,mutation.metadata.id);
   case 'remember-checkpoint':return match('checkpoint-marker',mutation.scope,mutation.sha256);
   case 'put-projection':return match('roots',mutation.scope,mutation.snapshot.id)||match('edits',mutation.scope,mutation.snapshot.id);
   case 'prune-projections':return match('roots',mutation.scope,mutation.targetId)||match('edits',mutation.scope,mutation.targetId);

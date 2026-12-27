@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, Cloud, HardDrive, Loader2, RefreshCw, WifiOff } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { LocalOnlyLibraryProvider } from '../workspace/LocalOnlyLibrary';
@@ -141,6 +142,7 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
   useEffect(() => { if (listCopies) void session.loadDeviceCopies(); }, [listCopies, session]);
   // While this device's copy takes over from a lost connection, the open pages stay in sight.
   const covered = state.locked || state.phase !== 'ready', hidden = covered && !state.continuing;
+  const starting = (state.locked || !runtime) && !state.continuing;
   const goTo = (next: Place) => { setOfflineRequested(next === 'offline'); setChoice(next); };
   const localCount = state.discovery?.libraries.length ?? 0;
   const storageLabel = deviceCopy
@@ -157,14 +159,14 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
     </Button>
   ) : undefined;
 
-  return <main className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+  return <main className={cn('flex h-dvh min-h-0 flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground', starting ? 'bg-reader-bg' : 'bg-background')}>
     {topNotice}
     {runtime && <div hidden={hidden} inert={covered} style={hidden ? { display: 'none' } : undefined}
       aria-hidden={hidden} className="flex min-h-0 flex-1 flex-col">
       {provider && providerState && storageKind === 'google-drive' && !offlineRuntime && (deviceCopy || covered || session.isSyncStalled()) &&
         <UnsyncedBanner provider={provider} state={providerState} loginNeeded={deviceCopy || covered} online={online} />}
       {offlineRuntime && provider && providerState && (
-        <div className="shrink-0 space-y-2 border-b bg-muted/40 px-3 py-1.5 text-xs">
+        <div className="shrink-0 space-y-2 border-b bg-muted px-3 py-1.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span role="status" className="inline-flex items-center gap-1.5 text-foreground">
               <WifiOff className="size-3.5 shrink-0 text-muted-foreground" />
@@ -195,12 +197,12 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
         </Dialog>
       )}
     </div>}
-    {(state.locked || !runtime) && !state.continuing && <section className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto bg-muted/30 p-4 sm:p-8" aria-label="ライブラリ">
-      <div className="w-full max-w-md space-y-5 rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
-        <div className="flex items-center gap-3 border-b pb-4">
-          <img src={`${import.meta.env.BASE_URL}papeer.png`} alt="" className="size-9 shrink-0 object-contain" />
+    {starting && <section className="flex min-h-0 flex-1 overflow-y-auto p-4 sm:p-8" aria-label="ライブラリ">
+      <div className="m-auto w-full max-w-md space-y-5 rounded-xl bg-card p-6 text-card-foreground shadow-paper sm:p-8">
+        <div className="flex items-center gap-3.5 pb-1">
+          <img src={`${import.meta.env.BASE_URL}papeer.png`} alt="" className="size-12 shrink-0 object-contain" />
           <div className="min-w-0">
-            <div className="text-base font-semibold leading-tight">Papeer</div>
+            <div className="text-xl leading-tight font-bold tracking-tight">Papeer</div>
             <p className="text-xs text-muted-foreground">論文リーダ・手書き・Markdown ノート</p>
           </div>
         </div>
@@ -306,19 +308,19 @@ export function BootstrapConnection({ session, renderDocument, renderMarkdown, t
 type Place = 'menu' | 'drive' | 'local' | 'offline';
 
 const LOCAL_START_LABEL = '同期せずこの端末だけで使う';
-const ERROR_BOX = 'rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-sm text-destructive';
+const ERROR_BOX = 'rounded-md bg-destructive/10 px-3 py-2.5 text-sm text-destructive';
 
 function PlaceButton({ label, title, description, icon, recommended = false, disabled, onClick }: {
   label: string; title: string; description: string; icon: ReactNode; recommended?: boolean; disabled?: boolean; onClick(): void;
 }) {
   const descriptionId = useId();
   return <Button type="button" variant="outline" aria-label={label} aria-describedby={descriptionId} disabled={disabled} onClick={onClick}
-    className={`h-auto w-full justify-start gap-3 whitespace-normal px-3 py-3 text-left ${recommended ? 'border-primary/40 bg-primary/5' : ''}`}>
+    className={`h-auto w-full justify-start gap-3.5 px-4 py-3.5 text-left whitespace-normal ${recommended ? 'border-primary/50 bg-accent hover:bg-accent/70' : ''}`}>
     {icon}
     <span className="min-w-0 space-y-0.5">
       <span className="flex items-center gap-2 font-medium">
         {title}
-        {recommended && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">おすすめ</span>}
+        {recommended && <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">おすすめ</span>}
       </span>
       <span id={descriptionId} className="block text-xs font-normal text-muted-foreground">{description}</span>
     </span>

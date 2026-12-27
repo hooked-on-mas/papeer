@@ -34,11 +34,17 @@ export function MarkdownEditor({ value, visible = true, onChange, onBlur, reveal
       EditorView.updateListener.of(update => { statePort?.setEditorState(update.state); if (update.docChanged) handlers.current.onChange(update.state.doc.toString()); }),
       EditorView.domEventHandlers({ blur: () => handlers.current.onBlur() }),
       EditorView.theme({ "&": { height: "100%", background: "transparent", color: "inherit" },
-        ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono, monospace)", fontSize: "0.875rem" },
-        ".cm-content": { minHeight: "100%", padding: "12px 0" },
-        ".cm-citation": { border: "1px solid var(--border)", borderRadius: "4px", padding: "0 4px", background: "var(--muted)", color: "var(--primary)" }, ".cm-gutters": { background: "transparent", color: "var(--muted-foreground)", border: "none" },
-        ".cm-panels": { background: "var(--muted)", color: "var(--foreground)" }, ".cm-textfield": { background: "var(--background)", color: "var(--foreground)" },
-        ".cm-button": { color: "var(--foreground)", background: "var(--background)" }, ".cm-cursor": { borderLeftColor: "currentColor" } }),
+        ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-sans, sans-serif)", fontSize: "1rem", lineHeight: "1.85" },
+        // The text keeps a readable measure; the space beside it still belongs to the editor, so a click there places the cursor.
+        ".cm-content": { minHeight: "100%", padding: "12px max(1.75rem, calc(50% - 23rem)) 40vh" },
+        ".cm-line": { padding: "0" }, ".cm-lineNumbers": { display: "none !important" }, ".cm-foldGutter span": { opacity: 0.45 },
+        ".cm-line span:not([class*='cm-'])": { color: "inherit", textDecoration: "none" },
+        ".cm-activeLine, .cm-activeLineGutter": { background: "transparent" },
+        ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "color-mix(in oklch, var(--primary) 26%, transparent) !important" },
+        ".cm-citation": { borderRadius: "5px", padding: "1px 6px", fontSize: "0.875em", background: "var(--accent)", color: "var(--primary)" }, ".cm-gutters": { background: "transparent", color: "var(--muted-foreground)", border: "none", position: "absolute !important", left: "max(0.25rem, calc(50% - 24.75rem))" },
+        ".cm-panels": { background: "var(--muted)", color: "var(--foreground)", border: "none" }, ".cm-panel.cm-search": { padding: "0.5rem 2rem 0.5rem 0.75rem" },
+        ".cm-textfield": { background: "var(--card)", color: "var(--foreground)", border: "1px solid var(--input)", borderRadius: "6px", padding: "0.25rem 0.5rem", fontSize: "0.8125rem" },
+        ".cm-button": { color: "var(--foreground)", background: "var(--card)", border: "1px solid var(--input)", borderRadius: "6px", padding: "0.25rem 0.625rem", fontSize: "0.8125rem" }, ".cm-cursor": { borderLeftColor: "currentColor" } }),
     ];
     configuration.current = extensions;
     // Rebind listeners to this owner while retaining CodeMirror's document, selection and history fields.
@@ -79,6 +85,6 @@ export function MarkdownEditor({ value, visible = true, onChange, onBlur, reveal
     handledSearch.current = searchRequest; openSearchPanel(view.current);
   }, [searchRequest]);
   return <div className={`${visible ? "flex" : "hidden"} min-h-0 flex-1 flex-col`}>
-    <div ref={host} className="min-h-0 flex-1 overflow-hidden rounded-lg border" />
+    <div ref={host} className="min-h-0 flex-1 overflow-hidden" />
   </div>;
 }

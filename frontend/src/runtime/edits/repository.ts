@@ -29,6 +29,8 @@ export interface EditTransaction {
   resource(id: string, scope?: EditScope): Promise<ResourceMetadata | undefined>;
   resourceBytes(sha256: string, scope?: EditScope): Promise<Uint8Array | undefined>;
   putResource(resource: StoredResource): void;
+  /** Its description only; the bytes follow with putResource. */
+  expectResource(metadata: ResourceMetadata): void;
   hasCheckpoint(sha256: string): Promise<boolean>;
   rememberCheckpoint(sha256: string): void;
   intent(targetId: string): Promise<EditIntentRecord | undefined>;
@@ -292,11 +294,21 @@ export class DurableEditRepository implements ContentRepository {
       const existing = await tx.resource(metadata.id);
       if (existing && canonicalJson(existing) !== canonicalJson(metadata)) throw new EditRejected('resource-id-reused');
       const existingBytes = await tx.resourceBytes(metadata.sha256);
-      if (existing && !existingBytes) throw new EditRejected('resource-bytes-missing');
+      // Described but without bytes: a file that was expected, and arrives now.
       if (existingBytes && (existingBytes.byteLength !== bytes.byteLength || existingBytes.some((byte, index) => byte !== bytes[index]))) throw new EditRejected('resource-hash');
       tx.putResource({ metadata, bytes });
     });
     return structuredClone(metadata);
+  };
+  expectResources = async (resources: ResourceMetadata[]): Promise<void> => {
+    const stable = structuredClone(resources); stable.forEach(assertResourceMetadata);
+    await this.write('stage', async tx => {
+      for (const metadata of stable) {
+        const existing = await tx.resource(metadata.id);
+        if (!existing) tx.expectResource(metadata);
+        else if (canonicalJson(existing) !== canonicalJson(metadata)) throw new EditRejected('resource-id-reused');
+      }
+    });
   };
   readResource = async (id: string): Promise<StoredResource | undefined> => {
     const stored = await this.database.transaction(async tx => {
@@ -494,6 +506,16 @@ export class DurableEditRepository implements ContentRepository {
   }
   acknowledgeUpload = (batchId: string) => this.acknowledge(batchId);
   acknowledgeImport = (batchId: string, peerId: string) => this.acknowledge(batchId, peerId);
+  acknowledgeImports = (receipts: { batchId: string; peerId: string }[]): Promise<void> => {
+    const peers = new Map<string, Set<string>>();
+    for (const { batchId, peerId } of receipts) peers.set(batchId, (peers.get(batchId) ?? new Set()).add(peerId));
+    return this.write('stage', async tx => {
+      for (const edit of await tx.edits()) {
+        const added = [...peers.get(edit.batch.id) ?? []].filter(peer => !edit.receipt.importedBy.includes(peer));
+        if (added.length) tx.putEdit({ ...edit, receipt: { ...edit.receipt, importedBy: [...edit.receipt.importedBy, ...added] } });
+      }
+    });
+  };
 }
 
 /** Only network-facing adapters use this. A native transaction abort is not an unknown outcome. */

@@ -1,6 +1,6 @@
 /** 翻訳・要約（PC版のみ）。実行は sidecar、結果の登録はこの画面が通常の経路で行う。 */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Languages } from 'lucide-react';
 import type { DocumentLibraryBinding } from '../../../features/reader/DocumentLibraryBinding';
 import type { DocumentLibraryView } from '../../../features/reader/DocumentLibraryView';
 import { Button } from '../../../components/ui/button';
@@ -129,16 +129,16 @@ function AiControls({ view, binding }: { view: DocumentLibraryView; binding: Doc
     : `${job!.kind === 'article' ? '要約中' : '翻訳中'}${job!.total ? ` ${job!.done ?? 0}/${job!.total}` : '…'}`;
 
   return <>
-    <Button type="button" variant="outline" size="sm" disabled={!source} title={running ? label : 'AIで翻訳・要約を作る'} aria-label={label}
-      className="border-violet-400/60 bg-violet-50 text-violet-700 hover:bg-violet-100 hover:text-violet-800 dark:bg-violet-950/40 dark:text-violet-300"
+    <Button type="button" variant="ghost" size="sm" disabled={!source} title={running ? label : 'AIで翻訳・要約を作る'} aria-label={label}
+      className={running ? 'shrink-0 bg-accent text-primary' : 'shrink-0 text-foreground/75'}
       onClick={() => setOpen(true)}>
-      <Sparkles className="size-3.5" /><span className="hidden whitespace-nowrap @min-[44rem]/ink:inline">{label}</span>
+      <Languages className={running ? 'motion-safe:animate-pulse' : undefined} /><span className="hidden whitespace-nowrap @min-[48rem]/ink:inline">{label}</span>
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>翻訳・要約</DialogTitle></DialogHeader>
         <Tabs className="flex-col" value={tab} onValueChange={value => setTab(String(value))}>
-          <TabsList className="h-8 w-full">
+          <TabsList className="w-full">
             <TabsTrigger value="translate">翻訳</TabsTrigger>
             <TabsTrigger value="summary">要約</TabsTrigger>
             <TabsTrigger value="settings">AI接続設定</TabsTrigger>

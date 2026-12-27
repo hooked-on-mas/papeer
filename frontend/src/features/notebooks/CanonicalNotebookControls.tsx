@@ -61,31 +61,31 @@ function PaperDialog({ view, page, close }: { view: DocumentLibraryView; page: P
   return <Dialog open onOpenChange={open => { if (!open && !saving) close(); }}>
     <DialogContent showCloseButton={!saving} className="canonical-paper-dialog max-h-[90vh] overflow-auto sm:max-w-xl">
       <DialogHeader><DialogTitle>用紙設定</DialogTitle><DialogDescription>書き込みの実寸と位置を保ちます。はみ出す場合は、縦横比を保って収める方法を選べます。</DialogDescription></DialogHeader>
-      <div className="flex gap-4">
-        <div className="relative w-28 shrink-0 self-start overflow-hidden rounded border" style={{ aspectRatio: preview.widthPt / preview.heightPt }}>
+      <div className="flex gap-5">
+        <div className="relative w-28 shrink-0 self-start overflow-hidden rounded-[2px] shadow-paper" style={{ aspectRatio: preview.widthPt / preview.heightPt }}>
           <CanonicalPaperBackground page={preview} />
         </div>
         <fieldset disabled={saving} className="grid min-w-0 flex-1 grid-cols-2 gap-3 text-xs">
-          <label className="space-y-1"><span className="text-muted-foreground">サイズ</span><NativeSelect autoFocus aria-label="用紙サイズ" className="h-7 text-xs" value={size} onChange={event => chooseSize(event.target.value as Size)}>
+          <label className="space-y-1"><span className="text-muted-foreground">サイズ</span><NativeSelect autoFocus aria-label="用紙サイズ" className="text-xs" value={size} onChange={event => chooseSize(event.target.value as Size)}>
             {PAPER_SIZES.map(size => <option key={size} value={size}>{size}</option>)}<option value="custom">カスタム</option>
           </NativeSelect></label>
-          <label className="space-y-1"><span className="text-muted-foreground">向き</span><NativeSelect aria-label="用紙の向き" className="h-7 text-xs" value={landscape ? 'landscape' : 'portrait'} onChange={event => {
+          <label className="space-y-1"><span className="text-muted-foreground">向き</span><NativeSelect aria-label="用紙の向き" className="text-xs" value={landscape ? 'landscape' : 'portrait'} onChange={event => {
             const short = Math.min(widthPt, heightPt), long = Math.max(widthPt, heightPt);
             setWidth(String((event.target.value === 'landscape' ? long : short) / PT_PER_MM));
             setHeight(String((event.target.value === 'landscape' ? short : long) / PT_PER_MM));
           }}><option value="portrait">縦</option><option value="landscape">横</option></NativeSelect></label>
-          <label className="space-y-1"><span className="text-muted-foreground">幅（mm）</span><Input aria-label="幅（mm）" className="h-7 text-xs" type="number" step="any" value={width} onChange={event => { setWidth(event.target.value); setSize('custom'); }} /></label>
-          <label className="space-y-1"><span className="text-muted-foreground">高さ（mm）</span><Input aria-label="高さ（mm）" className="h-7 text-xs" type="number" step="any" value={height} onChange={event => { setHeight(event.target.value); setSize('custom'); }} /></label>
-          <label className="col-span-2 space-y-1"><span className="text-muted-foreground">罫線</span><NativeSelect aria-label="罫線" className="h-7 text-xs" value={spec.template} onChange={event => setSpec({ ...spec, template: event.target.value as PaperSpec['template'] })}>
+          <label className="space-y-1"><span className="text-muted-foreground">幅（mm）</span><Input aria-label="幅（mm）" className="text-xs" type="number" step="any" value={width} onChange={event => { setWidth(event.target.value); setSize('custom'); }} /></label>
+          <label className="space-y-1"><span className="text-muted-foreground">高さ（mm）</span><Input aria-label="高さ（mm）" className="text-xs" type="number" step="any" value={height} onChange={event => { setHeight(event.target.value); setSize('custom'); }} /></label>
+          <label className="col-span-2 space-y-1"><span className="text-muted-foreground">罫線</span><NativeSelect aria-label="罫線" className="text-xs" value={spec.template} onChange={event => setSpec({ ...spec, template: event.target.value as PaperSpec['template'] })}>
             {PAPER_TEMPLATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </NativeSelect></label>
-          <label className="col-span-2 space-y-1"><span className="text-muted-foreground">色</span><NativeSelect aria-label="用紙色" className="h-7 text-xs" value={spec.color} onChange={event => setSpec({ ...spec, color: event.target.value as PaperSpec['color'] })}>
+          <label className="col-span-2 space-y-1"><span className="text-muted-foreground">色</span><NativeSelect aria-label="用紙色" className="text-xs" value={spec.color} onChange={event => setSpec({ ...spec, color: event.target.value as PaperSpec['color'] })}>
             <option value="white">白</option><option value="cream">クリーム</option><option value="dark">ダーク</option>
           </NativeSelect></label>
         </fieldset>
       </div>
       {error && <p role="alert" className="my-3 text-sm text-destructive">{error}</p>}
-      <div className="mt-5 flex flex-wrap justify-end gap-3">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="outline" disabled={saving} onClick={close}>キャンセル</Button>
         {overflow && <Button type="button" variant="outline" disabled={saving} onClick={() => { void apply(true); }}>縦横比を保って収める</Button>}
         <Button type="button" disabled={saving} onClick={() => { void apply(); }}>{saving ? '適用中…' : '適用'}</Button>
@@ -102,12 +102,12 @@ export function CanonicalNotebookControls({ view, onImportPdf }: { view: Documen
   return <>
     <Button type="button" variant="ghost" size="sm" aria-label="ページ追加" title="ページ追加" disabled={busy || view.pageCount >= 500}
       onClick={() => { void view.notebook?.insert(); }}>
-      <FilePlus2 className="size-3.5" /><span className="hidden sm:inline">ページ追加</span>
+      <FilePlus2 /><span className="hidden @min-[40rem]/ink:inline">ページ追加</span>
     </Button>
     <DropdownMenu>
       <DropdownMenuTrigger aria-label="ページ操作" title="ページ操作" disabled={busy}
-        className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50">
-        <MoreVertical className="size-3.5" /><span className="hidden xl:inline">ページ操作</span>
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8125rem] font-medium text-foreground/80 hover:bg-foreground/7 hover:text-foreground disabled:pointer-events-none disabled:opacity-45 touch:h-10 touch:min-w-10 touch:justify-center">
+        <MoreVertical className="size-4" /><span className="hidden @min-[56rem]/ink:inline">ページ操作</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-max min-w-44">
         <DropdownMenuItem disabled={busy || page.background.kind !== 'paper'} onClick={() => setPaperPage(page)}>用紙設定</DropdownMenuItem>

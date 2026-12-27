@@ -8,6 +8,7 @@ import { BrowserAnnotationAppendDraftPort } from '../browser/annotationAppendDra
 import { BrowserReaderStatePort } from '../browser/readerState.ts';
 import { BrowserWorkspaceSelection } from '../browser/workspaceSelection.ts';
 import { BrowserWorkspacePreferences } from '../browser/workspacePreferences.ts';
+import { BrowserRecentItems } from '../browser/recentItems.ts';
 import { BrowserLibraryQueryPreferences } from '../browser/libraryQueryPreferences.ts';
 import { saveOutputFile } from './outputFile.ts';
 import { browserOutputFile } from '../browser/outputFile.ts';
@@ -384,6 +385,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       };
       const rawWorkspace = new BrowserWorkspacePreferences(proof.scope);
       const rawSelection = new BrowserWorkspaceSelection(proof.scope);
+      const rawRecent = new BrowserRecentItems(proof.scope);
       const rawQuery = new BrowserLibraryQueryPreferences(proof.scope);
       let activeProof = proof;
       const resources: ScopeResources = {
@@ -394,6 +396,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
         readerState: reader,
         workspacePreferences: { scope: repository.scope, read: () => gate.runSync(() => rawWorkspace.read()), write: value => gate.runSync(() => rawWorkspace.write(value)) },
         selectionPreferences: { scope: repository.scope, read: () => gate.runSync(() => rawSelection.read()), write: value => gate.runSync(() => rawSelection.write(value)) },
+        recentItems: { scope: repository.scope, read: () => gate.runSync(() => rawRecent.read()), write: ids => gate.runSync(() => rawRecent.write(ids)) },
         queryPreferences: { scope: repository.scope, read: () => gate.runSync(() => rawQuery.read()), write: value => gate.runSync(() => rawQuery.write(value)) },
         outputFile: { ...browserOutputFile, save: saveOutputFile },
         inkPreferences: { getItem: key => gate.runSync(() => rawInk.getItem(key)), setItem: (key, value) => gate.runSync(() => rawInk.setItem(key, value)) },

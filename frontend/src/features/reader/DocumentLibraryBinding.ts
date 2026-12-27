@@ -6,6 +6,7 @@ import type { DocumentInkSettings } from './ink/DocumentInkSettings';
 import type { ReaderStatePort, SavedReaderPreference } from './ReaderSession';
 import type { OutputFilePort } from './output/ports';
 import type { WorkspaceSelectionPort } from '../workspace/WorkspaceSelectionSession';
+import type { RecentItemsPort } from '../workspace/home/recentItems';
 import type { WorkspacePreferencePort } from '../workspace/WorkspaceSession';
 
 export type LibraryScopeBinding = {
@@ -17,6 +18,7 @@ export type LibraryScopeBinding = {
   outputFile?: OutputFilePort;
   workspacePreferences?: WorkspacePreferencePort;
   selectionPreferences?: WorkspaceSelectionPort;
+  recentItems?: RecentItemsPort;
 };
 
 export type DocumentLibraryBinding = LibraryScopeBinding & { documentId: string; catalogVersion?: string };
@@ -28,7 +30,8 @@ export function assertLibraryScopeBinding(binding: LibraryScopeBinding) {
     || canonicalJson(binding.inkSettings.scope) !== scope
     || canonicalJson(binding.readerState.scope) !== scope
     || binding.workspacePreferences && canonicalJson(binding.workspacePreferences.scope) !== scope
-    || binding.selectionPreferences && canonicalJson(binding.selectionPreferences.scope) !== scope) throw new Error('document-binding-scope');
+    || binding.selectionPreferences && canonicalJson(binding.selectionPreferences.scope) !== scope
+    || binding.recentItems && canonicalJson(binding.recentItems.scope) !== scope) throw new Error('document-binding-scope');
 }
 export function assertDocumentLibraryBinding(binding: DocumentLibraryBinding) {
   assertLibraryScopeBinding(binding);

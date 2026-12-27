@@ -25,7 +25,7 @@ export function DocumentPdfImportControls({ controller, notebook = true, openPic
     : 'PDFを準備または保存できません。入力と保存状態を確認してください。';
   const visible = showTrigger || state.phase !== 'idle' || !!state.error;
   return <section data-document-import-command aria-label={notebook ? 'ノートにPDFを取り込む' : '原文のPDFを差し替える'}
-    className={visible ? 'flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs' : 'hidden'}>
+    className={visible ? 'flex flex-wrap items-center gap-2 border-t bg-muted/60 px-3 py-1.5 text-xs' : 'hidden'}>
     <input ref={attach} type="file" accept="application/pdf,.pdf" className="hidden"
       aria-label={notebook ? 'ノートに取り込むPDF' : '差し替える原文PDF'}
       disabled={!controller.available || state.phase !== 'idle'}
@@ -43,12 +43,12 @@ export function DocumentPdfImportControls({ controller, notebook = true, openPic
       <span className="font-medium">{controller.name}</span>
       {state.pages.length > 0 && <>
         <label className="inline-flex items-center gap-1">PDFページ
-          <NativeSelect aria-label="取り込むPDFページ" className="h-7 w-20 text-xs" disabled={busy} value={physical} onChange={event => setPhysical(Number(event.target.value))}>
+          <NativeSelect aria-label="取り込むPDFページ" className="h-8 w-20 text-xs" disabled={busy} value={physical} onChange={event => setPhysical(Number(event.target.value))}>
             {state.pages.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
           </NativeSelect>
         </label>
         {notebook && <label className="inline-flex items-center gap-1">配置
-          <NativeSelect aria-label="PDFページの配置" className="h-7 w-auto text-xs" disabled={busy} value={mode} onChange={event => setMode(event.target.value as 'insert' | 'insert-all' | 'replace')}>
+          <NativeSelect aria-label="PDFページの配置" className="h-8 w-auto text-xs" disabled={busy} value={mode} onChange={event => setMode(event.target.value as 'insert' | 'insert-all' | 'replace')}>
             <option value="insert">現在のページの後に追加</option><option value="insert-all">全ページを後に追加</option><option value="replace">現在のページの背景を置き換える</option>
           </NativeSelect>
         </label>}

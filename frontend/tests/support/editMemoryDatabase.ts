@@ -45,6 +45,7 @@ export class EditMemoryDatabase implements EditDatabase {
         resource: async (id, scope) => (scope && this.namespace !== 'default' ? scoped(scope) : current).resources.get(id),
         resourceBytes: async (hash, scope) => (scope && this.namespace !== 'default' ? scoped(scope) : current).resourceBytes.get(hash),
         hasCheckpoint: async hash => current.checkpoints.has(hash), rememberCheckpoint: hash => { current.checkpoints.add(hash); },
+        expectResource: metadata => { current.resources.set(metadata.id, metadata); },
         putResource: resource => { current.resources.set(resource.metadata.id, resource.metadata); current.resourceBytes.set(resource.metadata.sha256, resource.bytes); },
       });
       this.state.scopes = scopes; this.state.controls = controls; return result;

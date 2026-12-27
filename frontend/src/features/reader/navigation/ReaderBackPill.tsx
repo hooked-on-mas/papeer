@@ -19,7 +19,7 @@ export function ReaderBackPill({ back, pageNumber, goBack }: {
   if (!back || !state.visible) return null;
   const dismiss = () => setState(current => nextBackPill(current, { type: 'dismiss' }));
   return <div role="group" aria-label="元の位置に戻る" data-reader-back-pill
-    className="pointer-events-none absolute bottom-3 left-3 z-30 flex items-center rounded-full border border-border bg-background shadow-md">
+    className="pointer-events-none absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 z-30 flex items-center rounded-full bg-popover shadow-float">
     <Button type="button" variant="ghost" className="pointer-events-auto h-9 min-h-9 gap-1.5 rounded-l-full rounded-r-none pl-3 pr-2"
       aria-label={`元の位置（${back.pageNumber}ページ）に戻る`} title="元の位置に戻る（Alt+←）"
       onClick={() => { goBack(); dismiss(); }}>

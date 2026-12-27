@@ -1,11 +1,12 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, BookOpen, Loader2, Maximize2, Minimize2, PanelLeft, PanelRight } from 'lucide-react';
+import { Suspense, type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, LayoutGrid, Loader2, Maximize2, Minimize2, PanelLeft, PanelLeftClose, PanelRight } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { WorkspaceHeader, WorkspaceRail, WorkspaceRoot, WorkspaceSidebar } from '../../components/WorkspaceChrome';
+import { WorkspaceHeader, WorkspaceRoot, WorkspaceSidebar } from '../../components/WorkspaceChrome';
 import { assertLibraryScopeBinding, type LibraryScopeBinding, type DocumentLibraryBinding } from './DocumentLibraryBinding';
 import { ContentNavigationSession } from './navigation/ContentNavigationSession';
 import { ContentNavigationContext, useContentNavigation } from './navigation/ContentNavigationContext';
 import { LibraryCatalogPanel } from '../library/catalog/LibraryCatalogPanel';
+import { useFirstReceive } from '../library/useFirstReceive';
 import { AnnotationBrowserConnection } from '../library/annotations/AnnotationBrowserConnection';
 import { resolveLibraryContentKind } from './libraryContentKind';
 import { AttachmentLibraryView } from './AttachmentLibraryView';
@@ -16,6 +17,10 @@ import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../workspace/WorkspaceSess
 import { WorkspacePreferencesProvider, WorkspaceSettings, useWorkspacePreferences } from '../workspace/WorkspacePreferences';
 import { RelatedContentPanel } from '../workspace/related/RelatedContentPanel';
 import { SummaryTabs } from '../workspace/related/SummaryTabs';
+import { WorkspaceHeaderSlotContext } from '../workspace/WorkspaceHeaderSlot';
+import { useArrivalOrder } from '../library/files/useArrivalOrder';
+import { DeskHome } from '../workspace/home/DeskHome';
+import { rememberRecent } from '../workspace/home/recentItems';
 import { escapeAction } from './webConventionKeys';
 import { useBrowserHistoryBridge, useDocumentTitle, useEscapeToCloseChrome, useSaveShortcutNotice, useSearchShortcut } from './useWebConventions';
 
@@ -149,6 +154,8 @@ function WorkspaceShell({
   renderDocument(binding: DocumentLibraryBinding): ReactNode;
   renderMarkdown(binding: DocumentLibraryBinding, embedded?: boolean): ReactNode;
 }) {
+  const receiving = useFirstReceive(base.replication);
+  useArrivalOrder(base);
   const workspace = useWorkspacePreferences();
   const [fallbackOpen, setFallbackOpen] = useState(true);
   const catalogOpen = useSyncExternalStore(workspace?.subscribe ?? emptySubscribe,
@@ -213,77 +220,106 @@ function WorkspaceShell({
   const [noteShown, setNoteShown] = useState(false);
   const renderNote = useCallback((note: DocumentLibraryBinding) => renderMarkdown(note, true), [renderMarkdown]);
 
-  const sidebarHidden = focused || !catalogOpen;
-  const sidebarFooter = librarySwitcher ? (
-    <div className="shrink-0 border-t bg-muted/30 px-3 py-2 text-xs">
-      {librarySwitcher.name && <div data-library-name className="truncate font-medium" title={librarySwitcher.name}>{librarySwitcher.name}</div>}
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-muted-foreground" title={librarySwitcher.label}>{librarySwitcher.label}</span>
-        <Button type="button" variant="ghost" size="xs" onClick={librarySwitcher.onSwitch}>
-          <ArrowLeftRight className="size-3.5" />ライブラリを切り替える
-        </Button>
-      </div>
-      {librarySwitcher.error && <p role="alert" className="mt-1 text-destructive">入力を確定または取り消し、保存を確認してから切り替えてください。</p>}
-      {librarySwitcher.extra}
-    </div>
-  ) : undefined;
+  // The desk lies over an open document, which stays mounted (and keeps its unsaved input) underneath.
+  const [deskAsked, setDeskAsked] = useState(false);
+  const deskShown = !binding || deskAsked && !focused;
+  useEffect(() => {
+    setDeskAsked(false);
+    if (state.documentId) rememberRecent(base.recentItems, state.documentId);
+  }, [state.documentId, base.recentItems]);
+  // A citation may lead to another page of the very paper the desk covers.
+  useEffect(() => { if (state.citation) setDeskAsked(false); }, [state.citation]);
+  const itemOpened = () => { setDeskAsked(false); if (narrow) setCatalogOpen(false); };
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null), [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
+  const [focusStatusSlot, setFocusStatusSlot] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ title: titleSlot, status: focused ? focusStatusSlot : statusSlot }), [titleSlot, statusSlot, focusStatusSlot, focused]);
+  // In 集中表示 the way out floats over the end of the reader's bar, which keeps this much room for it.
+  const [focusExit, setFocusExit] = useState<HTMLElement | null>(null), [exitWidth, setExitWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!focused || !focusExit || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setExitWidth(Math.ceil(focusExit.getBoundingClientRect().width) + 16));
+    observer.observe(focusExit);
+    return () => observer.disconnect();
+  }, [focused, focusExit]);
 
-  return <WorkspaceRoot contained={!!librarySwitcher} className="relative" data-content-document={state.documentId} data-workspace-focus={focused}>
+  const sidebarHidden = focused || !catalogOpen;
+  const sidebarFooter = librarySwitcher?.extra ? <div className="shrink-0 border-t px-2 pb-1">{librarySwitcher.extra}</div> : undefined;
+
+  return <WorkspaceRoot contained={!!librarySwitcher} className="relative" data-content-document={state.documentId} data-workspace-focus={focused}
+    style={focused && exitWidth ? { '--focus-exit-width': `${exitWidth}px` } as CSSProperties : undefined}>
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       {!sidebarHidden && narrow && (
-        <button type="button" aria-label="資料一覧を閉じる" className="absolute inset-0 z-20 bg-black/40"
+        <button type="button" aria-label="資料一覧を閉じる" className="absolute inset-0 z-40 cursor-default bg-[oklch(0.2_0.03_168/0.42)]"
           onClick={() => setCatalogOpen(false)} />
       )}
       <aside id="workspace-catalog-chrome" hidden={sidebarHidden} inert={sidebarHidden}
         style={sidebarHidden ? { display: 'none' } : narrow ? undefined : { width: `${sidebarWidth}px` }}
         className={sidebarHidden ? 'hidden'
-          : narrow ? 'absolute inset-y-0 left-0 z-30 flex w-[min(20rem,85vw)] flex-col border-r bg-sidebar shadow-xl'
-          : 'flex h-full min-h-0 shrink-0 flex-col border-r bg-sidebar'}>
-        <WorkspaceSidebar onCollapse={() => setCatalogOpen(false)} footer={sidebarFooter}>
+          : narrow ? 'absolute inset-y-0 left-0 z-50 flex w-[min(22rem,88vw)] flex-col bg-sidebar shadow-float'
+          : 'flex h-full min-h-0 shrink-0 flex-col bg-sidebar'}>
+        <WorkspaceSidebar name={librarySwitcher?.name} detail={librarySwitcher?.label} footer={sidebarFooter} action={<>
+          {librarySwitcher && <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="ライブラリを切り替える" title="ライブラリを切り替える" onClick={librarySwitcher.onSwitch}>
+            <ArrowLeftRight />
+          </Button>}
+          {narrow && <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="左パネルを閉じる" title="左パネルを閉じる" onClick={() => setCatalogOpen(false)}>
+            <PanelLeftClose />
+          </Button>}
+        </>}>
           <div className="flex h-full min-h-0 flex-col">
+            {librarySwitcher?.error && <p role="alert" className="mx-3 mt-1 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">入力を確定または取り消し、保存を確認してから切り替えてください。</p>}
             <div className="min-h-0 flex-1">
-              <LibraryCatalogPanel binding={base} navigation={navigation} selection={selection}
-                onItemOpen={narrow ? () => setCatalogOpen(false) : undefined} />
+              <LibraryCatalogPanel binding={base} navigation={navigation} selection={selection} receiving={receiving}
+                onItemOpen={itemOpened} />
             </div>
             <AnnotationBrowserConnection binding={base} navigation={navigation}
-              onItemOpen={narrow ? () => setCatalogOpen(false) : undefined} />
+              onItemOpen={itemOpened} />
           </div>
         </WorkspaceSidebar>
       </aside>
       {!sidebarHidden && !narrow && (
         <div role="separator" aria-orientation="vertical" aria-label="サイドバーの幅を調整"
           onPointerDown={startResize}
-          className="w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60" />
+          className="relative w-px shrink-0 cursor-col-resize bg-border transition-colors before:absolute before:inset-y-0 before:-left-1.5 before:z-10 before:w-3 before:content-[''] hover:bg-primary active:bg-primary" />
       )}
-      {!focused && !narrow && !catalogOpen && <WorkspaceRail onExpand={() => setCatalogOpen(true)} />}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspaceHeader className={focused ? 'pointer-events-none h-0 border-0 p-0 overflow-visible' : 'h-11 gap-1.5 px-2'}>
+        <WorkspaceHeader className={focused ? 'pointer-events-none h-0 overflow-visible border-0' : 'min-h-12 gap-1 px-2'}>
           <div id="workspace-chrome" data-workspace-chrome hidden={focused} inert={focused}
-            className={focused ? 'hidden' : 'flex min-w-0 flex-1 items-center gap-1.5'}>
-            <Button ref={catalogButton} type="button" variant="ghost" size="icon-sm" aria-label="資料一覧" aria-expanded={catalogOpen}
+            className={focused ? 'hidden' : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 sm:flex-nowrap'}>
+            <Button ref={catalogButton} type="button" variant="ghost" size="icon" aria-label="資料一覧" aria-expanded={catalogOpen}
               aria-controls="workspace-catalog-chrome" title={catalogOpen ? '資料一覧を閉じる' : '資料一覧を開く'}
               onClick={() => setCatalogOpen(!catalogOpen)}>
-              <PanelLeft className="size-4" />
+              <PanelLeft className="size-[1.125rem]" />
             </Button>
-            {state.back.length > 0 && (
-              <Button type="button" variant="ghost" size="sm" aria-label="前の資料に戻る" title="前の資料に戻る"
-                disabled={state.busy} onClick={() => { void navigation.back(); }}>
-                <ArrowLeft className="size-4" /><span className="hidden md:inline">戻る</span>
+            <Button type="button" variant="ghost" size="icon" aria-label="デスク" aria-pressed={deskShown}
+              className={deskShown ? 'bg-accent text-primary hover:bg-accent hover:text-primary' : undefined}
+              title={deskShown && binding ? '読んでいた資料に戻る' : 'デスク（続きを読む・未読の論文）'}
+              onClick={() => { if (binding) setDeskAsked(value => !value); if (narrow) setCatalogOpen(false); }}>
+              <LayoutGrid className="size-[1.125rem]" />
+            </Button>
+            {(state.back.length > 0 || state.forward.length > 0) && <>
+              <Button type="button" variant="ghost" size="icon" aria-label="前の資料に戻る" title="前の資料に戻る"
+                disabled={state.busy || !state.back.length} onClick={() => { void navigation.back(); }}>
+                <ArrowLeft className="size-[1.125rem]" />
               </Button>
-            )}
-            {state.forward.length > 0 && (
-              <Button type="button" variant="ghost" size="sm" aria-label="次の資料に進む" title="次の資料に進む"
-                disabled={state.busy} onClick={() => { void navigation.forward(); }}>
-                <ArrowRight className="size-4" /><span className="hidden md:inline">進む</span>
+              <Button type="button" variant="ghost" size="icon" aria-label="次の資料に進む" title="次の資料に進む"
+                className="-ml-1 max-sm:hidden" disabled={state.busy || !state.forward.length} onClick={() => { void navigation.forward(); }}>
+                <ArrowRight className="size-[1.125rem]" />
               </Button>
-            )}
-            {state.busy && <span role="status" className="truncate text-xs text-muted-foreground">資料を開いています…</span>}
-            {state.error && <p role="alert" className="truncate text-xs text-destructive">{state.error === 'current-blocked'
-              ? '入力を確定または取り消し、保存を確認してから資料を変更してください。'
-              : '引用先や資料を確認できません。現在の内容は保持しています。'}</p>}
-            <div className="ml-auto flex shrink-0 items-center gap-1">
+            </>}
+            <div className="flex min-w-0 items-center gap-2 px-1.5 max-sm:order-last max-sm:basis-full max-sm:pb-1.5 sm:flex-1">
+              <div ref={setTitleSlot} hidden={deskShown} className={deskShown ? 'hidden' : 'flex min-w-0 flex-1 items-center sm:not-has-[input]:flex-initial'} />
+              {deskShown && <span className="text-sm font-semibold">デスク</span>}
+              {!focused && !deskShown && <SummaryTabs binding={base} navigation={navigation} />}
+              {state.busy && <span role="status" className="shrink-0 truncate text-xs text-muted-foreground">資料を開いています…</span>}
+              {state.error && <p role="alert" className="min-w-0 text-xs text-destructive">{state.error === 'current-blocked'
+                ? '入力を確定または取り消し、保存を確認してから資料を変更してください。'
+                : '引用先や資料を確認できません。現在の内容は保持しています。'}</p>}
+            </div>
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+              <div ref={setStatusSlot} hidden={deskShown} className={deskShown ? 'hidden' : 'flex items-center pr-1'} />
               <div className="relative">
-                <Button ref={panelButton} type="button" variant="ghost" size="sm" aria-expanded={panelOpen}
+                <Button ref={panelButton} type="button" variant="ghost" size="default" aria-expanded={panelOpen}
+                  className="px-2.5"
                   aria-controls="workspace-related-panel"
                   aria-label={panelOpen ? '付属ノート・添付を閉じる' : '付属ノート・添付を開く'}
                   title={panelOpen ? '付属ノート・添付を閉じる' : '付属ノート・添付を開く'}
@@ -293,42 +329,47 @@ function WorkspaceShell({
                     setPanelError(false);
                     if (hidingFocus) panelButton.current?.focus();
                   }}>
-                  <PanelRight className="size-4" /><span className="hidden lg:inline">ノート・添付</span>
+                  <PanelRight className="size-[1.125rem]" /><span className="hidden xl:inline">ノート・添付</span>
                 </Button>
-                {panelError && <p role="alert" className="pointer-events-none absolute right-0 top-full z-50 w-max max-w-[min(90vw,32rem)] rounded border bg-background p-2 text-xs shadow-md">操作を完了または取り消してから付属ノート・添付を切り替えてください。</p>}
+                {panelError && <p role="alert" className={CHROME_ALERT}>操作を完了または取り消してから付属ノート・添付を切り替えてください。</p>}
               </div>
               <WorkspaceSettings />
             </div>
           </div>
-          <div className={focused ? 'pointer-events-auto absolute right-3 top-2 z-40' : 'relative shrink-0'}>
-            <Button ref={focusButton} type="button" variant={focused ? 'secondary' : 'ghost'} size="sm"
-              className={focused ? 'border shadow-sm' : undefined}
+          <div ref={setFocusExit} className={focused ? 'pointer-events-auto absolute top-1 right-2 z-40 flex items-center gap-2 rounded-lg bg-card pl-1 shadow-float' : 'relative shrink-0 max-sm:mt-1 max-sm:self-start'}>
+            {focused && <div ref={setFocusStatusSlot} className="flex items-center pl-2 empty:hidden" />}
+            <Button ref={focusButton} type="button" variant="ghost" size={focused ? 'default' : 'icon'}
               aria-pressed={focused} aria-controls="workspace-chrome workspace-catalog-chrome"
-              aria-label={focused ? '集中表示を終了' : '集中表示'} title={focused ? '集中表示を終了' : '集中表示'}
+              aria-label={focused ? '集中表示を終了' : '集中表示'} title={focused ? '集中表示を終了（Esc）' : '集中表示（資料だけを広く表示）'}
               onPointerDown={() => { if (!focused && document.activeElement instanceof HTMLElement) focusOrigin.current = document.activeElement; }}
               onKeyDown={event => { if (!focused && (event.key === 'Enter' || event.key === ' ') && document.activeElement instanceof HTMLElement) focusOrigin.current = document.activeElement; }}
               onClick={() => {
                 if (!commands.setFocusMode(!focused)) { setFocusError(true); return; }
-                setFocusError(false);
+                setFocusError(false); setDeskAsked(false);
                 if (focused && document.activeElement === focusButton.current) {
                   const origin = focusOrigin.current;
                   queueMicrotask(() => { if (document.activeElement === focusButton.current && origin?.isConnected && origin.getClientRects().length && !origin.closest('[inert], [hidden]')) origin.focus(); });
                 }
               }}>
-              {focused ? <><Minimize2 className="size-4" /><span>集中表示を終了</span></> : <><Maximize2 className="size-4" /><span className="hidden lg:inline">集中表示</span></>}
+              {focused ? <><Minimize2 className="size-4" />終了</> : <Maximize2 className="size-[1.125rem]" />}
             </Button>
-            {focusError && <p role="alert" className="pointer-events-none absolute right-0 top-full z-50 w-max max-w-[min(90vw,32rem)] rounded border bg-background p-2 text-xs shadow-md">操作を完了または取り消してから集中表示を切り替えてください。</p>}
+            {focusError && <p role="alert" className={CHROME_ALERT}>操作を完了または取り消してから集中表示を切り替えてください。</p>}
           </div>
         </WorkspaceHeader>
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {!focused && <SummaryTabs binding={base} navigation={navigation} />}
-            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-              {binding ? <LibraryContentState key={binding.documentId} binding={binding} renderDocument={renderDocument} renderMarkdown={renderMarkdown} /> : <EmptyContent />}
-            </div>
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            {binding && <div inert={deskShown} className={deskShown ? 'invisible h-full' : 'h-full'}>
+              <WorkspaceHeaderSlotContext.Provider value={slots}>
+                <LibraryContentState key={binding.documentId} binding={binding} renderDocument={renderDocument} renderMarkdown={renderMarkdown} />
+              </WorkspaceHeaderSlotContext.Provider>
+            </div>}
+            {deskShown && <div className="absolute inset-0" onKeyDown={event => { if (event.key === 'Escape' && binding) { event.stopPropagation(); setDeskAsked(false); } }}>
+              <DeskHome binding={base} navigation={navigation} receiving={receiving} documentOpen={!!binding} showActions={sidebarHidden || narrow} onOpened={itemOpened}
+                onShowUnread={() => { void base.sessions.getLibrary().query.setQuery({ read: 'unread' }); setCatalogOpen(true); }} />
+            </div>}
           </div>
           <aside ref={panelRef} id="workspace-related-panel"
-            className={focused || !panelOpen ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,35%)]'} min-w-0 shrink-0`}
+            className={focused || !panelOpen ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,38%)]'} min-w-0 shrink-0`}
             hidden={focused || !panelOpen} inert={focused || !panelOpen}>
             <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow} onNoteShown={setNoteShown} />
           </aside>
@@ -338,13 +379,7 @@ function WorkspaceShell({
     {saveNotice}
   </WorkspaceRoot>;
 }
-function EmptyContent() {
-  useWorkspaceFocusGuard('reader', () => true);
-  return <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground">
-    <BookOpen className="size-10 opacity-30" />
-    <p role="status" className="text-sm">資料を選択してください。</p>
-  </div>;
-}
+const CHROME_ALERT = 'pointer-events-none absolute right-0 top-full z-50 mt-1 w-max max-w-[min(90vw,32rem)] rounded-lg bg-popover p-3 text-xs shadow-float';
 
 function LibraryContentState({ binding, renderDocument, renderMarkdown }: {
   binding: DocumentLibraryBinding;

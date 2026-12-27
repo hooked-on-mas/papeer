@@ -11,6 +11,7 @@ import type { OutputFilePort } from '../reader/output/ports.ts';
 import type { InkPreferenceStorage } from '../reader/ink/inkPreferencePersistence.ts';
 import type { WorkspaceSelectionPort } from '../workspace/WorkspaceSelectionSession.ts';
 import type { WorkspacePreferencePort } from '../workspace/WorkspaceSession.ts';
+import type { RecentItemsPort } from '../workspace/home/recentItems.ts';
 import type { LibraryQueryPreferencePort } from '../library/query/LibraryQuerySession.ts';
 import type { ReplicationState } from '../../runtime/edits/replication.ts';
 
@@ -96,7 +97,7 @@ export type LocalContextResult = { status: 'ready'; lease: HostLease } | { statu
 export type BootstrapDiscovery = { libraries: readonly { handle: LibraryHandle; title: string; status: 'available' | 'recovery-required' | 'frozen'; reason?: string }[];
  creations: readonly { requestId: string; title: string; outcome: InitializationOutcome }[]; canCreateLibrary: boolean };
 export type ScopeResources = { repository: ContentRepository; markdownDrafts: MarkdownDraftPort; markdownImages: MarkdownImagePort; appendDrafts: NoteAppendDraftPort;
- readerState: ReaderStatePort<SavedReaderPreference>; peerId: string; outputFile?: OutputFilePort; inkPreferences?: InkPreferenceStorage; workspacePreferences?: WorkspacePreferencePort; selectionPreferences?: WorkspaceSelectionPort; queryPreferences?: LibraryQueryPreferencePort;
+ readerState: ReaderStatePort<SavedReaderPreference>; peerId: string; outputFile?: OutputFilePort; inkPreferences?: InkPreferenceStorage; workspacePreferences?: WorkspacePreferencePort; selectionPreferences?: WorkspaceSelectionPort; recentItems?: RecentItemsPort; queryPreferences?: LibraryQueryPreferencePort;
  /** Host drains/revokes the old I/O gate, then atomically binds these resources to new proof. Signal cancels the pending handoff only; after resolution host loss and close own gate revocation. */
  reauthorize(proof: ActiveLibraryProof, signal: AbortSignal): Promise<void>; close(): Promise<void> };
 export interface OwnerInitializationFacade {

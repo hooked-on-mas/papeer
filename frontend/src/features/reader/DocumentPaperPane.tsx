@@ -44,11 +44,11 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
     onPageSwipe: view.editor.tool === 'select' ? view.swipe : undefined });
   useLayoutEffect(() => { if (ready) onMetrics?.({ fitWidth, fitPageWidth, drawnWidth, ratio }); },
     [ready, onMetrics, key, page?.backgroundRevision, fitWidth, fitPageWidth, drawnWidth, ratio]);
-  return <div ref={attachPane} className="document-paper-pane" data-canonical-input={view.inputBundle.kind} aria-label="用紙" {...pointerHandlers}
+  return <div ref={attachPane} className="document-paper-pane bg-reader-bg" data-canonical-input={view.inputBundle.kind} aria-label="用紙" {...pointerHandlers}
     style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, padding: PAPER_PADDING, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
     onPointerDownCapture={view.editor.activate} onFocusCapture={view.editor.activate}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
-    {page?.background.kind === 'paper' ? <div ref={surfaceRef} className="ink-page relative" data-paper-page={page.id}
+    {page?.background.kind === 'paper' ? <div ref={surfaceRef} className="ink-page relative shadow-paper" data-paper-page={page.id}
       style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto', flexShrink: 0 }}>
       <CanonicalPaperBackground page={page} />
       {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
@@ -89,10 +89,10 @@ export function ReferencePaperPane({ view }: { view: DocumentReferenceView }) {
         && request.current.generation === generation && pane.clientWidth === room.width && pane.clientHeight === room.height
         && (window.devicePixelRatio || 1) === dpr });
   }, [ready, fitWidth, fitPageWidth, drawnWidth, reportMeasurement, paneRef, zoom, room.width, room.height, generation, dpr]);
-  return <div ref={attach} className="document-paper-pane" data-canonical-input={view.inputBundle.kind} aria-label="参照用紙" tabIndex={0}
+  return <div ref={attach} className="document-paper-pane bg-reader-bg" data-canonical-input={view.inputBundle.kind} aria-label="参照用紙" tabIndex={0}
     {...handlers} style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, padding: PAPER_PADDING, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
-    <div ref={surfaceRef} className="ink-page relative" data-paper-page={page.id} style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto' }}>
+    <div ref={surfaceRef} className="ink-page relative shadow-paper" data-paper-page={page.id} style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto' }}>
       <CanonicalPaperBackground page={page} /><CanonicalPageAnnotations page={page} includeInk />
     </div>
   </div>;

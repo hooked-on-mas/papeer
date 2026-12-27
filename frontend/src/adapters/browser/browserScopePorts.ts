@@ -3,12 +3,16 @@ import type { EditScope, ResourceInspectionPort, ContentRepository } from '../..
 import { createPlanEvidence, fingerprintPlanInput } from '../../runtime/edits/repositoryExecution.ts';
 import { createPlannedRepositoryDraft, type RepositoryOperationHost } from '../../runtime/edits/repositoryFacadeDraft.ts';
 import { IndexedDbPlan } from './indexedDbPlan.ts';
+import { readMissingResources } from './repository/missingResources.ts';
+import { scopeArrivals, withArrivals } from './scopeArrivals.ts';
 import { LocalHostAuthority, createLocalHostGate } from './localHostAuthority.ts';
 import type { MarkdownDraftPort } from '../../features/notes/markdown/MarkdownDraftPort.ts';
 import type { NoteAppendDraftPort } from '../../features/notes/append/NoteAppendDraftPort.ts';
 import type { ReaderStatePort, SavedReaderPreference } from '../../features/reader/ReaderSession.ts';
 import type { InkPreferenceStorage } from '../../features/reader/ink/inkPreferencePersistence.ts';
 import { BrowserWorkspaceSelection } from './workspaceSelection.ts';
+import { BrowserRecentItems } from './recentItems.ts';
+import type { RecentItemsPort } from '../../features/workspace/home/recentItems.ts';
 import { BrowserWorkspacePreferences } from './workspacePreferences.ts';
 import type { WorkspacePreferencePort } from '../../features/workspace/WorkspaceSession.ts';
 import { BrowserLibraryQueryPreferences } from './libraryQueryPreferences.ts';
@@ -27,7 +31,13 @@ export function createBrowserScopePorts(authority: LocalHostAuthority, lease: Ho
   createEvidence: (operation, fixed) => createPlanEvidence(fingerprintPlanInput(operation, fixed)),
   run: (_operation, evidence, action) => gate.run(undefined, operation => authority.withOperationDatabase(operation, () => action(new IndexedDbPlan(authority, operation, scope, evidence.bind(operation))))),
  };
- const repository: ContentRepository = createPlannedRepositoryDraft(scope, host, inspection);
+ const stored: ContentRepository = createPlannedRepositoryDraft(scope, host, inspection);
+ let repository = stored;
+ if (authority.storageKind(proof) === 'google-drive') {
+  const arrivals = scopeArrivals(authority, scope); repository = withArrivals(stored, arrivals);
+  // What the last visit left unreceived. Until this is known, a file counts as here and reading it tells.
+  void gate.run(undefined, operation => readMissingResources(authority, operation, scope)).then(list => arrivals.setMissing(list), () => undefined);
+ }
  const sync = <T>(action: () => T): T => gate.runSync(operation => {
   const admitted = authority.captureRecord(operation).tuple; if(!admitted)throw new Error('host-admission-invalid'); assertScope(admitted.scope); return action();
  });
@@ -40,7 +50,9 @@ export function createBrowserScopePorts(authority: LocalHostAuthority, lease: Ho
  const workspacePreferences: WorkspacePreferencePort = { scope, read: () => sync(() => rawWorkspace.read()), write: value => sync(() => rawWorkspace.write(value)) };
  const rawSelection = new BrowserWorkspaceSelection(scope);
  const selectionPreferences = { scope, read: () => sync(() => rawSelection.read()), write: (value: Parameters<typeof rawSelection.write>[0]) => sync(() => rawSelection.write(value)) };
+ const rawRecent = new BrowserRecentItems(scope);
+ const recentItems: RecentItemsPort = { scope, read: () => sync(() => rawRecent.read()), write: ids => sync(() => rawRecent.write(ids)) };
  const rawQuery = new BrowserLibraryQueryPreferences(scope);
  const queryPreferences: LibraryQueryPreferencePort = { scope, read: () => sync(() => rawQuery.read()), write: value => sync(() => rawQuery.write(value)) };
- return Object.freeze({ scope, repository, images: repository, markdown, annotation, preferences, inkPreferences, workspacePreferences, selectionPreferences, queryPreferences, gate });
+ return Object.freeze({ scope, repository, images: repository, markdown, annotation, preferences, inkPreferences, workspacePreferences, selectionPreferences, recentItems, queryPreferences, gate });
 }
