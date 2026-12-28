@@ -66,6 +66,12 @@ def order_page(blocks, width, height):
     for b in blocks:
         x0,y0,x1,y1 = b['bbox']
         edge_text = b.get('kind', 'text') == 'text' and len(b['text']) < 220
+        # Submission lines often sit above the page-number margin and use
+        # almost body-sized type. Never join them to the next page's prose.
+        if (edge_text and y0 > height * .82 and x1 - x0 > width * .6
+                and re.match(r'^(?:preprint\s+)?(?:submitted|accepted)\s+(?:to|by|for)\b', b['text'], re.I)):
+            b['reading_margin'] = True
+            b['preserve_source'] = True
         if (b.get('running_header') or (edge_text and (
                 ((y1 < height*.055 or y0 > height*.95) and b['font_size'] < body*.9)
                 or (y0 > height*.92 and x1-x0 > width*.6)
@@ -166,6 +172,13 @@ def continuation_groups(document):
             end=a['text'].rstrip();start=b['text'].lstrip()
             # A terminal period/colon, heading, or list starts a new unit.
             if re.search(r'[.!?:;][\s\)\]”\"\']*$',end): reason='sentence_end'
+            # A small note directly below a float is a separate unit even
+            # when it starts with a lower-case note marker at mid-page.
+            elif (b['page'] in floats and b['font_size'] < a['font_size'] * .9
+                  and any(f['page'] == b['page'] and f.get('kind') in ('figure', 'table')
+                          and -2 <= b['bbox'][1] - f['bbox'][3] < b['font_size']
+                          and min(b['bbox'][2], f['bbox'][2]) > max(b['bbox'][0], f['bbox'][0])
+                          for f in document['blocks'])): reason='float_note'
             elif (not re.match(r'(?:[a-z(\[∈∀∃]|[A-Z](?:\s|[.,)\]]))',start)
                   and not (_FLOAT_REFERENCE.match(start) and re.search(r'\b(?:in|of|see|from|by|as shown in)$',end,re.I))):
                 reason='uncertain_start'
@@ -189,6 +202,8 @@ def translation_blocks(document):
     tails={k for g in groups.values() for k in g['blocks'][1:]}
     result=[]
     for b in document['blocks']:
+        if not b.get('needs_ocr') and not b.get('preserve_source') and b['id'] not in tails and b['id'] not in groups:
+            result.extend(b.get('math_labels', ()))
         if b.get('kind') == 'table' and not b.get('needs_ocr'):
             result.extend(b.get('text_cells', ()))
         if b['id'] in tails: continue

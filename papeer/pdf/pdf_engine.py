@@ -17,6 +17,8 @@ from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
+from papeer.layout.math_prose import collect_math_labels
+from papeer.pdf.pdf_math_labels import draw_math_labels
 from papeer.layout.table_layout import separate_tables, table_regions, trim_table_caption_overlap
 from papeer.layout.table_cells import collect_table_cells, draw_table_cells
 from papeer.pdf.pdf_navigation import restore_navigation
@@ -30,8 +32,8 @@ from papeer.layout.reading_flow import (order_page, continuation_groups, footnot
 from papeer.pdf.pdf_ocr import OcrPage, document_language, ocr_image, ocr_page_blocks, render_page
 from papeer.translation.translation_context import paper_title, request_text
 from papeer.pdf.pdf_typography import (FONT_CSS, LIGHT_TEXT_COLOR, TEXT_COLOR, TIGHT_LEADING, TextStyle, body_font_size,
-                                       character_budget, first_line_indented, font_subsets, is_numbered_math_list,
-                                       caption_lines, merge_wrapped_headings, preserve_imprint,
+                                       character_budget, equation_column, first_line_indented, font_subsets, is_numbered_math_list,
+                                       balanced_heading, caption_lines, merge_wrapped_headings, preserve_imprint,
                                        readable_size, reading_space, running_headers, searchable_text, text_html,
                                        text_style)
 
@@ -261,6 +263,7 @@ def _text_pages(document: fitz.Document) -> tuple[list[list[dict]], list[dict], 
         # A garbled or scanned page (or paragraph) keeps its original and is listed for review.
         if needed := ocr_check(page, page_items, page_blocks):
             needing.append((number, needed))
+        collect_math_labels(page_items, page_blocks)
         page_lists.append(page_blocks)
         pages.append({"number": number + 1, "text": "\n\n".join(b["text"] for b in page_blocks),
                       "width": page.cropbox.width, "height": page.cropbox.height,
@@ -338,6 +341,10 @@ def translation_units(document: dict, limit: int | None = None) -> list[dict]:
             end = _unit_end(text, start, limit)
             units.append({"id": f"{block['id']}_{index}", "block": block["id"],
                           "page": block["page"], "text": text[start:end],
+                          **({"math_label": {"expression": block["expression"],
+                                              "max_chars": max(1, round(fitz.Rect(block["bbox"]).width /
+                                                                        block["font_size"]))}}
+                             if block.get("kind") == "math_label" else {}),
                           **({k: block[k] for k in ("flow_pages", "flow_blocks")} if "flow_pages" in block else {})})
             start, index = end, index + 1
     return units
@@ -479,7 +486,7 @@ def _fit(placement: fitz.Rect, markup: str, archive: fitz.Archive, bounds: fitz.
         return candidate.insert_htmlbox(placement, markup, archive=archive, css=FONT_CSS, scale_low=0)
 
 
-def _fit_story_canvas(placement, markup, archive, bounds, *, reclaim_space=False):
+def _fit_story_canvas(placement, markup, archive, bounds, *, reclaim_space=False, target_scale=None):
     """Fit and draw directly on a page, preserving ink below Story's last row.
 
     insert_htmlbox clips its intermediate page at the reported text height;
@@ -513,12 +520,15 @@ def _fit_story_canvas(placement, markup, archive, bounds, *, reclaim_space=False
         writer.end_page(); writer.close()
         return more, stream.getvalue()
 
-    if reclaim_space and scale < .92:
+    if reclaim_space and (scale < .92 or target_scale is not None):
         # Tall images reserve extra leading above the first baseline. Reflow
         # at a larger size on a taller canvas, then translate (never clip)
         # the whole paragraph if its painted contents fit the original box.
-        for candidate in (1., .95, .91, .87, .83, .79, .75, .71):
-            if candidate <= scale + .01:
+        candidates = (1., .95, .91, .87, .83, .79, .75, .71)
+        if target_scale is not None:
+            candidates = sorted({*candidates, min(1., target_scale)}, reverse=True)
+        for candidate in candidates:
+            if candidate <= scale:
                 break
             box = (rect + (0, 0, 0, 24)) * (1 / candidate)
             matrix = fitz.Matrix(candidate, candidate)
@@ -528,13 +538,18 @@ def _fit_story_canvas(placement, markup, archive, bounds, *, reclaim_space=False
             with fitz.open(stream=sample, filetype="pdf") as drawn:
                 ink = fitz.Rect()
                 for kind, area in drawn[0].get_bboxlog():
-                    if kind in {"fill-text", "fill-image"}:
+                    if kind == "fill-text" and target_scale is not None:
+                        # MuPDF adds a 1pt border on every side of text in
+                        # bboxlog. Keep a fraction of it, and the full images.
+                        ink |= fitz.Rect(area) + (.9, .9, -.9, -.9)
+                    elif kind in {"fill-text", "fill-image"}:
                         ink |= fitz.Rect(area)
-            if (ink.is_empty or ink.height + 1 > placement.height
+            pad = .15 if target_scale is not None else .5
+            if (ink.is_empty or ink.height + 2 * pad > placement.height
                     or ink.width > placement.width or ink.y1 >= bounds.height):
                 continue
             x = min(max(0, -ink.x0), placement.width - ink.x1)
-            y = min(max(0, .5 - ink.y0), placement.height - ink.y1 - .5)
+            y = min(max(0, pad - ink.y0), placement.height - ink.y1 - pad)
             shift = fitz.Matrix(1, 0, 0, 1, placement.x0 + x, placement.y0 + y)
             more, data = draw(matrix * shift, box=box)
             if not more:
@@ -706,17 +721,25 @@ def _separate_equation_numbers(blocks: list[dict], translations: dict[str, str])
             # Appendix tags like (A.1) can be mistaken for translatable
             # prose solely because the section identifier is a letter.
             block = dict(block, kind="formula")
-        elif len(regions) > 1 and translations.get(key, "").startswith(label + "\n"):
+        elif len(regions) > 1:
+            translated_tag, _, translated_body = translations.get(key, "").partition("\n")
+            if (not translated_body.strip()
+                    or translated_tag.strip().translate(str.maketrans("（）", "()")) != label.strip()):
+                result.append(block)
+                continue
             tag = fitz.Rect(regions[0])
             rest = fitz.Rect(regions[1])
             for region in regions[2:]:
                 rest |= fitz.Rect(region)
-            if (tag.x0 > rest.x0 + rest.width / 2 and abs(tag.x1 - rest.x1) < block["font_size"]
-                    and tag.y1 <= rest.y0 + 1):
+            # A one-word lead-in below the tag may end well before the
+            # column edge. Require a clear horizontal gap in that case.
+            size = block["font_size"]
+            at_right = abs(tag.x1 - rest.x1) < size or tag.x0 - rest.x1 > 4 * size
+            if tag.x0 > rest.x0 + rest.width / 2 and at_right and tag.y1 <= rest.y0 + 1:
                 result.append(dict(id=key + "_tag", page=block["page"], kind="formula", text=label,
                                    bbox=list(tag), regions=regions[:1], font_size=block["font_size"], formulas=[]))
-                block = dict(block, text=body, regions=regions[1:], bbox=list(rest))
-                translations[key] = translations[key][len(label) + 1:]
+                block = dict(block, text=body, regions=regions[1:], bbox=list(rest), equation_right=tag.x1)
+                translations[key] = translated_body
         result.append(block)
     return result
 
@@ -743,6 +766,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
     tight_leading_blocks = []
     note_blocks = []
     preserved_label_blocks = []
+    skipped_math_labels = []
     # The cached translation blocks each laid-out block takes its text from (a warning's
     # "source_blocks": the paragraphs to shorten). A flow member shows part of its first block.
     sources = {member: [group["blocks"][0]] for group in document.get("continuations", [])
@@ -796,11 +820,42 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
     roles = {b["id"]: text_style(b, page_body[b["page"]], page_heights[b["page"]]).role
              for b in document["blocks"]}
     protected = [b for b in document["blocks"] if b.get("kind") in {"formula", "table", "reference", "figure", "algorithm"}]
+    # A narrow author column can contain a separate block for every
+    # line of an address. Group only contiguous rows up to the email.
+    contact_edges = [b["bbox"][2] for b in document["blocks"]
+                     if b["page"] == 1 and b.get("kind") == "text"
+                     and b["bbox"][1] < page_heights[1] * .4
+                     and "@" in b["text"]
+                     and b["bbox"][2] - b["bbox"][0] < document["pages"][0].get("width", 0) * .3]
+    def same_contact(a, b):
+        return (a["page"] == 1 and 0 <= b["bbox"][1] - a["bbox"][3] < 3
+                and b["bbox"][3] < page_heights[1] * .4 and "@" not in a["text"]
+                and not (a.get("formulas") or b.get("formulas"))
+                and any(max(abs(a["bbox"][2] - edge), abs(b["bbox"][2] - edge)) < 2
+                        for edge in contact_edges))
+
     def adjacent_body(a, b):
         gap = b["bbox"][1] - a["bbox"][3]
+        # The submission and correspondence notes can span different
+        # widths below two columns. Keep their paragraph breaks, but let
+        # both notes use the available height under the footnote rule.
+        if (a["page"] == 1 and 0 <= gap < 3 and a["bbox"][1] > page_heights[1] * .72
+                and abs(a["bbox"][0] - b["bbox"][0]) < 2 and abs(a["font_size"] - b["font_size"]) < .5
+                and "@" in b["text"] and all(re.match(r"\s*[*∗⋆†‡]", n["text"]) for n in (a, b))):
+            area = fitz.Rect(a["bbox"]) | fitz.Rect(b["bbox"])
+            return not any(n["page"] == 1 and n["id"] not in {a["id"], b["id"]}
+                           and area.intersects(fitz.Rect(n["bbox"])) for n in document["blocks"])
+        # Short affiliation notes can require an extra line for an address.
+        # Share the available height, keeping each note on its own line.
+        address_notes = (a.get("reading_margin") and b.get("reading_margin")
+                         and abs(a["font_size"] - b["font_size"]) < .5
+                         and "@" in (a["text"] + b["text"])
+                         and a["bbox"][1] > page_heights[a["page"]] * .72
+                         and abs(a["bbox"][0] - b["bbox"][0]) < 2
+                         and abs(a["bbox"][2] - b["bbox"][2]) < 2)
         if (not -1 <= gap <= 4
                 or roles[a["id"]] not in {"body", "runin"} or roles[b["id"]] not in {"body", "runin"}
-                or a.get("reading_margin") or b.get("reading_margin")):
+                or (a.get("reading_margin") or b.get("reading_margin")) and not address_notes):
             return False
         # A tall inline expression can split off the indented first line or
         # the short last line. Don't fit those fragments as tiny paragraphs.
@@ -837,11 +892,14 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                        and b["id"] in translations and block["id"] in translations
                        and ((abs(b["bbox"][0] - box.x0) < 8
                              and min(b["bbox"][3], box.y1) > max(b["bbox"][1], box.y0))
-                            or adjacent_body(b, block) or same_wrapped_paragraph(b, block))), None)
+                            or adjacent_body(b, block) or same_wrapped_paragraph(b, block)
+                            or same_contact(b, block))), None)
         if target is None:
             merged.append(dict(block))
         else:
-            paragraph = (first_line_indented(block) or bool(re.match(r"^\d+[.)]\s+", block["text"]))
+            if same_contact(target, block):
+                target["contact_column"] = True
+            paragraph = (block.get("reading_margin") or first_line_indented(block) or bool(re.match(r"^\d+[.)]\s+", block["text"]))
                          or bool(re.match(
                 r"^(?:Remark|Assumption|Theorem|Lemma|Proposition|Corollary|Definition)\b", block["text"]))
                          or bool(re.search(r"[.!?]\s*$", target["text"])))
@@ -977,7 +1035,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                     preserved_label_blocks.append(block["id"])
                     continue
                 if (re.fullmatch(r"[A-Za-z]{1,4}", block["text"].strip())
-                        and block["text"].strip() not in {"Let", "let"}
+                        and block["text"].strip() not in {"Let", "let", "Then"}
                         and rect.width < block["font_size"] * 2
                         and rect.height < block["font_size"] * 3
                         and not _wrapped_word_tail(block, page_blocks)):
@@ -995,8 +1053,14 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 light = _light_text(fill)
                 color = LIGHT_TEXT_COLOR if light else TEXT_COLOR
                 # Light text is readable only on the painted box, not on the paper around it.
-                space = rect if light else reading_space(block, style, page_blocks, bounds, obstacles)
-                placement = _space_without_formulas(space, display_rects)
+                # An inset photo is already protected during both redaction
+                # and Story layout. Keep the full width below the photograph.
+                wrapped = [image for image in raster_images if style.role == "body"
+                           and rect.contains(image) and rect.width - image.width > 40
+                           and rect.y1 - image.y1 > style.size and abs(rect.y0 - image.y0) < style.size
+                           and any(b.get("kind") == "figure" and fitz.Rect(b["bbox"]) == image for b in page_blocks)]
+                space = rect if light else reading_space(block, style, page_blocks, bounds, obstacles, wrapped=wrapped)
+                placement = _space_without_formulas(space, [r for r in display_rects if r not in wrapped])
                 end_mark = trailing_bitmap_mark(block, bitmaps)
                 if end_mark is not None and end_mark.x0 > placement.x0 + 5:
                     placement.x1 = min(placement.x1, end_mark.x0 - 1)
@@ -1037,6 +1101,21 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 markup = text_html(text, style, images, first_indent=first_indent, color=color, story_canvas=True)
                 remaining, scale = _fit(placement, markup, archive, bounds)
                 role, regular_scale = style.role, scale
+                if (role == "body" and formulas and not light and end_mark is None
+                        and (rect.height < 1.6 * style.size or is_numbered_math_list(block))
+                        and style.size * scale < readable_size(style)):
+                    wider = equation_column(block, page_blocks, placement, obstacles) & bounds
+                    if wider.width > placement.width:
+                        spare, factor = _fit(wider, markup, archive, bounds)
+                        if spare >= 0 and factor >= scale:
+                            placement, remaining, scale = wider, spare, factor
+                if role in {"title", "section", "subsection"} and not images and scale > 0:
+                    lines = balanced_heading(text, (placement.width - 2) / (style.size * scale))
+                    if lines != text:
+                        alternative = text_html(lines, style, images, color=color, story_canvas=True)
+                        spare, factor = _fit(placement, alternative, archive, bounds)
+                        if spare >= 0 and factor >= scale:
+                            markup, remaining, scale = alternative, spare, factor
                 if role == "caption" and (lines := caption_lines(text)) != text:
                     panels = text_html(lines, style, images, color=color, story_canvas=True)
                     spare, factor = _fit(placement, panels, archive, bounds)
@@ -1051,7 +1130,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                         style, markup, remaining, scale = tight, tight_markup, tight_remaining, tight_scale
                         tight_leading_blocks.append(block["id"])
                 # Tight, short lead-ins around equations (and short notes) should keep readable
-                # glyphs before sacrificing font size. Never compact paragraphs. The box height
+                # glyphs before sacrificing font size. The box height
                 # is measured in body lines, also for the smaller type of notes.
                 if (regular_scale < .85 and role in {"body", "note", "caption"}
                         and (placement.height < max(style.size, body_size) * 3 or is_numbered_math_list(block))
@@ -1076,6 +1155,14 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 if wrapped_images:
                     remaining, scale, flow_pdf = _fit_around_images(
                         placement, markup, archive, bounds, wrapped_images)
+                    if (wrapped and not formulas and style.size * scale < readable_size(style)
+                            and style.leading > 1.15):
+                        dense = replace(style, leading=1.1)
+                        alternative = text_html(text, dense, images, first_indent=first_indent, color=color)
+                        spare, factor, canvas = _fit_around_images(placement, alternative, archive, bounds, wrapped_images)
+                        if spare >= 0 and factor > scale:
+                            style, remaining, scale, flow_pdf = dense, spare, factor, canvas
+                            compact_blocks.append(block["id"])
                     if remaining < 0:
                         raise RuntimeError("図版を避けて訳文を配置できませんでした。")
                 if block.get("running_header") and scale < .60:
@@ -1083,8 +1170,31 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                     # when the translation would be just a few points high.
                     preserved_margin_blocks.append(block["id"])
                     continue
-                scaled_blocks += int(scale < 0.60)
                 minimum = readable_size(TextStyle(role, style.size, style.leading))
+                # Mathematical struts and paragraph margins can cost a whole
+                # line in a narrow column. Measure the drawn ink before
+                # accepting a smaller type size for the same text.
+                if (style.size * scale < minimum and role in {"body", "note", "runin"}
+                        and not wrapped_images and not light
+                        and (formulas or re.search(r"[ぁ-んァ-ヶ一-龯]", text))):
+                    room = reading_space(block, replace(style, role=role), page_blocks, bounds, obstacles, tight=True)
+                    room.x0, room.x1 = placement.x0, placement.x1
+                    room = _space_without_formulas(room, display_rects)
+                    if not room.contains(placement) or any(room.intersects(im) for im in raster_images):
+                        room = placement
+                    for leading in (1.15, 1.10):
+                        dense = TextStyle("compact", style.size, leading)
+                        candidate = text_html(text, dense, images, color=color, story_canvas=True)
+                        spare, factor, canvas = _fit_story_canvas(
+                            room, candidate, archive, bounds, reclaim_space=True, target_scale=(minimum + .03) / style.size)
+                        if spare >= 0 and canvas and factor > scale:
+                            placement = room
+                            style, markup, scale, flow_pdf = dense, candidate, factor, canvas
+                            if block["id"] not in compact_blocks:
+                                compact_blocks.append(block["id"])
+                            if style.size * scale >= minimum:
+                                break
+                scaled_blocks += int(scale < 0.60)
                 if style.size * scale < minimum:
                     # With a rough length that would fit at the smallest readable size, so that a
                     # shorter translation can be requested (translation review, AI 修正案);
@@ -1142,6 +1252,12 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                     else:
                         page.draw_rect(rect, color=None, fill=background.color(rect), overlay=True)
                         page.show_pdf_page(rect, original, number, clip=rect)
+            # A page of displays alone can also have translatable prose.
+            if math_font:
+                skipped_math_labels.extend(draw_math_labels(
+                    page, page_blocks, translations, math_font, painted_rects, obstacles,
+                    restored_from=original[number] if restore_rects else None, background=background.color))
+            if planned:
                 # Image boxes on the page so far (each listing costs a text page); only markup
                 # with formulas adds images.
                 images_before: set[tuple] | None = None
@@ -1179,6 +1295,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 "tight_leading_blocks": tight_leading_blocks,
                 "note_blocks": note_blocks,
                 "preserved_label_blocks": preserved_label_blocks,
+                "skipped_math_labels": skipped_math_labels,
                 "preserved_reference_blocks": [b["id"] for b in document["blocks"]
                                                if b.get("kind") == "reference" and b["page"] in selected],
                 "preserved_algorithm_blocks": sum(b.get("kind") == "algorithm" and b["page"] in selected for b in document["blocks"]),

@@ -9,6 +9,19 @@ from papeer.pdf.pdf_math_crops import (attach_inline_scripts, formula_crop, page
 
 
 class MathCropTests(unittest.TestCase):
+    def test_detached_radical_is_cropped_and_cleared_only_beside_its_operand(self):
+        operand = dict(text="x", bbox=[100, 91, 106, 99], baseline=99)
+        prose = dict(id="a", page=1, kind="text", font_size=10, bbox=[20, 90, 180, 100],
+                     text="The quantity is x.", formulas=[operand], regions=[[20, 90, 180, 100]])
+        hook = dict(id="b", page=1, kind="formula", font_size=10, bbox=[92, 89, 100, 100], text="√")
+        for sign in (hook, dict(hook, text="p ﬃﬃﬃ", bbox=[92, 89, 106, 100])):
+            merged, = attach_inline_scripts([prose, sign])
+            self.assertEqual(merged["formulas"][0]["bbox"], [92, 89, 106, 100])
+            self.assertIn(sign["bbox"], merged["regions"])
+            self.assertIn(sign["bbox"], merged["formulas"][0]["extra_ink"])
+        for other in (dict(hook, text="p"), dict(hook, bbox=[92, 77, 100, 88]), dict(hook, page=2)):
+            self.assertEqual(attach_inline_scripts([prose, other]), [prose, other])
+
     def test_inline_equality_receives_its_detached_numerator_and_denominator(self):
         formula = dict(token="[[PD_MATH_p1b1_0]]", text="𝐿=", bbox=[210, 94, 228, 100], baseline=100)
         block = dict(id="p1b1", page=1, kind="text", font_size=10, bbox=[30, 90, 228, 102],

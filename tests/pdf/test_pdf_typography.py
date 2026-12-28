@@ -6,12 +6,88 @@ import pymupdf as fitz
 
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf, translation_units
 from papeer.pdf.pdf_typography import (
-    FONT_DIRECTORY, TextStyle, first_line_indented, heading_space, is_numbered_math_list,
-    caption_lines, merge_wrapped_headings, preserve_imprint, reading_space, running_headers, text_style, text_html,
+    FONT_DIRECTORY, TextStyle, equation_column, first_line_indented, heading_space, is_numbered_math_list,
+    balanced_heading, caption_lines, merge_wrapped_headings, preserve_imprint, reading_space, running_headers, text_style, text_html,
 )
 
 
 class TypographyTests(unittest.TestCase):
+    def test_title_footnote_does_not_turn_the_masthead_into_body_text(self):
+        header = dict(id="j", page=1, kind="text", text="Journal homepage: example.org",
+                      bbox=[40, 30, 255, 39], font_size=8)
+        title = dict(header, id="t", text="A study of ﬂows ⋆", bbox=[40, 94, 285, 115], font_size=15)
+        preserve_imprint(dict(blocks=[header, title], pages=[dict(height=700)], title="A study of flows"))
+        self.assertTrue(header.get("preserve_source"))
+        self.assertFalse(title.get("preserve_source"))
+
+    def test_connective_between_displays_uses_the_printed_column_center(self):
+        lead = dict(id="a", kind="text", bbox=[180, 145, 220, 155], text="implies that", font_size=10)
+        prose = dict(lead, id="b", bbox=[50, 80, 350, 110], text="Some longer prose. " * 4)
+        equation = dict(lead, id="f", kind="formula", text="x = 2", bbox=[100, 125, 310, 143])
+        space = reading_space(lead, TextStyle("body", 10, 1.4), [prose, lead, equation],
+                              fitz.Rect(0, 0, 510, 700), [fitz.Rect(230, 146, 260, 153)])
+        self.assertEqual((space.x0, space.x1), (173, 227))
+        self.assertGreater(space.y0, equation["bbox"][3])
+
+    def test_centered_expression_can_use_the_column_but_not_a_neighboring_symbol(self):
+        expr = dict(id="eq", kind="text", bbox=[95, 140, 305, 151], font_size=10,
+                    text="a = b for any real x", formulas=[dict(text="a = b")])
+        prose = dict(id="p", kind="text", bbox=[50, 60, 350, 131], text="A long sentence. " * 6)
+        tag = dict(id="num", kind="formula", bbox=[324, 139, 350, 150])
+        rect = fitz.Rect(expr["bbox"])
+        wider = equation_column(expr, [expr, prose, tag], rect, [fitz.Rect(60, 139, 80, 155)])
+        self.assertEqual(wider, fitz.Rect(83, 140, 321, 151))
+        prose["bbox"][2] = 500
+        self.assertEqual(equation_column(expr, [expr, prose], rect, []), rect)
+
+    def test_wrapped_roman_conditions_can_use_compact_leading(self):
+        listing = dict(text="(ii) The function is\nfinite.\n(iii) The range is bounded.", formulas=[dict(text="f")])
+        self.assertTrue(is_numbered_math_list(listing))
+        self.assertFalse(is_numbered_math_list(dict(listing, text=listing["text"].replace("(iii)", "(v)"))))
+
+    def test_centered_appendix_breaks_at_label_inside_column(self):
+        title = dict(id="h", text="APPENDIX D\nNUMERICAL RESULTS", bbox=[110, 80, 190, 102], font_size=8)
+        body = dict(id="p", text="Paragraph " * 10, bbox=[40, 110, 260, 185], font_size=10)
+        style = text_style(title, 10, 700)
+        bounds = fitz.Rect(0, 0, 600, 700)
+        space = heading_space(title, style, [title, body], bounds)
+        self.assertAlmostEqual(space.x0 + space.x1, 300, places=4)
+        self.assertEqual(balanced_heading("付録D　シミュレーション", 8.5), "付録D\nシミュレーション")
+        obstacle = dict(body, id="eq", kind="formula", bbox=[80, 85, 105, 95])
+        limited = heading_space(title, style, [title, body, obstacle], bounds)
+        self.assertGreaterEqual(limited.x0, 108)
+        self.assertLess(limited.width, space.width)
+
+    def test_indented_numeric_bound_can_use_column_until_next_obstacle(self):
+        expr = dict(id="a", page=2, kind="text", font_size=10, bbox=[140, 120, 235, 130],
+                    text="absolute deviation ≤ 2", translation_text="absolute deviation [[PD_MATH_a_0]] 2",
+                    formulas=[dict(text="≤")])
+        para = dict(id="b", page=2, kind="text", font_size=10, bbox=[30, 40, 270, 95], text="long " * 20)
+        space = reading_space(expr, TextStyle("body", 10, 1.4), [para, expr],
+                              fitz.Rect(0, 0, 600, 800), [fitz.Rect(260, 120, 275, 130)])
+        self.assertEqual(space.x1, 257)
+
+    def test_japanese_heading_break_preserves_terms_and_existing_breaks(self):
+        wrapped = dict(page=2, font_size=10, bbox=[35, 220, 278, 243],
+                       text="2.3 Comparison of estimates with\nPrior Results")
+        self.assertEqual(text_style(wrapped, 10, 790).role, "subsection")
+        heading = "観測誤差を考慮した制御方法（MPC）"
+        lines = balanced_heading(heading, 14).splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual("".join(lines), heading)
+        self.assertIn("（MPC）", lines[1])
+        for text in ("概要", "第1章\n補足", "係数の[[PD_MATH_p1b1_0]]について"):
+            self.assertEqual(balanced_heading(text, 10), text)
+
+    def test_publisher_marks_in_margins_are_not_translated_as_body(self):
+        info = dict(page=1, kind="text", font_size=7, bbox=[40, 36, 550, 51],
+                    text="Vol. 4, No. 1 © 2021 Example Press")
+        margin = dict(info, bbox=[0, 100, 10, 700], text="Downloaded copy. Redistribution subject to terms.")
+        body = dict(info, bbox=[40, 120, 550, 200], text="This paragraph discusses copyright.")
+        preserve_imprint(dict(pages=[dict(height=800)], blocks=[info, margin, body]))
+        self.assertTrue(info['preserve_source'] and margin['preserve_source'])
+        self.assertNotIn('preserve_source', body)
+
     def test_publisher_and_linked_authors_are_left_in_place(self):
         def line(index, y, size, text):
             return dict(id=f"p1b{index}", page=1, kind="text", bbox=[32,y,510,y+size], font_size=size, text=text)

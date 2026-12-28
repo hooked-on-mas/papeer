@@ -129,9 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
     def dry_run(child: argparse.ArgumentParser) -> None:
         child.add_argument("--dry-run", action="store_true", help="何も変えずに、対象だけを表示します")
 
-    def ai_options(child: argparse.ArgumentParser) -> None:
+    def model_options(child: argparse.ArgumentParser) -> None:
         child.add_argument("--model", metavar="M", help="この回だけ使うモデル")
         child.add_argument("--effort", metavar="E", help="この回だけ使う推論の強さ")
+
+    def ai_options(child: argparse.ArgumentParser) -> None:
+        model_options(child)
         child.add_argument("--no-wait", action="store_true",
                            help="ジョブ ID を返してすぐ終わります（job wait の後に同じコマンドを実行すると反映します）")
 
@@ -195,6 +198,11 @@ def build_parser() -> argparse.ArgumentParser:
     child.add_argument("--folder", metavar="F", help="追加先のフォルダー（なければ作ります）")
     child.add_argument("--title", metavar="T", help="題名（追加する PDF が 1 件のとき）")
     child.add_argument("-r", "--recursive", action="store_true", help="フォルダーの中の PDF をすべて追加します")
+
+    child = command(sub, "translate-file", commands.cmd_translate_file, "原文 PDF を翻訳して別ファイルに保存します（ライブラリの登録は変更しません）")
+    child.add_argument("source", type=Path, metavar="PDF", help="原文 PDF のパス")
+    child.add_argument("-o", "--output", type=Path, required=True, metavar="PDF", help="新しい訳文 PDF の保存先")
+    model_options(child)
 
     child = command(sub, "translate", commands.cmd_translate, "PDF を翻訳してライブラリに反映します", writes=True)
     item(child)

@@ -52,6 +52,8 @@ BUILTIN_PROMPT_REVISION = 1
 # still holding one counts as that revision (like LEGACY_PROMPT_SHA256). Add the old text's
 # hash here whenever the built-in text changes.
 EARLIER_BUILTIN_PROMPTS = {
+    # Before equation text gained its own units. Ordinary units are unchanged.
+    "afa7c149d804a16dd426114e8ae2d62cabe2e5243ecb359d70ffab8e7e50d7d5": 1,
     # Prior to guidance for table labels, headings and split sentences. Reuse
     # translations of unaffected units. New cells and changed flows key separately.
     "ea04585bcdd8f02849281c4f13f593dc69cc8b0ac36a5c516cf4e6aea118a34b": 1,
@@ -234,7 +236,7 @@ def shared_translations(units: list[dict], pending: list[dict], done: dict[str, 
     own ids like any translation, so the cache keeps its format and page_fingerprint its input.
     """
     def shared(unit):
-        return unit["id"] in marginal or standalone_source(unit["text"])
+        return "math_label" not in unit and (unit["id"] in marginal or standalone_source(unit["text"]))
 
     translated: dict[str, str] = {}
     for unit in units:

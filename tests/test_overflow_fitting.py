@@ -6,6 +6,7 @@ import pymupdf as fitz
 import pytest
 
 from papeer.layout.reading_flow import footnote_ids, order_page, source_body_size
+from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_engine import build_translated_pdf
 from papeer.pdf.pdf_typography import TIGHT_LEADING, TextStyle, character_budget, readable_size, text_style
 
@@ -56,6 +57,130 @@ def test_leading_is_tightened_before_the_type_shrinks(tmp_path):
     assert {round(size, 2) for _, size in spans} == {10}
 
 
+def test_one_line_can_use_the_ink_height_without_clipping(tmp_path):
+    blocks = fenced("b", [45, 120, 260, 129])
+    report, spans = build(tmp_path, blocks, {"b": "次の関係が成り立つ。"})
+    assert not report["readability_warnings"]
+    assert "".join(t for t, _ in spans) == "次の関係が成り立つ。"
+    assert min(size for _, size in spans) >= 8
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        ink = [fitz.Rect(box) for kind, box in pdf[0].get_bboxlog() if kind == "fill-text"]
+        assert ink and all(r.y0 > 118 and r.y1 < 131 for r in ink)
+
+
+def test_contact_rows_can_share_the_narrow_column_above_the_body(tmp_path):
+    rows = [block("dept", [99, 60, 162, 69], "Department."),
+            block("city", [105, 70, 162, 79], "Town"),
+            block("email", [73, 80, 162, 89], "a@example.org"),
+            block("body", [40, 130, 360, 410], "The paper. " * 20)]
+    report, spans = build(tmp_path, rows, {"dept": japanese(18), "city": "東京都", "email": "a@example.org"})
+    assert not report["readability_warnings"]
+    assert "a@example.org" in "".join(t for t, _ in spans)
+    assert min(size for _, size in spans) >= 8
+
+
+def test_neighboring_address_notes_share_height_without_losing_the_break(tmp_path):
+    notes = [block("first", [30, 370, 310, 410], "Contact information.", 8, reading_margin=True),
+             block("second", [30, 411, 310, 422], "E-mail: author@example.org.", 8, reading_margin=True)]
+    paragraphs = [block("body", [30, 40, 310, 330], "Paragraph. " * 20)]
+    report, spans = build(tmp_path, paragraphs + notes, {"first": "所属", "second": japanese(74)})
+    assert not report["readability_warnings"]
+    assert spans[0][0] == "所属"
+    assert "".join(t for t, _ in spans[1:]) == japanese(74)
+    assert min(s for _, s in spans) >= 6.8
+
+
+def test_figure_matching_a_photo_leaves_the_space_under_it_usable(tmp_path):
+    photo = fitz.Rect(30, 60, 118, 160)
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 88, 100), False)
+        pix.clear_with(100)
+        page.insert_image(photo, pixmap=pix)
+        pdf.save(tmp_path / "source.pdf")
+    figure = dict(block("f", list(photo), "", 0), kind="figure")
+    bio = block("bio", [30, 60, 300, 239], "Biography. " * 15)
+    report, spans = build(tmp_path, [bio, figure], {"bio": japanese(490)})
+    assert not report["readability_warnings"]
+    assert "".join(t for t, _ in spans) == japanese(490)
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        lines = [fitz.Rect(line["bbox"]) for item in pdf[0].get_text("dict")["blocks"]
+                 for line in item.get("lines", [])]
+        assert not any(line.intersects(photo) for line in lines)
+        assert any(line.x0 < photo.x1 and line.y0 > photo.y1 for line in lines)
+        assert any(line.x0 > photo.x1 and line.y1 < photo.y1 for line in lines)
+
+
+def translated_labels(tmp_path, display, answers):
+    with fitz.open(tmp_path / "source.pdf") as pdf:
+        collect_math_labels(pdf[0].get_text("rawdict")["blocks"], [display])
+    assert [label["text"] for label in display["math_labels"]] == list(answers)
+    return {label["id"]: answers[label["text"]] for label in display["math_labels"]}
+
+
+def test_display_qualifiers_are_searchable_and_keep_the_equation_in_place(tmp_path):
+    source = tmp_path / "source.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((35, 71), "The optimization problem is", fontsize=10)
+        page.insert_text((60, 132), "min f(x) subject to x > 0 for all y", fontname="tiro", fontsize=10)
+        page.insert_text((320, 132), "(3.2)", fontsize=10)
+        page.insert_text((60, 153), "Other authors use the word otherwise.", fontsize=10)
+        before = [page.search_for(s)[0] for s in ("min", "x > 0", "(3.2)")]
+        pdf.save(source)
+    display = dict(block("eq", [55, 119, 355, 136], "min f(x) subject to x > 0 for all y (3.2)"), kind="formula")
+    labels = translated_labels(tmp_path, display, {"subject to": "制約条件", "for all": "任意の"})
+    build(tmp_path, [block("a", [35, 59, 280, 74]), display], {"a": "最適化問題を示す。", **labels})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        page = pdf[0]
+        assert [page.search_for(s)[0] for s in ("min", "x > 0", "(3.2)")] == before
+        assert page.search_for("制約条件") and page.search_for("任意の")
+        assert page.search_for("otherwise")
+        assert not page.search_for("subject to") and not page.search_for("for all")
+
+
+def test_optimization_labels_keep_attached_indices_and_variable_names(tmp_path):
+    raw = "minimizeu,v   f(u)   state constraints    x = 0 iff y = 0"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        x = 55 + fitz.get_text_length("minimize", fontsize=10)
+        page.insert_text((55, 130), "minimize", fontsize=10)
+        page.insert_text((x, 133), "u,v", fontsize=7)
+        page.insert_text((x + 16, 130), raw.split("u,v")[1], fontsize=10)
+        fixed = [page.search_for(s)[0] for s in ("u,v", "f(u)", "x = 0", "y = 0")]
+        pdf.save(tmp_path / "source.pdf")
+    display = dict(block("eq", [55, 119, 355, 136], raw), kind="formula")
+    labels = translated_labels(tmp_path, display, {"minimize": "最小化", "state constraints": "状態制約", "iff": "⇔"})
+    build(tmp_path, [block("a", [35, 59, 280, 74]), display], {"a": "以下を解く。", **labels})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        page = pdf[0]
+        for term, box in zip(("u,v", "f(u)", "x = 0", "y = 0"), fixed, strict=True):
+            assert tuple(page.search_for(term)[0]) == pytest.approx(tuple(box), abs=.001)
+        assert all(page.search_for(s) for s in ("最小化", "状態制約", "⇔"))
+        assert not any(page.search_for(s) for s in ("minimize", "constraints", "iff"))
+
+
+def test_equation_predicates_in_tables_leave_other_cells_and_rules_intact(tmp_path):
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((40, 110), "x > 0 implies y > 0", fontsize=10)
+        page.insert_text((40, 145), "Area and volume", fontsize=9)
+        page.insert_text((40, 175), "D = R, D is convex", fontsize=9)
+        page.draw_line((35, 157), (250, 157))
+        page.draw_line((35, 180), (250, 180))
+        pdf.save(tmp_path / "source.pdf")
+    display = dict(block("f", [38, 98, 160, 115], "x > 0 implies y > 0"), kind="formula")
+    table = dict(block("t", [35, 130, 250, 182], "Area and volume\nD = R, D is convex"), kind="table")
+    labels = translated_labels(tmp_path, display, {"implies": "⇒"})
+    labels.update(translated_labels(tmp_path, table, {"is convex": "は凸"}))
+    build(tmp_path, [block("a", [30, 60, 280, 74]), display, table], {"a": "次が成り立つ。", **labels})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        page = pdf[0]
+        assert all(page.search_for(s) for s in ("x > 0", "⇒", "y > 0", "Area and volume", "D", "凸"))
+        assert not page.search_for("implies") and not page.search_for("convex")
+        assert {d["rect"].y0 for d in page.get_drawings()} >= {157, 180}
+
+
 @pytest.mark.parametrize("label", ["(12)", "(A.2)"])
 def test_right_aligned_tag_keeps_its_position_above_the_translated_paragraph(tmp_path, label):
     with fitz.open() as pdf:
@@ -75,6 +200,23 @@ def test_right_aligned_tag_keeps_its_position_above_the_translated_paragraph(tmp
         assert not page.search_for("where")
     assert translations["body"].startswith(label + "\n")
     assert paragraph["bbox"][1] == 89
+
+
+def test_short_lead_in_does_not_pull_equation_tag_to_the_left(tmp_path):
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=400, height=500)
+        page.insert_text((330, 100), "(7)", fontsize=10)
+        page.insert_text((40, 114), "where", fontsize=10)
+        pdf.save(tmp_path / "source.pdf")
+    paragraph = block("body", [40, 89, 342, 118], "(7)\nwhere",
+                      regions=[[330, 89, 342, 103], [40, 104, 69, 118]])
+    build(tmp_path, [paragraph], {"body": "（7）\nここで、"})
+    with fitz.open(tmp_path / "out.pdf") as pdf:
+        tag, = pdf[0].search_for("(7)")
+        assert tag.x0 == pytest.approx(330)
+        assert pdf[0].search_for("ここで")[0].y0 > tag.y1
+        assert not pdf[0].search_for("where")
+        assert not pdf[0].search_for("（7）")
 
 
 def test_standalone_appendix_tag_is_not_retypeset(tmp_path):

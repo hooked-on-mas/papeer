@@ -17,6 +17,25 @@ def block(identity, page, box, text, size=10, kind='text'):
 
 
 class ReadingFlowTests(unittest.TestCase):
+    def test_table_note_is_not_the_end_of_a_proof_on_the_previous_page(self):
+        start = block('a', 1, [40, 615, 510, 680], 'It therefore suffices to show that')
+        table = block('t', 2, [55, 70, 505, 370], 'values', 8, 'table')
+        note = block('n', 2, [55, 371, 505, 390], 'aValues are rounded to the nearest integer.', 8)
+        self.assertFalse(continuation_groups(dict(blocks=[start, table, note]))[0])
+        regular = dict(note, font_size=10, text='every value in this range is positive.')
+        self.assertTrue(continuation_groups(dict(blocks=[start, table, regular]))[0])
+
+    def test_submission_footer_does_not_capture_next_page(self):
+        start = block('a', 1, [300, 580, 540, 690], 'The field is sampled using the ex-')
+        footer = block('info', 1, [45, 711, 540, 721], 'Preprint submitted to a journal 1 May 2025', 9)
+        tail = block('b', 2, [40, 50, 280, 110], 'perimental apparatus shown in the figure.')
+        first, _ = order_page([start, footer], 600, 800)
+        doc = dict(blocks=first + [tail])
+        doc['continuations'], _ = continuation_groups(doc)
+        unit, = translation_units(doc)
+        self.assertIn('experimental apparatus', unit['text'])
+        self.assertNotIn('Preprint', unit['text'])
+
     def test_caption_over_a_float_does_not_cut_a_sentence_between_pages(self):
         preceding = block('a', 1, [310,560,556,747], 'The final condition in the experiment')
         caption = block('c', 2, [90,50,510,80], 'Table 2\nThe results for all conditions')

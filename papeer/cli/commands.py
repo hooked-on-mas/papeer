@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import glob
+import hashlib
 import json
 import math
 import os
@@ -507,6 +508,45 @@ def _translation_warnings(result: Any) -> list[str]:
     if result.get("skipped_block_pages"):
         warnings.append(f"PDF の p.{page_ranges(result['skipped_block_pages'])} に、翻訳できず原文のままの段落があります。")
     return warnings
+
+
+def cmd_translate_file(ctx: Context) -> int:
+    """Use the reader's AI endpoints directly, without creating or replacing a library entry."""
+    args = ctx.args
+    source, output = args.source, args.output
+    if not source.is_file():
+        raise CliError(f"原文 PDF が見つかりません: {source}", code="not-found")
+    if output.exists() or output.is_symlink():
+        raise CliError(f"保存先は既に存在します。新しいファイル名を指定してください: {output}", code="conflict")
+    if not output.parent.is_dir() or output.suffix.lower() != ".pdf":
+        raise CliError("保存先には既存のフォルダー内の .pdf ファイル名を指定してください。", code="usage")
+    if not 0 < source.stat().st_size <= 128 * 1024 * 1024:
+        raise CliError("PDF が空か、大きすぎます（128 MB まで）。", code="usage")
+    original = source.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    route = f"/api/ai/sources/{digest}"
+    session = ctx.session()
+    session.request("PUT", route, body=original, timeout=COMMAND_TIMEOUT)
+    job = _run_ai_job(ctx, digest, "translate", {"pages": None, "model": args.model, "effort": args.effort})
+    warnings = _translation_warnings(job.result)
+    small_text_pages = sorted({item["page"] for item in job.result.get("readability_warnings", [])})
+    if small_text_pages:
+        warnings.append(f"PDF の p.{page_ranges(small_text_pages)} に文字の小さい箇所があります。")
+    translation = session.get(route, timeout=COMMAND_TIMEOUT)["translation"]
+    if not translation:
+        raise CliError("完成した訳文 PDF がありません。", code="ai-failed")
+    pdf = session.get(route + "/translated.pdf", timeout=COMMAND_TIMEOUT)
+    if not pdf.startswith(b"%PDF-") or hashlib.sha256(pdf).hexdigest() != translation["pdf_sha256"]:
+        raise CliError("訳文 PDF の内容を確認できなかったため、保存しませんでした。", code="ai-failed")
+    try:
+        with output.open("xb") as stream:
+            stream.write(pdf)
+    except FileExistsError:
+        raise CliError(f"保存先は既に存在します: {output}", code="conflict") from None
+    result = {"output": str(output.resolve()), "translatedPages": len(translation["translated_pages"]),
+              "smallTextPages": small_text_pages}
+    ctx.out.emit(result, f"訳文 PDF を保存しました: {output}", warnings=warnings)
+    return 0
 
 
 def cmd_translate(ctx: Context) -> int:

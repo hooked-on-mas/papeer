@@ -569,11 +569,11 @@ class TranslationRun:
             if block["id"] in rendered_text:
                 lines += [f"## p.{block['page']} / {block['id']}", "",
                           restore_formula_text(resolve_unit_joins(rendered_text[block["id"]]), block), ""]
-            elif block.get("kind") in {"formula", "table", "reference", "figure", "algorithm"} and block["page"] in preview["pages"]:
+            elif block.get("kind") in {"formula", "table", "reference", "figure", "algorithm"} or block.get("math_labels"):
                 lines += [f"## p.{block['page']} / {block['id']}", "", block["text"], ""]
-                for cell in block.get("text_cells", []):
+                for cell in [*block.get("text_cells", []), *block.get("math_labels", [])]:
                     if cell["id"] in rendered_text:
                         lines += [f"- {cell['text']} — {resolve_unit_joins(rendered_text[cell['id']])}"]
-                if block.get("text_cells"):
+                if block.get("text_cells") or block.get("math_labels"):
                     lines.append("")
         atomic_write_text(self.files.translation_md, "\n".join(lines))

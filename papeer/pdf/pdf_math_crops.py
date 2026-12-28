@@ -429,13 +429,32 @@ def attach_inline_scripts(blocks: list[dict]) -> list[dict]:
         index_range = _INDEX_RANGE.fullmatch(symbols)
         # The primed side of a comparison can have the prime and its
         # superscript on a single detached row. Keep both with that operand.
-        if not (brace_tops or index_range or re.fullmatch(r"′?[\U0001d400-\U0001d7ff]{1,3}", symbols)):
+        # Some extension fonts encode the hook as 'p' and the rule as
+        # repeated ligatures. A lone 'p' must never absorb a nearby formula.
+        radical = symbols == "√" or re.fullmatch(r"pﬃ{2,}|ﬃ{2,}p", symbols)
+        limit = re.fullmatch(r"[A-Za-z]", symbols)
+        if not (radical or limit or brace_tops or index_range or re.fullmatch(r"′?[\U0001d400-\U0001d7ff]{1,3}", symbols)):
             continue
         box = fitz.Rect(script["bbox"])
         candidates = []
         for block, index, crop in inline[script["page"]]:
             size = block["font_size"]
             contact = min(box.y1, crop.y1) - max(box.y0, crop.y0)
+            if limit:
+                if (block["formulas"][index]["text"].rstrip().endswith(("→", "⇒"))
+                        and script["font_size"] < size * .8 and crop.y1 <= box.y1
+                        and contact >= -size * .1 and abs(box.x1 - crop.x1) < size * .3):
+                    candidates.append((contact, block, index))
+                continue
+            if radical:
+                # A hook ends at the radicand. A hook with an overbar
+                # overlaps the radicand, possibly inside a longer expression.
+                adjacent = (abs(crop.x0 - box.x1) < size * .25 if symbols == "√"
+                            else crop.x0 < box.x1 and box.x1 <= crop.x1 + size * .25)
+                if (adjacent and contact > min(box.height, crop.height) * .55
+                        and box.height < size * 1.6 and box.y0 <= crop.y0 + size * .35):
+                    candidates.append((contact, block, index))
+                continue
             if index_range:
                 # A matrix can use two stacked ranges for its row and column
                 # indices. Only attach a tiny second row below the first.
@@ -472,6 +491,8 @@ def attach_inline_scripts(blocks: list[dict]) -> list[dict]:
         target["formulas"][index] = dict(formula, bbox=_coordinates(fitz.Rect(formula["bbox"]) | box),
                                          extra_ink=[*ink, *regions])
         target["bbox"] = _coordinates(fitz.Rect(target["bbox"]) | box)
+        if radical:
+            target["regions"] = [*target.get("regions", [block["bbox"]]), *regions]
         attached.add(script["id"])
     return [changed.get(b["id"], b) for b in blocks if b["id"] not in attached]
 

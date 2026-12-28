@@ -22,10 +22,10 @@ RENDER_SOURCES = (
     "ai/service.py", "ai/translation_run.py",
     "layout/algorithm_layout.py", "layout/figure_layout.py", "layout/math_layout.py", "layout/ocr_pages.py",
     "layout/reading_flow.py", "layout/reference_layout.py", "layout/table_layout.py",
-    "layout/bitmap_math.py", "layout/table_cells.py", "pdf/pdf_navigation.py",
+    "layout/bitmap_math.py", "layout/math_prose.py", "layout/table_cells.py", "pdf/pdf_navigation.py",
     # OCR of scanned and garbled pages (off unless turned on in the settings): regions, engines, blocks from the text.
     "layout/ocr_engines.py", "layout/ocr_regions.py", "pdf/pdf_ocr.py",
-    "pdf/pdf_engine.py", "pdf/pdf_fonts.py", "pdf/pdf_math_crops.py", "pdf/pdf_typography.py",
+    "pdf/pdf_engine.py", "pdf/pdf_fonts.py", "pdf/pdf_math_crops.py", "pdf/pdf_math_labels.py", "pdf/pdf_typography.py",
 )
 RENDER_DIRECTORIES = ("layout", "pdf", "translation", "ai/backends")
 RENDER_EXCLUDED = {

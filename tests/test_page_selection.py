@@ -33,7 +33,7 @@ from test_workflow import FakeProvider
 # instructions reordered, with small wording changes) without raising BUILTIN_PROMPT_REVISION.
 # 2026-10-17: explicitly include algorithm instructions in the existing requirement to
 # translate all prose. Keep revision 1: this clarification does not invalidate saved translations.
-BUILTIN_TRANSLATION_PROMPT_SHA256 = '64c6308270719de321ae2733275a7866b77f3edeab12192538a0d75e9448fa35'
+BUILTIN_TRANSLATION_PROMPT_SHA256 = '8bb32f55f66a5013638cd6f6494933519622859deb9b4527599221fffa32eb15'
 
 
 class PageSelectionTests(unittest.TestCase):

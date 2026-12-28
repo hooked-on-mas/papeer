@@ -159,12 +159,27 @@ def running_headers(document: dict) -> list[dict]:
 
 def preserve_imprint(document: dict) -> None:
     """Keep linked publisher, author and address lines at their original coordinates."""
-    title = "".join(document.get("title", "").split()).casefold()
+    for block in document["blocks"]:
+        if block.get("kind") != "text":
+            continue
+        rect = fitz.Rect(block["bbox"])
+        text = block["text"]
+        height = document["pages"][block["page"] - 1]["height"]
+        if ((block["page"] == 1 and rect.y1 < height * .15 and block["font_size"] < 8
+             and re.search(r"\bvol\.?\s*\d+", text, re.I) and re.search(r"©|⃝|copyright", text, re.I))
+                or ((rect.height > height * .5 and rect.width < block["font_size"] * 2 or rect.y0 > height * .92)
+                    and re.search(r"\b(?:copyright|unauthorized reproduction|redistribution subject|"
+                                  r"authorized licensed use)\b", text, re.I))):
+            block["preserve_source"] = True
+    def title_key(text: str) -> str:
+        # Bibliographic titles generally omit a printed footnote marker.
+        return "".join(text.split()).casefold().rstrip("*∗⋆†‡")
+    title = title_key(document.get("title", ""))
     if not title:
         return
     first = sorted((b for b in document["blocks"] if b["page"] == 1 and b.get("kind") == "text"),
                    key=lambda b: b["bbox"][1])
-    heading = next((b for b in first if "".join(b["text"].split()).casefold() == title), None)
+    heading = next((b for b in first if title_key(b["text"]) == title), None)
     if not heading or heading["bbox"][1] > document["pages"][0]["height"] * .35:
         return
     index = first.index(heading)
@@ -190,6 +205,39 @@ def preserve_imprint(document: dict) -> None:
     for b in below:
         if len(b["text"]) < 300 and re.match(r"e-?mail\b", b["text"].strip(), re.I) and "@" in b["text"]:
             b["preserve_source"] = True
+
+
+def balanced_heading(text: str, width_em: float) -> str:
+    """Offer a two-line break for Japanese headings with a short final line."""
+    if ("\n" in text or MATH_TOKEN.search(text) or not re.search(r"[ぁ-んァ-ヶ一-龯]", text)
+            or not 8 <= len(text) <= 120):
+        return text
+    widths = [1 if unicodedata.east_asian_width(c) in "WF" else .55 for c in text]
+    total = sum(widths)
+    # Japanese headings often separate a section label from its title
+    # with an ideographic space. Keep words on either side intact.
+    if total > width_em and text.count("　") == 1:
+        split = text.index("　")
+        if 0 < split < len(text) - 1 and max(sum(widths[:split]), sum(widths[split + 1:])) <= width_em:
+            return text[:split] + "\n" + text[split + 1:]
+    if not width_em < total <= width_em * 1.65:
+        return text
+    choices = []
+    left = depth = 0
+    for i, c in enumerate(text[:-1], 1):
+        left += widths[i - 1]
+        depth += int(c in "（(「【") - int(c in "）)」】")
+        nxt = text[i]
+        if (depth or max(left, total - left) > width_em or nxt in "、。・ー）)」】をにはがとのでへや"
+                or c.isascii() and nxt.isascii() and not (c.isspace() or nxt.isspace())):
+            continue
+        # Prefer a particle, word boundary or opening parenthesis near the middle.
+        penalty = 0 if c in "、をにはがとのでへや " or nxt in "（(「【 " else 3
+        choices.append((abs(left - total / 2) + penalty, i))
+    if not choices:
+        return text
+    _, split = min(choices)
+    return text[:split].rstrip() + "\n" + text[split:].lstrip()
 
 
 def caption_lines(text: str) -> str:
@@ -254,6 +302,9 @@ def text_style(block: dict, body_size: float, page_height: float, *, footnote: b
         return TextStyle("note", own_size, TIGHT_LEADING)
     # A drop cap can cause a section title to share the first paragraph's block.
     first, _, rest = block["text"].strip().partition("\n")
+    if (short and _SUBSECTION_LINE.fullmatch(first) and re.search(r"\b(?:and|or|of|for|with|in|to)$", first, re.I)
+            and not re.search(r"[.!?:]", rest)):
+        return TextStyle("subsection", body_size * 1.18, 1.2)
     if rest and not rest.isupper() and (
             (first.isupper() and _ROMAN_SECTION.fullmatch(first)) or _SUBSECTION_LINE.fullmatch(first)):
         return TextStyle("runin", body_size, 1.4)
@@ -385,6 +436,21 @@ def heading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
     rows = 2 if style.role == "section" and re.match(r"^APPENDIX [A-Z]\s*\n", block["text"]) else 1
     height = max(rect.height, rows * style.size * style.leading + 2)
     top = max(bounds.y0 + 4, rect.y1 - height)
+    if rows == 2 and not below:
+        # A centered, two-line label can be much narrower than its column.
+        # Borrow blank space symmetrically, staying inside the body column.
+        center = (rect.x0 + rect.x1) / 2
+        columns = [fitz.Rect(b["bbox"]) for b in blocks if b.get("kind", "text") == "text"
+                   and len(b.get("text", "")) > 60 and abs(sum(b["bbox"][::2]) / 2 - center) < style.size]
+        if columns:
+            column = min(columns, key=lambda r: min(abs(r.y0 - rect.y1), abs(r.y1 - rect.y0)))
+            grow = min(1.5 * style.size, rect.x0 - column.x0, column.x1 - rect.x1)
+            for other in blocks:
+                box = fitz.Rect(other["bbox"])
+                if other["id"] != block["id"] and box.y1 > top and box.y0 < rect.y1:
+                    grow = min(grow, max(rect.x0 - box.x1, box.x0 - rect.x1) - 3)
+            rect.x0 -= max(0, grow)
+            right += max(0, grow)
     # Grow only into blank space; the source text and equations keep their places.
     for other in blocks:
         if other["id"] == block["id"]:
@@ -406,6 +472,12 @@ def is_numbered_math_list(block: dict) -> bool:
     lines = block["text"].strip().splitlines()
     if len(lines) < 2:
         return False
+    # Roman labels may have an unnumbered continuation line between them.
+    roman = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x")
+    markers = re.findall(r"(?m)^\s*\(([ivx]+)\)\s+", block["text"])
+    if len(markers) >= 2 and markers[0] in roman:
+        start = roman.index(markers[0])
+        return tuple(markers) == roman[start:start + len(markers)]
     previous = None
     for line in lines:
         marker = re.match(r"\s*(\d{1,3})[.)]\s+", line)
@@ -415,8 +487,37 @@ def is_numbered_math_list(block: dict) -> bool:
     return True
 
 
+def equation_column(block: dict, blocks: list[dict], source: fitz.Rect,
+                    obstacles: list[fitz.Rect]) -> fitz.Rect:
+    """Use a nearby column's blank margins for centered, tagged or listed math."""
+    size = block["font_size"]
+    tagged = re.search(r"\(\d+(?:\.\d+)*[a-z]?\)\s*$", block["text"])
+    original = fitz.Rect(block["bbox"])
+    numbered = is_numbered_math_list(block)
+    columns = [fitz.Rect(b["bbox"]) for b in blocks if b.get("kind") == "text"
+               and b["id"] != block["id"] and len(b["text"]) > 60
+               and b["bbox"][0] < source.x0 and b["bbox"][2] >= original.x1 - 1
+               and (abs(sum(b["bbox"][::2]) - original.x0 - original.x1) < size
+                    or tagged and abs(b["bbox"][2] - source.x1) < 2
+                    or numbered and source.x0 - b["bbox"][0] < size
+                    and abs(b["bbox"][2] - original.x1) < 2)]
+    if not columns:
+        return source
+    column = min(columns, key=lambda r: min(abs(r.y0 - source.y1), abs(r.y1 - source.y0)))
+    left, right = column.x0, max(source.x1, column.x1)
+    for box in [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles:
+        if box.y0 >= source.y1 or box.y1 <= source.y0:
+            continue
+        if box.x0 < source.x0:
+            left = max(left, min(source.x0, box.x1 + 3))
+        if box.x1 > source.x1:
+            right = min(right, max(source.x1, box.x0 - 3))
+    return fitz.Rect(left, source.y0, right, source.y1)
+
+
 def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fitz.Rect,
-                  obstacles: list[fitz.Rect]) -> fitz.Rect:
+                  obstacles: list[fitz.Rect], *, wrapped: list[fitz.Rect] | None = None,
+                  tight: bool = False) -> fitz.Rect:
     """Use nearby blank vertical space before shrinking a Japanese paragraph.
 
     Each gap belongs half to the block above and half to the block below,
@@ -439,6 +540,32 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
         return rect
     source = fitz.Rect(block["bbox"]) & bounds
     body_size = body_font_size([b for b in blocks if "text" in b and "font_size" in b])
+    if block.get("contact_column") and "@" in block["text"]:
+        # Use the left edge of the body column below the author list,
+        # keeping the gutter and any rule alongside the address intact.
+        margins = [b["bbox"][0] for b in blocks if b.get("kind") == "text"
+                   and b["bbox"][1] >= source.y1 and len(b["text"]) > 80
+                   and b["bbox"][0] < source.x0 and b["bbox"][2] >= source.x1]
+        if margins:
+            left = max(max(margins), source.x0 - 5 * style.size)
+            for box in [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles:
+                if box.y0 < source.y1 and box.y1 > source.y0 and box.x0 < source.x0:
+                    left = max(left, box.x1 + 3)
+            rect.x0 = min(source.x0, left)
+    if (style.role == "body" and not block.get("formulas") and source.width < 10 * style.size
+            and source.height < 1.5 * style.size
+            and (abs(source.x0 + source.x1 - bounds.width) < 4
+                 or any(b.get("kind") == "text" and b["bbox"][2] - b["bbox"][0] > bounds.width * .4
+                        and abs(source.x0 + source.x1 - sum(b["bbox"][::2])) < 4 for b in blocks))
+            and any(b.get("kind") == "formula" and 0 <= source.y0 - b["bbox"][3] < style.size
+                    and b["bbox"][2] > source.x0 and b["bbox"][0] < source.x1 for b in blocks)):
+        # Keep a short logical connective between displays centered.
+        grow = style.size
+        for box in [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles:
+            if box.y0 < source.y1 and box.y1 > source.y0:
+                grow = min(grow, max(source.x0 - box.x1, box.x0 - source.x1) - 3)
+        rect.x0 -= max(0, grow)
+        rect.x1 += max(0, grow)
     # A short equation lead-in (or a short footnote or caption) often occupies only a fraction
     # of its column. Infer the column from nearby prose, then stop at any same-row content.
     # A lead-in can be indented up to 2.5 em (as in first_line_indented).
@@ -461,15 +588,28 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
                         left = max(left, barrier.x1 + 3)
                 rect.x0 = min(rect.x0, left)
         inset = max(12, style.size * 2.5) if style.role == "body" else 12
+        # Short indented constraints may have a prose label followed by a
+        # cropped comparison sign and a number. Use the enclosing column
+        # so the numeric bound need not wrap onto a separate line.
+        protected = block.get("translation_text", "")
+        trailing_bound = (style.role == "body" and source.height < 1.5 * style.size
+                          and block.get("formulas")
+                          and re.search(r"\]\]\s*[+−-]?\d+(?:[.:,]\d+)?\s*$", protected))
         neighbors = [b for b in blocks if b["id"] != block["id"]
                      and b.get("kind", "text") == "text" and len(b.get("text", "")) > 60
-                     and -12 < source.x0 - b["bbox"][0] < inset
+                     and (-12 < source.x0 - b["bbox"][0] < inset or
+                          trailing_bound and b["bbox"][0] <= source.x0 and b["bbox"][2] - source.x1 < style.size * 5)
                      and b["bbox"][2] > source.x1
                      and b["bbox"][2] - b["bbox"][0] > bounds.width * .25]
-        if neighbors:
-            neighbor = min(neighbors, key=lambda b: min(abs(b["bbox"][1] - source.y1),
-                                                       abs(b["bbox"][3] - source.y0)))
-            right = neighbor["bbox"][2]
+        if neighbors or block.get("equation_right"):
+            # A detached equation tag gives the column edge even on pages
+            # with no long paragraphs. Only expand placement, not redaction.
+            right = block.get("equation_right")
+            if right is None:
+                neighbor = min(neighbors, key=lambda b: min(abs(b["bbox"][1] - source.y1),
+                                                           abs(b["bbox"][3] - source.y0)))
+                right = neighbor["bbox"][2]
+            right = max(right, source.x1)
             barriers = [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles
             for barrier in barriers:
                 if barrier.y0 < source.y1 and barrier.y1 > source.y0 and barrier.x1 > source.x1:
@@ -495,7 +635,7 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
                 rect.x0 -= max(0, grow)
                 rect.x1 += max(0, grow)
     keywords = re.match(r"key\s*words\s*[:\n]", block.get("text", "").strip(), re.I)
-    extra = max(24, source.height) if keywords else 24
+    extra = max(24, source.height) if keywords or wrapped else 24
     top, bottom = max(bounds.y0 + 6, source.y0 - 24), min(bounds.y1 - 6, source.y1 + extra)
     barriers = []
     for other in blocks:
@@ -511,17 +651,30 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
     fixed = [fitz.Rect(b["bbox"]) for b in blocks
              if b.get("kind") in {"formula", "table", "reference", "figure", "algorithm"}] + obstacles
     fixed_boxes = {(box.x0, box.y0, box.x1, box.y1) for box in fixed}
+    # A fixed object never expands into the gap. For undersized prose
+    # keep at least one point clear without reserving a full text margin.
+    clearance, allowance = (1, 5) if tight else (3, 3)
     for other in barriers:
         if other.x1 <= rect.x0 or other.x0 >= rect.x1:
             continue
+        if wrapped and other in wrapped:
+            # The bands in _fit_around_images reserve the photo itself.
+            # Leave the space under the final line available for reflow.
+            top = max(top, source.y0)
+            continue
         if other.y1 <= source.y0:
             gap = source.y0 - other.y1
-            padding = max(3, gap / 2 - 3)
+            padding = max(clearance, gap / 2 - allowance)
             top = max(top, other.y1 + padding if (other.x0, other.y0, other.x1, other.y1) in fixed_boxes
                       else (other.y1 + source.y0) / 2 + min(3, gap / 4))
         elif other.y0 >= source.y1:
             gap = other.y0 - source.y1
-            padding = max(3, gap / 2 - 3)
+            if wrapped and any(abs(other.y0 - b["bbox"][1]) < 2 and b.get("kind") == "figure"
+                               and b["bbox"][0] < source.x1 and b["bbox"][2] > source.x0 for b in blocks):
+                # The next illustrated paragraph starts at a fixed picture.
+                bottom = min(bottom, other.y0 - 5)
+                continue
+            padding = max(clearance, gap / 2 - allowance)
             bottom = min(bottom, other.y0 - padding if (other.x0, other.y0, other.x1, other.y1) in fixed_boxes
                          else (source.y1 + other.y0) / 2 - min(3, gap / 4))
         else:
@@ -588,6 +741,16 @@ def text_html(text: str, style: TextStyle, images: dict[str, str], *,
     weight = "bold" if heading else "normal"
     paragraphs = []
     bottom_descent = 0.0
+    if style.role == "compact" and images:
+        # A full-width Japanese glyph already separates a formula from
+        # the surrounding phrase. Keep spaces between Latin words.
+        text = re.sub(r"(?<=[ぁ-んァ-ヶ一-龯]) +(?=\[\[PD_MATH_)", "", text)
+        text = re.sub(r"(?<=\]\]) +(?=[ぁ-んァ-ヶ一-龯])", "", text)
+        text = re.sub(r"(?m)^（([ivx]+)）", r"(\1)", text)
+        # A display continued on the next source row can start at the
+        # end of the preceding sentence. Keep its opening bracket attached.
+        text = re.sub(r"(?<=。)\n(?=\(?\[\[PD_MATH_[^\]]+\]\]\s*$)", " ", text)
+        text = re.sub(r"(?<=。)\n(?=https?://)", " ", text)
     # A block split into several translation units continues the same paragraph.
     for index, line in enumerate(resolve_unit_joins(text).splitlines()):
         if not line.strip():
@@ -604,6 +767,8 @@ def text_html(text: str, style: TextStyle, images: dict[str, str], *,
                     # Story ignores inline line-height, but a font strut grows
                     # just the affected row. Do not enlarge every body row.
                     strut = max(float(height[1]) + .8, 2 * descent + 1.2)
+                    if style.role == "compact":
+                        strut = max(float(height[1]) + .4, 2 * descent + .9)
                     line_images[token] = ('<span data-papeer-tall-math="1" style="white-space:nowrap">' + markup
                         + f'<span style="font-size:{strut:.4f}em">&#8203;</span></span>')
                     bottom_descent = max(bottom_descent, descent)

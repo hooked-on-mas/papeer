@@ -182,6 +182,30 @@ def _coordinate_columns(page: dict, blocks: list[dict]):
             yield separator
 
 
+def _reference_margin(block: dict) -> bool:
+    # Running heads and publisher notices often use larger type than
+    # the entries. A repeated citation pattern can also look like a head
+    # after page numbers and other digits have been stripped.
+    return bool(block.get("preserve_source") or
+                block.get("running_header") and not _ENTRY.search(block["text"]) and not _is_heading(block["text"]))
+
+
+def _continues_numbered_list(previous: dict, text: str) -> bool:
+    """A wrapped title or venue may share a block with the next citation."""
+    first = re.search(r"(?m)^\s*\[(\d{1,4})\]\s+", text)
+    if previous.get("kind") != "reference" or not first:
+        return False
+    before = re.findall(r"(?m)^\s*\[(\d{1,4})\]\s+", previous["text"])
+    tail = text[:first.start()].strip()
+    if (not before or int(first[1]) != int(before[-1]) + 1 or not 0 < len(tail) < 180
+            or _PROSE.search(tail) or _INSTRUCTION.match(tail)):
+        return False
+    cues = reference_evidence(text[first.start():])
+    return ("numbered-author" in cues and
+            bool(_VENUE.search(tail) or _PAGES.search(tail) or "”" in tail
+                 or re.fullmatch(r"[A-Z]{2,3}\.|\d{4}\.\d{4,5} \[[\w.]+\]\.", tail)))
+
+
 def mark_references(document: dict) -> None:
     """Mark reference-list blocks, following the extracted reading order.
 
@@ -190,12 +214,13 @@ def mark_references(document: dict) -> None:
     """
     active = False
     entry_size = None
-    for block in _reading_sequence(document):
+    sequence = _reading_sequence(document)
+    for index, block in enumerate(sequence):
         if block.get("kind") == "reference":
             # Re-evaluate older marks so a refresh can also un-mark blocks.
             block["kind"] = "text"
             block.pop("reference_evidence", None)
-        if block.get("kind") in {"formula", "table", "figure", "algorithm"}:
+        if _reference_margin(block) or block.get("kind") in {"formula", "table", "figure", "algorithm"}:
             continue
         lines = [line.strip() for line in block["text"].splitlines() if line.strip()]
         rest = _split_heading(lines)
@@ -219,6 +244,22 @@ def mark_references(document: dict) -> None:
                 active = False
                 continue
             evidence = reference_evidence(block["text"])
+            if not evidence and index and _continues_numbered_list(sequence[index - 1], block["text"]):
+                evidence = ["continued-numbered-entry"]
+            # A numbered entry can wrap twice, leaving an indented row of
+            # authors between its first line and its venue in the next
+            # column. Require evidence on both sides of that fragment.
+            if not evidence and 0 < index < len(sequence) - 1 and lines:
+                previous, following = sequence[index - 1], sequence[index + 1]
+                if (previous.get("kind") == "reference" and previous["text"].rstrip().endswith(",")
+                        and previous["page"] == block["page"] and _ENTRY.search(previous["text"])
+                        and block["bbox"][0] > previous["bbox"][0] + 5
+                        and abs(block["bbox"][2] - previous["bbox"][2]) < 4
+                        and 0 <= block["bbox"][1] - previous["bbox"][3] < block["font_size"]
+                        and re.match(r"^[A-Z]\w+ [A-Z]\w+,\s", lines[0])
+                        and not _PROSE.search(block["text"]) and following["text"][:1].islower()
+                        and reference_evidence(following["text"])):
+                    evidence = ["wrapped-author-list"]
             if evidence:
                 block.update(kind="reference", reference_evidence=evidence)
                 entry_size = min(entry_size or block.get("font_size", 10), block.get("font_size", 10))
@@ -236,7 +277,7 @@ def reference_text_blocks(document: dict) -> list[tuple[int, str]]:
     author_date = False
     pages = {page["number"]: page for page in document["pages"]}
     for block in _reading_sequence(document):
-        if block.get("kind") in {"table", "figure", "algorithm"}:
+        if _reference_margin(block) or block.get("kind") in {"table", "figure", "algorithm"}:
             continue
         lines = [line.strip() for line in block["text"].splitlines() if line.strip()]
         text = "\n".join(lines)

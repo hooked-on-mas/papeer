@@ -42,6 +42,37 @@ def make_math_pdf(path, rotation=0):
 
 
 class MathLayoutTests(unittest.TestCase):
+    def test_bold_indexed_products_keep_both_sides_of_definition(self):
+        text = "where Axj := BjLu, Cyj := DjLv."
+        chars = [dict(c=c, font="CMR10", flags=4, size=10, math_font=False) for c in text]
+        for i, glyph in enumerate(chars):
+            if glyph["c"] in "ABCD":
+                glyph.update(font="CMBX10")
+            elif glyph["c"] in "xyjuvL":
+                glyph.update(font="CMMI", math_font=True, size=10 if glyph["c"] == "L" else 7)
+        self.assertEqual([text[a:b] for a, b in _math_ranges(chars)], ["Axj := BjLu", "Cyj := DjLv"])
+
+    def test_italic_articles_and_possessives_do_not_become_variables(self):
+        text = "We use a priori estimates of Euler’s method."
+        chars = [dict(c=c, font="Times-Italic", flags=6, size=10, math_font=False) for c in text]
+        self.assertEqual(_math_ranges(chars), [])
+
+    def test_accent_in_roman_font_stays_with_greek_variable(self):
+        text = "The bound is ˜β."
+        chars = [dict(c=c, font="CMR10", flags=4, size=10, math_font=c == "β") for c in text]
+        self.assertEqual([text[a:b] for a, b in _math_ranges(chars)], ["˜β"])
+
+    def test_closing_constraint_on_next_line_is_part_of_prose(self):
+        token = "[[PD_MATH_a_0]]"
+        prose = dict(id="a", page=1, kind="text", font_size=10, bbox=[20, 50, 260, 80],
+                     text="The bound is P({x : x ≥", translation_text="The bound is " + token,
+                     formulas=[dict(token=token, text="P({x : x ≥")], regions=[[20, 50, 260, 80]])
+        tail = dict(id="b", page=1, kind="formula", font_size=10, bbox=[20, 82, 60, 92],
+                    text="t}) ≤ f(t).", regions=[[20, 82, 60, 92]])
+        merged, = merge_continued_prose([prose, tail])
+        self.assertEqual(merged["formulas"][-1]["text"], tail["text"])
+        self.assertEqual(len(merge_continued_prose([prose, dict(tail, text="x ≤ f(t).")])), 2)
+
     @staticmethod
     def _row(text, wide_gap=None):
         spans = []
@@ -60,6 +91,36 @@ class MathLayoutTests(unittest.TestCase):
         row, = layout_blocks(dict(lines=[line]), 1, 1)
         self.assertEqual(MATH_TOKEN.sub("#", row["translation_text"]), "Use the #th and #th columns for #.")
         self.assertEqual([f["text"] for f in row["formulas"]], ["𝑖", "𝑗", "𝑥𝑡ℎ = 𝑦"])
+
+    def test_parenthesized_prose_is_not_part_of_the_variable(self):
+        for text, phrase, formulas in [
+            ("Consider the neighborhood (in 𝑀) 𝑉 of a point.", "(in ", ["𝑀", "𝑉"]),
+            ("Use the result (i.e., 𝑥 = 𝑦) here.", "(i.e., ", ["𝑥 = 𝑦"]),
+        ]:
+            row, = layout_blocks(dict(lines=[self._row(text)]), 1, 1)
+            self.assertIn(phrase, row["translation_text"])
+            self.assertEqual([f["text"] for f in row["formulas"]], formulas)
+
+    def test_stacked_limits_stay_in_the_display(self):
+        for text in ("lim sup", "lim inf"):
+            row, = layout_blocks(dict(lines=[self._row(text)]), 1, 1)
+            self.assertEqual(row["kind"], "formula")
+
+    def test_logical_qualifiers_in_a_math_face_are_sent_with_prose(self):
+        for text, expected in [("x if and only if y", ["x", "y"]),
+                               ("(or C=2 if k=1 or j=0)", ["C=2", "k=1", "j=0"])]:
+            glyphs = [dict(c=c, font="Math", flags=2, size=10, math_font=True) for c in text]
+            for c in glyphs:
+                if c["c"] in "()":
+                    c.update(font="Times", math_font=False)
+            self.assertEqual([text[a:b] for a, b in _math_ranges(glyphs)], expected)
+
+    def test_conditions_around_bitmap_variables_are_prose_but_a_display_stays_fixed(self):
+        mixed, = layout_blocks(dict(lines=[self._row("with \ufffc and \ufffc. If")]), 1, 1)
+        self.assertEqual(mixed["kind"], "text")
+        self.assertEqual(MATH_TOKEN.sub("@", mixed["translation_text"]), "with @ and @. If")
+        display, = layout_blocks(dict(lines=[self._row("\ufffc and \ufffc")]), 1, 1)
+        self.assertEqual(display["kind"], "formula")
 
     def test_prose_comma_separates_definitions_without_splitting_vector_entries(self):
         row, = layout_blocks(dict(lines=[self._row("Given 𝑝(𝜉), 𝑎 denotes the coefficient.")]), 1, 1)
@@ -81,6 +142,20 @@ class MathLayoutTests(unittest.TestCase):
         row, = layout_blocks(dict(lines=[self._row("for 𝑖 = 1, … , 𝑁, and")]), 1, 1)
         self.assertEqual(row["kind"], "text")
         self.assertIn("and", row["translation_text"])
+
+    def test_italic_sentence_tails_and_lead_ins_are_translatable(self):
+        for text in ["and 𝑘.", "conditions. Then", "Then", "Then, for 𝑥 ∈ (0, 1),",
+                     "when 𝑥 > 𝑦.", "𝑥 ≤ 𝑦 with 𝑦 = 1."]:
+            with self.subTest(text=text):
+                line = self._row(text)
+                for span in line["spans"]:
+                    span["flags"] = 2
+                row, = layout_blocks(dict(lines=[line]), 1, 1)
+                self.assertEqual(row["kind"], "text")
+                if "𝑥" in text:
+                    self.assertNotIn("𝑥", row["translation_text"])
+        display, = layout_blocks(dict(lines=[self._row("𝑥 = 1 if 𝑦 > 0")]), 1, 1)
+        self.assertEqual(display["kind"], "formula")
 
     def test_wrapped_variable_finishes_a_sentence_without_swallowing_a_display(self):
         a = dict(id="p1b1", page=1, kind="text", font_size=9, bbox=[30, 42, 260, 62],

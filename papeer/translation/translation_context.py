@@ -18,6 +18,7 @@ def contextual_units(document: dict, units: list[dict], limit: int = 700) -> lis
         # Explicit marginal metadata, rather than length, excludes running heads.
         return next((i for i in indices
                      if readable[i].strip() and not readable[i].strip().isdigit()
+                     and "math_label" not in units[i]
                      and not blocks[units[i]["block"]].get("reading_margin")
                      and not blocks[units[i]["block"]].get("running_header")), None)
 
@@ -25,7 +26,7 @@ def contextual_units(document: dict, units: list[dict], limit: int = 700) -> lis
     for index, unit in enumerate(units):
         block = blocks[unit["block"]]
         # Running heads and margin notes stand on their own; the prose around them is not theirs.
-        marginal = block.get("reading_margin") or block.get("running_header")
+        marginal = block.get("reading_margin") or block.get("running_header") or "math_label" in unit
         before = None if marginal else neighbor(range(index - 1, -1, -1))
         after = None if marginal else neighbor(range(index + 1, len(units)))
         formulas = [{"token": f["token"], "source": f["text"]}
@@ -228,6 +229,8 @@ def request_payload(units: list[dict], paper: dict | None = None) -> dict:
             shown["after"] = context["after"]
         if context.get("formulas"):
             shown["formulas"] = context["formulas"]
+        if "math_label" in unit:
+            shown["math_label"] = unit["math_label"]
         if shown:
             item["context"] = shown
         blocks.append(item)
@@ -247,6 +250,7 @@ def recovery_context(unit: dict) -> dict:
     context = unit.get("context")
     if not context:
         return {}
-    return {"reading_context": {"before": context["before"], "after": context["after"]},
+    return {**({"math_label": unit["math_label"]} if "math_label" in unit else {}),
+            "reading_context": {"before": context["before"], "after": context["after"]},
             "formula_meanings": [{"index": i, "source": f["source"]}
                                  for i, f in enumerate(context["formulas"])]}

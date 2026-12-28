@@ -53,6 +53,7 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 | `summary ID` | `--export-images DIR` | PDF の要約ノートの `note show`（なければ終了コード 4） |
 | `search QUERY…` | `--fulltext`（PDF の本文も） `--kind` `--limit`（既定 50） | `[{id, kind, title, where: title\|tag\|bibliography\|folder\|markdown\|annotation\|pdf, page, snippet}]` |
 | `add PATH…` | `--folder F`（なければ作る） `--title T`（1 件のとき） `-r`（フォルダーの中の PDF を全部） | `[{path, id, title, status: added\|exists}]` |
+| `translate-file 原文.pdf -o 訳文.pdf` | `--model` `--effort` | `{output, translatedPages, smallTextPages}`（全ページを処理して別ファイルに保存。文字の小さい箇所があるページ番号も返す） |
 | `translate ID` | `--pages` `--model` `--effort` `--no-wait` `--replace` | `{id, translatedPages, registered}`（`--no-wait` では `jobId` も） |
 | `summarize ID` | `--pages` または `--full` `--model` `--effort` `--no-wait` `--replace` | `{id, noteId, status: created\|exists}`（`--no-wait` では `jobId` と `status: started`） |
 | `note create` | `--title T` `--owner ID`（資料の付属ノートに） `--folder F` `--file F` または `--stdin` | `{id, version}` |
@@ -84,6 +85,7 @@ Papeer のライブラリ（論文の PDF と、そのノート・要約）を�
 
 ## 翻訳と要約
 
+- `papeer-cli translate-file paper.pdf -o paper-ja.pdf` で、ライブラリに登録せずに訳文を確認できます。保存先は既存のフォルダーにある未使用の PDF 名を指定します。同じ原文の AI 作業キャッシュは更新され、再利用できる段落の訳はそのまま使います。新しく翻訳する本文は設定済みの AI 接続先へ送ります。普段のキャッシュも分けたい場合は `--home` で AI 設定済みの別フォルダーを指定してください。
 - `translate`・`summarize` は、AI のジョブが終わるまで待ちます（進捗は標準エラー出力。Ctrl+C でジョブを中止）。始める前にライブラリを見て、指定のページすべてに訳文がある（`--replace` がない）・要約ノートがある場合は、AI を呼ばずに終わります（`translate` は `registered: false`、`summarize` は `status: exists`）。訳した段落は保存されていて、同じモデルなら `--replace` を付けても AI を呼ばずにそれを使います。訳し直させるには `--replace` と一緒に別の `--model` を指定します（`--effort` だけを変えても訳し直しません）。
 - 要約ノートがある PDF の `summarize` は、`--pages` などを指定しても作り直さず `status: exists` で終わります。別のページや設定で作り直すには `--replace` を付けます。AI を呼んで作り直し、新しい要約ノートを保存して、それがこの PDF の要約になります（前の要約ノートは消さずに残ります。要らなければ `delete`）。`--no-wait` とは一緒に指定できません。
 - 要約ノートを削除した後の `summarize`（`--replace` なし）は、前に作った結果があれば AI を呼ばずにそれを登録し直します（`--pages`・`--full` は使いません）。

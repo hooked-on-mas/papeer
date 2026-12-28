@@ -141,10 +141,11 @@ class UrllibTransport:
         url = self.base_url + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-        headers = {"Accept": "application/json"}
+        pdf = isinstance(body, bytes)
+        data = body if pdf or body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {"Accept": "application/pdf" if path.endswith("/translated.pdf") else "application/json"}
         if data is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = "application/pdf" if pdf else "application/json"
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -187,7 +188,7 @@ class Reconnector(Protocol):
 
 
 class Session:
-    """A connection to one sidecar, with JSON in and out."""
+    """A connection to one sidecar, returning JSON or a translated PDF."""
 
     def __init__(self, transport: Transport, target: Target | None = None, connector: Reconnector | None = None) -> None:
         self.transport = transport
@@ -200,6 +201,8 @@ class Session:
         reply = self.transport.request(method, path, body=body, query=query, timeout=timeout)
         if reply.status >= 400:
             raise error_from_reply(reply.status, reply.body)
+        if path.endswith("/translated.pdf"):
+            return reply.body
         try:
             return reply.json()
         except ValueError:

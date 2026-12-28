@@ -10,6 +10,7 @@ Real processes with the CLI as a program are in tests/test_cli_spawn.py.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -471,6 +472,36 @@ def test_an_unsure_write_is_not_sent_again_but_a_read_is(quick):
 
 def prepared(action: str, **changes: Any) -> dict:
     return {"id": "P", "sha256": SHA, "action": action, "pages": "1", "translatedPages": 0, "noteId": None, **changes}
+
+
+def test_translate_file_exports_without_library_or_overwriting(quick, tmp_path):
+    source = SAMPLE_PDF.read_bytes()
+    route = "/api/ai/sources/" + hashlib.sha256(source).hexdigest()
+    output = tmp_path / "訳文.pdf"
+    result = {"translated_pages": [1], "skipped_pages": [2], "readability_warnings": [{"page": 1}, {"page": 1}]}
+    status = {"translated_pages": [1], "pdf_sha256": hashlib.sha256(source).hexdigest()}
+    transport = FakeTransport({
+        ("PUT", route): {"page_count": 2},
+        ("POST", route + "/translate"): {"job_id": "j1"},
+        ("GET", "/api/jobs/j1"): job_state("succeeded", result=result),
+        ("GET", route): {"translation": status},
+        ("GET", route + "/translated.pdf"): Reply(200, source),
+    })
+    args = ["--json", "translate-file", str(SAMPLE_PDF), "-o", str(output), "--model", "m"]
+    code, stdout, _ = run(args, transport)
+    assert code == 0 and output.read_bytes() == source
+    assert envelope(stdout)["data"] == {"output": str(output.resolve()), "translatedPages": 1, "smallTextPages": [1]}
+    assert "p.2" in envelope(stdout)["warnings"][0]
+    assert "p.1" in envelope(stdout)["warnings"][1]
+    assert transport.bodies("PUT", route) == [source]
+    assert transport.bodies("POST", route + "/translate") == [{"pages": None, "model": "m", "effort": None}]
+    assert not any("/commands/" in p for p in transport.paths())
+    count = len(transport.calls)
+    assert run(args, transport)[0] == 5 and len(transport.calls) == count
+    assert output.read_bytes() == source
+    output.unlink()
+    status["pdf_sha256"] = SHA
+    assert run(args, transport)[0] == 7 and not output.exists()
 
 
 def test_translate_prepares_runs_the_job_and_registers(quick):

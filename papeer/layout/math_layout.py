@@ -11,14 +11,15 @@ from collections import Counter, defaultdict
 import pymupdf as fitz
 
 
-LAYOUT_VERSION = 41
+LAYOUT_VERSION = 45
 MATH_TOKEN = re.compile(r"\[\[PD_MATH_[A-Za-z0-9_]+\]\]")
 _MATH_FONT = re.compile(r"(?:CMMI|CMSY|CMEX|MSAM|MSBM|CMBSY|CMMIB|Math|Symbol|MTMI|MTSY|MTEX|rsfs|LCIRCLE|AdvPSMP|HyhwpEQ)", re.I)
 _SYMBOL = re.compile(r"[=+−×÷∑∏∫√∞≤≥≠≈≡∼∝∂∇∆∈∉⊂⊆⊃⊇∀∃∥⊤⊥∧∨∩∪∅±¬ℝℕℤℚℂα-ωΑ-Ω]|[\U0001d400-\U0001d7ff]")
-_FUNCTIONS = {"sin", "cos", "tan", "log", "ln", "exp", "min", "max", "arg", "argmin", "argmax", "lim", "sup", "inf", "det", "diag", "conv", "var", "cov", "prob", "pr", "tr", "vec", "col", "erf", "erfc", "pid", "nan", "minimize", "maximize"}
+_FUNCTIONS = {"sin", "cos", "tan", "log", "ln", "exp", "min", "max", "arg", "argmin", "argmax", "lim", "sup", "inf", "det", "diag", "conv", "var", "cov", "prob", "pr", "tr", "vec", "col", "erf", "erfc", "pid", "nan"}
 _DISPLAY_OPERATORS = _FUNCTIONS | {"ceil", "floor", "opt", "cvar", "gph", "supp", "obj", "sat", "opx"}
 _DIFFERENTIALS = {"dt", "dx", "dy", "dz", "ds", "du", "dv"}
-_MATH_LABELS = _FUNCTIONS | _DIFFERENTIALS | {"subject", "to", "state", "constraints", "s.t", "lb", "ub", "ref", "or", "and", "for", "if", "not", "otherwise", "else", "when", "then", "with", "cp", "pp", "rp", "lp", "qp", "sdp", "milp", "miqp"}
+RELATION = re.compile(r"[=<>≤≥≠≈≡∈∉⊂⊆⊃⊇⇒⇔↦]")
+_MATH_LABELS = _FUNCTIONS | _DIFFERENTIALS | {"minimize", "maximize", "subject", "to", "state", "constraints", "s.t", "lb", "ub", "ref", "or", "and", "for", "if", "not", "otherwise", "else", "when", "then", "with", "cp", "pp", "rp", "lp", "qp", "sdp", "milp", "miqp"}
 _ATOM = r"(?:[A-Za-zα-ωΑ-Ω](?:_[A-Za-z0-9]+|\^[A-Za-z0-9]+)?(?:\([^()\n]{1,22}\))?|\d+(?:\.\d+)?)"
 _EXPRESSION = re.compile(rf"(?<![A-Za-z]){_ATOM}(?:\s*[=+−×÷≤≥≠≈*/^_]\s*{_ATOM})+(?![A-Za-z])")
 _PROSE_LABEL = re.compile(r"^(?:(?:Assumption|Remark|Theorem|Lemma|Proposition|Corollary|Definition)\s+\d+(?:\.\d+)*\s*:|Proof\s*:)", re.I)
@@ -43,6 +44,24 @@ def has_prose_letters(text: str) -> bool:
     return bool(re.search(r"[A-Za-z]", text) or _ASIAN_PROSE.search(text))
 
 
+def _linked_relations(text: str) -> bool:
+    """Short prose between two relations belongs to the equation's baseline."""
+    matches = list(RELATION.finditer(text))
+    if len(matches) < 2 or re.search(r"[.!?]\s+[A-Z]", text):
+        return False
+    first, last = matches[0].start(), matches[-1].end()
+    # A comparison inside an unfinished set or probability expression
+    # does not delimit the surrounding sentence.
+    if text[:first].count("{") > text[:first].count("}"):
+        return False
+    # The outer operands may have a stacked operator, whose letters
+    # sometimes interleave with an index in the extracted text.
+    outside = re.findall(r"[A-Za-z]{2,}", text[:first] + " " + text[last:])
+    inside = re.findall(r"[A-Za-z]{2,}", text[first:last])
+    return (0 < len(inside) <= 4 and all(w.lower() in _DISPLAY_OPERATORS or
+            re.fullmatch(r"[a-z](?:in|su)|[A-Z]+[a-z]?", w) for w in outside))
+
+
 def formula_only_block(block: dict) -> bool:
     """Recognize equations split into inline crops and upright type, including old caches."""
     if not block.get("formulas"):
@@ -63,6 +82,12 @@ def formula_only_block(block: dict) -> bool:
     words = re.findall(r"[A-Za-z]+", remaining)
     if re.search(r"[=<>≤≥≠≈]", block["text"]) and all(w.lower() in _DISPLAY_OPERATORS for w in words):
         return True
+    # A subscript can precede the first two glyphs of inf/sup, while its
+    # last letter falls inside the following crop. Require a definition
+    # and a full-size operator on the left, not running prose.
+    if (len(words) == 2 and words[0].lower() in _DISPLAY_OPERATORS
+            and re.fullmatch(r"[a-z](?:in|su)", words[1]) and ":=" in block["text"]):
+        return True
     # A two-row cases brace can be encoded in the crop of its first
     # condition. Reflowing that row alone would shrink and move the brace
     # away from the left-hand side and the "otherwise" row.
@@ -73,9 +98,8 @@ def formula_only_block(block: dict) -> bool:
         return True
     # A display ending in a comma can otherwise be joined to the prose on
     # the next page. A stacked limit may interleave a variable with inf/sup.
-    if (len(block["formulas"]) >= 3 and re.search(r"[≤≥].*\bimplies\b.*[≤≥]", block["text"])
-            and all(w.lower() in _DISPLAY_OPERATORS or w == "implies"
-                    or re.fullmatch(r"Prob[A-Z]|[a-z](?:in|su)|[a-zA-Z]", w) for w in words)):
+    if (len(block["formulas"]) >= 3 and _linked_relations(block["text"])
+            and block["text"].lstrip().startswith(MATH_TOKEN.split(protected, maxsplit=1)[0].strip())):
         return True
     # In numbered matrix equations, even operators can have unusable character
     # mappings. Require several crops and only matrix products / short indices.
@@ -154,11 +178,26 @@ def _prose_words(line: dict) -> list[str]:
     text = "".join(c["c"] if _ASIAN_PROSE.search(c["c"])
                    or not c["math_font"] and c["size"] >= size * 0.85 else " " for c in chars)
     asian_words = _ASIAN_PROSE.findall(text)
+    # A short italic line at the end of a theorem can consist entirely
+    # of words that also occur in displays. Look for sentence boundaries
+    # in the unmasked row so a variable or subscript isn't lost.
+    raw = "".join(c["c"] for c in chars)
+    row = raw.strip()
+    # Bitmap equations can leave only conjunctions on a line of prose.
+    # Let the translator reorder conditions with their associated crops.
+    if (row.count("\ufffc") >= 2 and re.search(r"[,;.]", row)
+            and re.search(r"\b(?:and|or)\b", row)
+            and re.search(r"\b(?:for|if|with|when|otherwise)\b", row, re.I)):
+        return ["prose"]
+    if (re.search(r"(?:^|\.\s+)Then\b", row) and "Then" in text
+            or re.fullmatch(r"(?:and|or)\s+[A-Za-zα-ωΑ-Ω\U0001d400-\U0001d7ff][′']?\.", row)
+            or re.match(r"when\s+.+\.$", row) and "when" in text
+            or re.search(r"\swith(?:\s+.+\.)?$", row) and "with" in text and _SYMBOL.search(row)):
+        return ["prose"]
     # In wrapped prose, "x′, and y ..." and "for i = ..., and" can be
     # the only words on their row. They still need translation. Do not
     # promote case labels or a bare "and" between centred equations.
     if re.search(r"\band\b", text):
-        row = "".join(c["c"] for c in chars).strip()
         if (re.fullmatch(r"for\s+[^=]{1,6}=.+,\s*and", row) or
                 re.match(r"^[\U0001d400-\U0001d7ff][′']?,\s+and\s+[\U0001d400-\U0001d7ff]", row)):
             return ["and"]
@@ -167,7 +206,12 @@ def _prose_words(line: dict) -> list[str]:
     # Roman function names are not restricted to a vocabulary (Si, Range,
     # width, user-defined predicates, ...). Their argument list supplies the
     # mathematical context, while the rest of the sentence remains prose.
-    text = re.sub(r"\b[A-Za-z]{2,}(?=\s*\()", " ", text)
+    # A masked variable between a verb and a parenthetical explanation
+    # ("varying x (i.e., ...)") is not whitespace before a function call.
+    if re.search(r"\b(?:i\.e|e\.g)\.,", text) and re.search(r"\.\s+[A-Z][a-z]+,\s*$", text):
+        return ["prose"]
+    text = re.sub(r"\b[A-Za-z]{2,}(?=\s*\()",
+                  lambda m: " " if raw[m.end():].lstrip().startswith("(") else m[0], text)
     return asian_words + [w for w in re.findall(r"[A-Za-z]{2,}", text) if w.lower() not in _MATH_LABELS]
 
 
@@ -580,10 +624,28 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
         # An italic sentence is prose; ordinary italic words are never math.
         math_word = font_math and (len(word[0]) <= 2 or word[0] in _FUNCTIONS
                                   or all(c["math_font"] or c["size"] < size * 0.85 for c in glyphs))
-        if math_word or short_italic or _SYMBOL.search(word[0]):
+        # Bold upright vectors often share a text font with headings. Only
+        # extend across a font change when there is a real mathematical index.
+        indexed = (len(glyphs) > 1 and word[0].isascii()
+                   and any(c["flags"] & 16 or c["font"].startswith("CMBX") for c in glyphs)
+                   and all(c["math_font"] or c["flags"] & 16 or c["font"].startswith("CMBX")
+                           or c["size"] < size * .85 for c in glyphs)
+                   and any(c["math_font"] and c["size"] < size * .85 for c in glyphs[1:]))
+        if math_word or short_italic or indexed or _SYMBOL.search(word[0]):
             selected[word.start():word.end()] = [True] * len(word[0])
     for match in _EXPRESSION.finditer(text):
         if not _ASIAN_PROSE.search(match[0]):
+            selected[match.start():match.end()] = [True] * len(match[0])
+    # A displaced accent can be sorted either side of the variable. Include
+    # the upright base too when the accent is its only mathematical cue.
+    for match in re.finditer(r"[ˆ˜¯](?:[A-Za-z](?![a-z]{2})|[α-ωΑ-Ω])", text):
+        a, b = match.span()
+        if selected[a + 1] or chars[a + 1]["font"].startswith("CMBX"):
+            selected[a:b] = [True, True]
+    # Set operators can touch an italic variable in the text layer. A
+    # subscript between the letters of a limit is not an English word.
+    for match in re.finditer(r"\b(?:int|gph)[A-Z](?![a-z])|\blim\s+inf(?=[a-z]→)", text):
+        if chars[match.end() - 1]["math_font"] or "→" in text[match.end():match.end() + 2]:
             selected[match.start():match.end()] = [True] * len(match[0])
     # TeX can join a roman operator and its lowered index into a single
     # apparent word ("inft", "maxQ"). Protect both if the type actually
@@ -634,6 +696,7 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
         a, b = match.span()
         words = re.findall(r"[A-Za-z]{3,}", match[0])
         if (any(selected[a:b]) and not _ASIAN_PROSE.search(match[0])
+                and not re.search(r"\b(?:if|or|in)\b|\b(?:i\.e|e\.g)\.", match[0])
                 and all(w.lower() in _FUNCTIONS for w in words)):
             selected[a:b] = [True] * (b - a)
     # Include scripts and the punctuation / roman glyphs inside math expressions.
@@ -665,8 +728,11 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
         previous = text[:i].rstrip()
         if (match[1] not in {"and", "are", "has", "was", "for", "can"}
                 and not _MATH_FONT.search(chars[i]["font"])
-                and (not previous or previous[-1] in ".:;" or any(selected[:i]))):
+                and (not previous or previous[-1] in ".:;" or any(selected[:i]) or match[1] in {"priori", "posteriori"})):
             selected[i] = False
+    for match in re.finditer(r"[a-z]{2}['’]s\b", text):
+        if not chars[match.end() - 1]["math_font"]:
+            selected[match.end() - 1] = False
 
     # An italic subsection label ("A. Partitioning scheme") is text, not
     # a mathematical variable. Keep actual expressions such as "A. x = 2".
@@ -681,6 +747,22 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
     # just the variable, so "the ith column" can be written in target order.
     for ordinal in re.finditer(r"\b(?:the|and|or)\s+[\U0001d44e-\U0001d467](𝑡ℎ)(?=\s+[a-zA-Z]|\s*$)", text):
         selected[ordinal.start(1):ordinal.end(1)] = [False, False]
+    # An italic run-in heading may share a subset font with the variable
+    # that precedes it. Keep the word available for translation.
+    for word in re.finditer(r"(?<=\s)[A-Z][a-z]{4,}(?=\.\s+[A-Z])", text):
+        if any(selected[:word.start()]) and not _MATH_FONT.search(chars[word.start()]["font"]):
+            selected[word.start():word.end()] = [False] * len(word[0])
+    # A theorem or a code example can use a math-like face for an entire
+    # logical clause. Keep the expressions on either side as separate crops.
+    for clause in re.finditer(r"\bif and only if\b|\((?:or\s+)?[^()]*\bif\b[^()]*\)", text):
+        for word in re.finditer(r"\b(?:or|if|and|only)\b", clause[0]):
+            a, b = clause.start() + word.start(), clause.start() + word.end()
+            selected[a:b] = [False] * (b - a)
+    # In "(in X) Y" the closing parenthesis belongs to the prose. Do
+    # not bridge it when both X and the following Y use a math font.
+    boundaries = {m.end() - 1 for m in re.finditer(r"\((?:in|i\.e\.,|e\.g\.,)\s+[^()\n]{1,45}\)", text)}
+    for i in boundaries:
+        selected[i] = False
     indices = [i for i, value in enumerate(selected) if value]
     ranges = []
     for i in indices:
@@ -688,10 +770,11 @@ def _math_ranges(chars: list[dict]) -> list[tuple[int, int]]:
         # A prose comma before a separate definition is a clause break.
         # Keep commas inside vectors, function arguments and index sets.
         separate = (gap.strip() == "," and not chars[ranges[-1][1] + gap.index(",")]["math_font"]
-                    and re.match(r"[^\s,=]{1,16}\s*(?:=|\b(?:denotes?|represents?|is|are)\b)", text[i:])
+                    and re.match(r"[^\s,=]{1,16}\s*(?::?=|\b(?:denotes?|represents?|is|are)\b)", text[i:])
                     and all(text[ranges[-1][0]:i].count(a) <= text[ranges[-1][0]:i].count(b)
                             for a, b in ("()", "[]", "{}")))
-        if ranges and not separate and re.fullmatch(r"[\s\d()\[\]{},.;:+*/^_<>|−-]*", gap):
+        if (ranges and not separate and not any(ranges[-1][1] <= stop < i for stop in boundaries)
+                and re.fullmatch(r"[\s\d()\[\]{},.;:+*/^_<>|−ˆ˜¯-]*", gap)):
             ranges[-1] = (ranges[-1][0], i + 1)
         else:
             ranges.append((i, i + 1))
@@ -717,11 +800,15 @@ def _display(line: dict) -> bool:
     math = bool(_SYMBOL.search(text) or any(c["math_font"] for c in chars))
     if _ASIAN_PROSE.search(text) or _TOC_LEADER.search(text):
         return False
+    if (prose and not text.endswith((".", ",", ";")) and _linked_relations(text)
+            and not any(c["flags"] & 2 and not c["math_font"] for c in chars)):
+        return True
     optimization_label = bool(re.fullmatch(r'[A-Z]{1,5}\s*:\s*(?:min|max|inf|sup)', text)
                               or re.match(r"[A-Z]{1,5}\s*:", text) and math
                               and all(len(w) <= 3 or w.lower() in _FUNCTIONS for w in prose))
     subscript_fragment = bool(re.fullmatch(r'[A-Za-z]\d{1,3}', text))
-    return optimization_label or subscript_fragment or text.lower() in _FUNCTIONS or (math and not prose) or (
+    limit = bool(re.fullmatch(r"lim\s+(?:sup|inf)", text))
+    return optimization_label or subscript_fragment or limit or text.lower() in _FUNCTIONS or (math and not prose) or (
         not prose and any(c["flags"] & 2 for c in chars) and len(text) < 90)
 
 
@@ -782,12 +869,18 @@ def layout_blocks(item: dict, page_number: int, first_index: int) -> list[dict]:
         all_chars = [c for line in group for c in _chars(line)]
         size = sum(c["size"] for c in all_chars) / len(all_chars)
         original, protected, formulas = [], [], []
-        for line in group:
+        for line_index, line in enumerate(group):
             chars = _chars(line)
             text = "".join(c["c"] for c in chars)
             original.append(text)
             offset, parts = 0, []
             for a, b in ([] if kind else _math_ranges(chars)):
+                # A short italic prefix split at the line end is part of
+                # the word on the next line. Keep math fonts and x-axis.
+                if (b - a == 2 and text[a:b].islower() and text[b:].strip() == "-"
+                        and not any(c["math_font"] for c in chars[a:b]) and line_index + 1 < len(group)
+                        and re.match(r"[a-z]{2}", "".join(c["c"] for c in _chars(group[line_index + 1])))):
+                    continue
                 crop = fitz.Rect(chars[a]["bbox"])
                 for c in chars[a + 1:b]:
                     crop |= fitz.Rect(c["bbox"])
@@ -869,6 +962,14 @@ def _wrapped_formula(previous: dict, block: dict) -> bool:
         return False
     if b.width < size * 2 and re.fullmatch(r"[\U0001d400-\U0001d7ffα-ωΑ-Ω][\w′]{0,3}[,.]?", text):
         return bool(re.search(r"(?:\b(?:and|or|of|is|as)|[a-z]{3,})$", previous["text"]))
+    # A constraint can wrap just after a comparison inside nested delimiters.
+    last = previous["formulas"][-1]
+    head = last.get("text", "").rstrip()
+    if (previous["translation_text"].rstrip().endswith(last["token"])
+            and re.search(r"[≤≥=<>]$", head) and b.width < a.width * .45
+            and any(head.count(l) > head.count(r) and text.count(r) > text.count(l)
+                    for l, r in ("()", "[]", "{}"))):
+        return True
     return (b.width < a.width * .45 and text.endswith(".") and "=" in text
             and bool(re.search(r"\b(?:is|equals|becomes)$", previous["text"])))
 
@@ -911,7 +1012,7 @@ def merge_continued_prose(blocks: list[dict]) -> list[dict]:
                 r"\b(?:on|in|of|for|with|to|from|by|and|or|the|a|an|each|every|any|all)\s*$",
                 previous["text"], re.I)
             sentence_tail = (len(previous["text"]) > 60 and not re.search(r"[.!?:;]\s*$", previous["text"])
-                             and re.match(r"(?:is|are|denotes?|represents?)\b", block["text"]))
+                             and re.match(r"(?:is|are|denotes?|represents?|defined as)\b", block["text"]))
             gap = b.y0 - a.y1
             join = aligned and (overlap or ((unfinished or sentence_tail or wrapped_word) and 0 <= gap <= min(
                 previous["font_size"], block["font_size"]) * .45))

@@ -5,7 +5,7 @@ from pathlib import Path
 import pymupdf as fitz
 
 from papeer.pdf.pdf_engine import extract_pdf, translation_units, build_translated_pdf
-from papeer.layout.reference_layout import mark_references, reference_evidence
+from papeer.layout.reference_layout import mark_references, reference_evidence, reference_text_blocks
 
 
 REF = '[1] A. Smith and B. Jones, Robust control. IEEE Transactions, vol. 4, pp. 10-20, 2020.'
@@ -22,6 +22,39 @@ def block(identity, text, page=1, x=40, y=80, right=280):
 
 
 class ReferenceLayoutTests(unittest.TestCase):
+    def test_wrapped_title_needs_consecutive_citation_and_bibliographic_cues(self):
+        tail = block("end", "a robust design”.\n" + entry(5), y=140)
+        doc = dict(pages=[dict(number=1, width=600)],
+                   blocks=[block("h", "References"), block("a", '[4] J. Lee, “On', y=110), tail])
+        mark_references(doc)
+        self.assertEqual(tail["kind"], "reference")
+        for text in ("a robust design”.\n" + entry(8), "This is ordinary prose.\n" + entry(5)):
+            tail["text"] = text
+            mark_references(doc)
+            self.assertEqual(tail["kind"], "text")
+
+    def test_publisher_imprint_and_running_head_do_not_interrupt_references(self):
+        footer = dict(block("f", "Copyright 2020. All rights reserved.", y=760), preserve_source=True, font_size=13)
+        head = dict(block("top", "Journal of Research 2020", page=2, y=25), running_header=True, font_size=13)
+        second = block("b", entry(2), page=2)
+        doc = dict(pages=[dict(number=n, width=600) for n in (1, 2)],
+                   blocks=[block("h", "References"), block("a", entry(1), y=110), footer, head, second])
+        mark_references(doc)
+        self.assertEqual(second["kind"], "reference")
+        self.assertEqual(reference_text_blocks(doc), [(1, ""), (1, entry(1)), (2, entry(2))])
+
+    def test_author_list_split_before_a_column_break_needs_a_venue_after_it(self):
+        authors = block("a", "Jill Green, John Doe, and Chris White.\nA study of", x=60, y=122)
+        tail = block("b", "feedback control. IEEE Transactions, 2021.", x=310, right=550)
+        doc = dict(pages=[dict(number=1, width=600, reading_order=dict(columns=2))],
+                   blocks=[block("h", "References", y=60), block("n", "[4] Jane Brown, Peter Adams,", y=100),
+                           authors, tail])
+        mark_references(doc)
+        self.assertEqual(authors["kind"], "reference")
+        tail["text"] = "ordinary prose without a publication date."
+        mark_references(doc)
+        self.assertEqual(authors["kind"], "text")
+
     def test_wrapped_entry_tail_and_following_entry_keep_bibliographic_evidence(self):
         tail = 'Control, F. W. Vaandrager, Ed. Lecture Notes in Computer Science, 1999, pp. 31-45.'
         self.assertTrue(reference_evidence(tail + '\n' + REF))
