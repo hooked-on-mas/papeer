@@ -41,9 +41,9 @@ test('what is opened comes at once, before all the rest, and the last one opened
   const f = want('f'); await settle(); assert.deepEqual(line.started, ['a', 'b', 'f']);
   await line.finish('a'); assert.deepEqual(line.started, ['a', 'b', 'f'], 'the line is left to the open screen');
   const e = want('e'), d = want('d'); await settle(); assert.deepEqual(line.started, ['a', 'b', 'f', 'e']);
-  await line.finish('f'); await f; assert.equal(read, 1); assert.deepEqual(line.started.at(-1), 'd');
+  await line.finish('f'); await f; assert.equal(read, 1); assert.deepEqual(line.started.slice(-1)[0], 'd');
   await line.finish('e'); await line.finish('d'); await Promise.all([e, d]);
-  await arrivals.want('d'); assert.equal(line.started.at(-1), 'c');
+  await arrivals.want('d'); assert.equal(line.started.slice(-1)[0], 'c');
 });
 
 test('with the rest held back, only what is opened or chosen comes, and the choice is remembered', async () => {
@@ -75,7 +75,7 @@ test('an opened file is asked for however many failed before it, and every wait 
   await line.finish('a'); for (const id of ['b', 'c']) await line.fail(id); assert.deepEqual(line.started, ['a', 'b', 'c', 'd', 'e', 'f']);
   await line.fail('e'); assert.equal(line.started.length, 6, 'the rest waits'); assert.equal(arrivals.busy, true);
   const waits = ['g', 'b', 'c'].map(id => assert.rejects(arrivals.want(id), /lost/)); await settle(); assert.deepEqual(line.started.slice(6), ['g', 'b']);
-  await line.fail('d'); await line.fail('f'); await line.fail('g'); assert.equal(line.started.at(-1), 'c'); await line.fail('b'); await line.fail('c'); await Promise.all(waits);
+  await line.fail('d'); await line.fail('f'); await line.fail('g'); assert.equal(line.started.slice(-1)[0], 'c'); await line.fail('b'); await line.fail('c'); await Promise.all(waits);
   assert.equal(arrivals.busy, false);
 });
 
@@ -93,7 +93,7 @@ test('a full device stops the rest until the reader goes on; an opened file is s
   const full = Object.assign(new Error('no room'), { name: 'QuotaExceededError' }), arrivals = new FileArrivals(), line = receiver(arrivals), ids = ['a', 'b', 'c', 'd', 'e'];
   arrivals.setMissing(ids.map(id => file(id))); arrivals.setOrder(ids); await line.open(); await line.fail('a', full); assert.equal(arrivals.getSnapshot().full, true);
   await line.finish('b'); await line.finish('c'); await line.open(); assert.deepEqual(line.started, ['a', 'b', 'c'], 'nor does the next pass go on');
-  const e = assert.rejects(arrivals.want('e'), (error: unknown) => isStorageFull(error)); await settle(); assert.equal(line.started.at(-1), 'e'); await line.fail('e', full); await e;
+  const e = assert.rejects(arrivals.want('e'), (error: unknown) => isStorageFull(error)); await settle(); assert.equal(line.started.slice(-1)[0], 'e'); await line.fail('e', full); await e;
   arrivals.goOn(); await settle(); assert.equal(arrivals.getSnapshot().full, false); assert.deepEqual(line.started.slice(4), ['a', 'd', 'e']);
 });
 

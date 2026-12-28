@@ -143,9 +143,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   // Annotation changes must not restart an in-flight read-only search.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const searchPages = useMemo(() => structuredClone(searchSource), [searchSignature]);
-  // Both main and reference project pending annotations over the same accepted structure.
+  // Both main and reference project pending annotations over the same accepted structure, which is not
+  // renewed during input either: a stroke saved while the next one is drawn is still only in the session.
   const displayedPage = (accepted: Page | null, pool: 'original' | 'translated') => accepted
-    ? projectReferenceAnnotations(accepted, state.document, state.phase !== 'idle', pool) : null;
+    ? projectReferenceAnnotations(accepted, state.document, state.phase !== 'idle' || state.inputActive, pool) : null;
   const originalPage = displayedPage(reader.resolvePage('original'), 'original'), translatedPage = displayedPage(reader.resolvePage('translated'), 'translated');
   const referenceResolution = reader.resolveReference();
   const referencePage = referenceResolution.status === 'ready'
@@ -471,9 +472,17 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const status = !state.ready ? '読み込み中…' : state.phase === 'saving' ? '保存中…'
     : state.phase !== 'idle' ? '未保存の変更があります' : deleted ? 'この資料は削除されています（閲覧のみ）' : replication.suspended ? (localOnly ? '保存済み' : '保存済み（同期は停止中）') : replication.error ? '保存済み・同期できませんでした（「同期」で再試行）'
       : pendingCount === null ? '保存済み・同期を確認中' : pendingCount ? (replication.running ? '保存済み・同期中…' : '保存済み・同期待ち') : '保存・同期済み';
+  const waitingToChange = useRef(false);
   const runDocumentChange = async (build: (document: DocumentSnapshot, batchId: string) => PageChange[], selectId?: string, report = true) => {
     if (!initialized || deleted || kind !== 'notebook' || !lifetime.current.active) return { status: 'refused', reason: 'notebook-unavailable' } as const;
+    if (waitingToChange.current) return { status: 'refused', reason: 'notebook-change-waiting' } as const;
     setCommandError('');
+    if (session.getSnapshot().phase === 'saving') {
+      // The page stays writable while its last strokes are being saved; a change to the pages comes after them.
+      waitingToChange.current = true;
+      try { await session.retry(); } finally { waitingToChange.current = false; }
+      if (!lifetime.current.active || deletedRef.current) return { status: 'refused', reason: 'notebook-unavailable' } as const;
+    }
     const result = await session.buildDocumentEdit(build);
     if (!lifetime.current.active) return result;
     if (result.status === 'refused' && report) setCommandError('ページを変更できません。入力・保存状態を確認してください。');

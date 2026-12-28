@@ -33,10 +33,45 @@ from test_workflow import FakeProvider
 # instructions reordered, with small wording changes) without raising BUILTIN_PROMPT_REVISION.
 # 2026-10-17: explicitly include algorithm instructions in the existing requirement to
 # translate all prose. Keep revision 1: this clarification does not invalidate saved translations.
-BUILTIN_TRANSLATION_PROMPT_SHA256 = 'a5a92afd442cc8a6288343b142829ffc4e36047ba1c4a997a8249927490b0417'
+BUILTIN_TRANSLATION_PROMPT_SHA256 = '64c6308270719de321ae2733275a7866b77f3edeab12192538a0d75e9448fa35'
 
 
 class PageSelectionTests(unittest.TestCase):
+    def test_partial_translation_keeps_bookmarks_and_links_in_both_directions(self):
+        class ReferenceProvider(FakeProvider):
+            def generate(self, instruction, data, schema=None):
+                blocks = json.loads(data)["blocks"]
+                return json.dumps({"translations": [
+                    {"id": block["id"], "text": "図2を参照する。" if "Fig." in block["text"] else "結果"}
+                    for block in blocks]})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.pdf"
+            with fitz.open() as pdf:
+                for _ in range(2):
+                    page = pdf.new_page(width=400, height=500)
+                    page.insert_text((40, 80), "Results", fontsize=15)
+                    page.insert_text((40, 160), "For details see Fig. 2 in the discussion.")
+                for index in range(2):
+                    page = pdf[index]
+                    page.insert_link({"kind": fitz.LINK_GOTO, "from": page.search_for("2")[0],
+                                      "page": 1 - index, "to": fitz.Point(0, 250)})
+                pdf.set_toc([[1, "Results", 1], [1, "Results", 2]])
+                pdf.save(source)
+            library = Papers(root / "library")
+            identity, _ = library.import_pdf(source)
+            service = PaperService(library, ReferenceProvider(), threading.Event())
+            service.translate(identity, {1})
+            report = service.translate(identity, {2})
+            self.assertEqual(report["preserved_pages"], [1])
+            with fitz.open(library.folder(identity) / "translated.pdf") as pdf:
+                self.assertEqual(pdf.get_toc(), [[1, "結果", 1], [1, "結果", 2]])
+                for index, page in enumerate(pdf):
+                    link, = page.get_links()
+                    self.assertEqual((link["page"], link["to"].y), (1 - index, 250))
+                    self.assertTrue(link["from"].intersects(page.search_for("2")[0]))
+
     def test_partial_translation_preserves_stale_pages_during_and_after_run(self):
         for change in ('protocol', 'model'):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:

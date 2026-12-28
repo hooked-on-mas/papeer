@@ -1,6 +1,6 @@
 import type { AnnotationChange, DocumentEditBatch, DocumentSnapshot, EditBatch, PageChange, PageEditBatch, EditIntent, ResolutionBatch } from '../../../runtime/edits/contracts.ts';
 import type { EditIntentRepository, HistoryRecord } from '../../../runtime/edits/ports.ts';
-import { BatchCommitSession } from '../../../runtime/edits/batchCommitSession.ts';
+import { BatchCommitSession, type BatchCommitState } from '../../../runtime/edits/batchCommitSession.ts';
 import { EditGraph } from '../../../runtime/edits/editGraph.ts';
 import { applyBatch, canonicalJson } from '../../../runtime/edits/editModel.ts';
 import { activeDocumentPages, documentContent, pageExpectation } from '../../../runtime/edits/documentPages.ts';
@@ -20,7 +20,7 @@ export type DocumentEditState = {
   surfaces: Record<string, DocumentSurfaceState>;
 };
 type InputState = { token: symbol; phase: 'idle' | 'drawing' | 'text' | 'annotation' };
-type Pending = { command: HistoryCommand; before: DocumentSnapshot; after: DocumentSnapshot; lifecycle: BatchCommitSession };
+type Pending = { command: HistoryCommand; before: DocumentSnapshot; after: DocumentSnapshot; lifecycle: BatchCommitSession; undoRequested?: boolean };
 function immutableView<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutableView(child);
@@ -40,6 +40,10 @@ export class DocumentEditSession {
   private readonly inputs = new Map<string, InputState>();
   private readonly listeners = new Set<() => void>();
   private pending?: Pending;
+  /** Page edits made while `pending` is still being saved, oldest first. Each starts from the version before it and is
+   * written (and entered in the recovery journal, which holds one operation) only once that one is durable. */
+  private queued: Pending[] = [];
+  private saving?: Promise<void>;
   private resolution?: { batch: ResolutionBatch; lifecycle: BatchCommitSession };
   private resolutionDiscarding = false;
   private readGeneration = 0;
@@ -91,6 +95,12 @@ export class DocumentEditSession {
     this.state = immutableView({ ...this.state, ...fields, inputActive: [...this.inputs.values()].some(input => input.phase !== 'idle')
       || Object.values(surfaces).some(surface => surface.textDraft !== null || surface.annotationDraft != null) }); this.listeners.forEach(listener => listener());
   }
+  private historyFields(version: string): Pick<DocumentEditState, 'error' | 'canUndo' | 'canRedo'> {
+    let error = '';
+    try { this.history.restore(this.versions(), version, this.records); } catch (cause) { error = String(cause); }
+    const history = this.history.getSnapshot();
+    return { error, canUndo: !error && history.undo.length > 0, canRedo: !error && history.redo.length > 0 };
+  }
   private versions(pending = this.pending) {
     return {
       batch: (id: string) => id === pending?.command.batch.id ? pending.command.batch : this.batches.get(id),
@@ -119,15 +129,8 @@ export class DocumentEditSession {
       if (mayAdopt && preferred !== undefined) this.preferredVersion = preferred;
       this.graph = graph;
       this.batches = new Map(read.checkpoint.batches.map(batch => [batch.id, batch])); this.records = read.history;
-      let error = '';
-      if (document) {
-        try { this.history.restore(this.versions(), document.version, read.history); }
-        catch (cause) { error = String(cause); }
-      }
-      const history = this.history.getSnapshot();
       const fields: Partial<DocumentEditState> = { ready: true, document: document ?? null, heads: read.heads, selectedVersion: document?.version ?? null,
-        phase: 'idle', error, canUndo: !error && !!document && history.undo.length > 0,
-        canRedo: !error && !!document && history.redo.length > 0 };
+        phase: 'idle', ...(document ? this.historyFields(document.version) : { error: '', canUndo: false, canRedo: false }) };
       if (recovered) {
         const { intent } = recovered, request = intent.request;
         if ('batch' in request && request.batch.kind === 'resolution') {
@@ -165,10 +168,7 @@ export class DocumentEditSession {
     this.readGeneration++;
     this.preferredVersion = undefined;
     this.explicitCheckout = true;
-    let error = '';
-    try { this.history.restore(this.versions(), version, this.records); } catch (cause) { error = String(cause); }
-    const history = this.history.getSnapshot();
-    this.update({ document, selectedVersion: version, error, canUndo: !error && history.undo.length > 0, canRedo: !error && history.redo.length > 0 });
+    this.update({ document, selectedVersion: version, ...this.historyFields(version) });
     return true;
   }
   claimPage(pageId: string, token: symbol): boolean {
@@ -182,8 +182,18 @@ export class DocumentEditSession {
     // Reclaiming even with the same token invalidates callbacks from the released form.
     this.update(draft ? this.surfaceFields(pageId, { annotationDraft: { ...draft, draftId: this.makeId() } }) : {}); return true;
   }
+  /** The newest edit not known to be durable yet. */
+  private get latest(): Pending | undefined { return this.queued[this.queued.length - 1] ?? this.pending; }
+  /** Writing on a page does not wait for the save of the stroke before. A change to the pages themselves, an edit being
+   * undone and a save that failed have to be settled first, but input begun before a failure may still be finished. */
+  private canFollowPending(pageId: string): boolean {
+    const latest = this.latest;
+    if (!latest) return true;
+    if (latest.command.batch.kind !== 'page' || latest.undoRequested || latest.lifecycle.getSnapshot().undoRequested) return false;
+    return this.state.phase === 'saving' || (this.inputs.get(pageId)?.phase ?? 'idle') !== 'idle';
+  }
   canEditPage(pageId: string, token: symbol): boolean {
-    return this.enabled() && this.state.ready && !!this.state.document && !this.pending && !this.resolution
+    return this.enabled() && this.state.ready && !!this.state.document && this.canFollowPending(pageId) && !this.resolution
       && (this.state.heads.length <= 1 || this.explicitCheckout)
       && this.inputs.get(pageId)?.token === token
       && activeDocumentPages(this.state.document).some(page => page.id === pageId)
@@ -240,7 +250,7 @@ export class DocumentEditSession {
   }
   beginAnnotationDraft(pageId: string, token: symbol, input: AnnotationDraftStart): string | null {
     const page = this.ownedPage(pageId, token);
-    if (!page || !this.canEditPage(pageId, token) || this.inputs.get(pageId)?.phase !== 'idle'
+    if (!page || this.pending || !this.canEditPage(pageId, token) || this.inputs.get(pageId)?.phase !== 'idle'
       || Object.values(this.state.surfaces).some(surface => surface.textDraft || surface.annotationDraft)) return null;
     try {
       const draftId = this.makeId();
@@ -309,17 +319,18 @@ export class DocumentEditSession {
   }
   canNavigate = () => !this.pending && !this.resolution && [...this.inputs.values()].every(input => input.phase === 'idle')
     && Object.values(this.state.surfaces).every(surface => !surface.textDraft && !surface.annotationDraft);
-  private refusal(pageId?: string, token?: symbol, allowPageInput = false): string | undefined {
+  private refusal(pageId?: string, token?: symbol, allowPageInput = false, mayFollow = false): string | undefined {
     if (!this.enabled()) return 'session-inactive';
     if (!this.state.ready || !this.state.document) return 'not-ready';
-    if (this.pending || this.resolution) return 'pending-save';
+    if (this.resolution || (this.pending && !(mayFollow && pageId && this.canFollowPending(pageId)))) return 'pending-save';
     if (this.state.heads.length > 1 && !this.explicitCheckout) return 'checkout-required';
     if (pageId && (!token || this.inputs.get(pageId)?.token !== token)) return 'editor-owner';
     if ([...this.inputs].some(([id, input]) => input.phase !== 'idle' && !(allowPageInput && id === pageId && input.token === token))
       || Object.entries(this.state.surfaces).some(([id, surface]) => (surface.textDraft || surface.annotationDraft) && !(allowPageInput && id === pageId))) return 'input-active';
   }
+  /** May follow an edit that is still being saved; the returned promise settles when nothing is left to save. */
   async commitPageInput(pageId: string, token: symbol, changes: AnnotationChange[], baseVersion?: string): Promise<DocumentCommandResult> {
-    const reason = this.refusal(pageId, token, true); if (reason) return { status: 'refused', reason };
+    const reason = this.refusal(pageId, token, true, true); if (reason) return { status: 'refused', reason };
     if (this.state.surfaces[pageId]?.annotationDraft) return { status: 'refused', reason: 'annotation-draft-operation-required' };
     const current = this.state.document!, page = activeDocumentPages(current).find(value => value.id === pageId);
     if (!page) return { status: 'refused', reason: 'missing-page' };
@@ -388,10 +399,12 @@ export class DocumentEditSession {
     const record = history ?? { operationId: batch.id, beforeVersion: before.version, afterVersion: batch.id, undoRequested: false };
     const command = { batch, history: record, affectedPages: affectedPages ?? this.affectedPages(batch, before) };
     this.readGeneration++;
-    this.pending = this.createPending(command, before, after);
+    const next = this.createPending(command, before, after), follows = !!this.pending;
+    if (follows) this.queued.push(next); else this.pending = next;
     this.update({ ...accepted?.(), document: after, selectedVersion: after.version, affectedPages: command.affectedPages,
-      phase: 'saving', error: '', canUndo: !history?.action, canRedo: false });
-    await this.retry();
+      canUndo: !history?.action, canRedo: false, ...(follows ? {} : { phase: 'saving', error: '' }) });
+    // Behind a failed save it waits, like that one, for the retry the reader asks for.
+    await (follows ? this.saving : this.retry());
     return { status: 'applied', operationId: batch.id };
   }
   private affectedPages(batch: PageEditBatch | DocumentEditBatch, before: DocumentSnapshot): string[] {
@@ -420,26 +433,61 @@ export class DocumentEditSession {
       this.preferredVersion = pending.batch.id; this.resolution = undefined;
       this.update({ ready: false, phase: 'idle', canUndo: false, canRedo: false }); await this.refresh(); return;
     }
-    const pending = this.pending; if (!pending) return;
-    this.update({ phase: 'saving', error: '' });
-    await pending.lifecycle.flush();
-    if (this.pending !== pending) return;
-    const result = pending.lifecycle.getSnapshot();
-    if (pending.lifecycle.canLeave()) {
-      const preferred = result.phase === 'cancelled' ? pending.before.version : result.phase === 'undone' ? result.inverseId : pending.after.version;
-      // Polling may start synchronously when pending is released. Preserve the
-      // chosen outcome until a read adopts it, even if that read is superseded.
-      this.preferredVersion = preferred;
-      this.pending = undefined; this.update({ ready: false, phase: 'idle', canUndo: false, canRedo: false });
-      await this.refresh();
-    } else this.update({ phase: result.phase === 'unknown' ? 'unknown' : 'aborted', error: result.error });
+    if (!this.pending) return;
+    if (!this.saving) this.update({ phase: 'saving', error: '' });
+    this.saving ??= this.saveInOrder();
+    await this.saving;
+  }
+  /** One run at a time: everyone who asks meanwhile waits for it, and edits queued meanwhile join it. */
+  private async saveInOrder(): Promise<void> {
+    let failed: BatchCommitState | undefined;
+    try {
+      for (let pending = this.pending; pending; pending = this.pending) {
+        const written = pending.lifecycle.flush();
+        // Undone while it waited: written first and then reversed, so that it can be redone.
+        if (pending.undoRequested) pending.lifecycle.requestUndo();
+        await written;
+        // An Undo asked for as the write ended starts another one.
+        while (pending.lifecycle.getSnapshot().phase === 'saving') await pending.lifecycle.flush();
+        const result = pending.lifecycle.getSnapshot();
+        if (!pending.lifecycle.canLeave()) { failed = result; break; }
+        // Only writing on a page goes on at once. After a change to the pages the view first moves to the page it concerns.
+        if (result.phase === 'durable' && pending.command.batch.kind === 'page') { this.adopt(pending); continue; }
+        // Polling may start synchronously when pending is released. Preserve the
+        // chosen outcome until a read adopts it, even if that read is superseded.
+        this.preferredVersion = result.phase === 'cancelled' ? pending.before.version : result.phase === 'undone' ? result.inverseId : pending.after.version;
+        this.pending = undefined; this.update({ ready: false, phase: 'idle', canUndo: false, canRedo: false });
+      }
+    } finally { this.saving = undefined; } // Together with the last look at `pending`: a later edit starts its own run.
+    if (failed) this.update({ phase: failed.phase === 'unknown' ? 'unknown' : 'aborted', error: failed.error });
+    else await this.refresh();
+  }
+  /** What was written joins the versions held here, so the next input need not wait for the read that follows. */
+  private adopt({ command, after }: Pending) {
+    this.graph!.receive([command.batch]); this.batches.set(command.batch.id, command.batch);
+    this.records = [...this.records, command.history];
+    this.preferredVersion = undefined; // It is a head now, and stays the selected version among several.
+    this.pending = this.queued.shift();
+    const heads = this.graph!.getView().heads;
+    this.update(this.pending ? { heads } : { heads, phase: 'idle', ...this.historyFields(after.version) });
   }
   async undo(): Promise<DocumentCommandResult> {
     if (!this.enabled()) return { status: 'refused', reason: 'session-inactive' };
-    if (this.pending) {
-      if (this.pending.command.history.action) return { status: 'refused', reason: 'pending-history-save' };
-      const id = this.pending.command.batch.id;
-      this.pending.lifecycle.requestUndo(); await this.retry(); return { status: 'applied', operationId: id };
+    const latest = this.latest;
+    if (latest) {
+      if (latest.command.history.action) return { status: 'refused', reason: 'pending-history-save' };
+      if (this.state.inputActive) return { status: 'refused', reason: 'input-active' };
+      const operationId = latest.command.batch.id;
+      if (latest === this.pending) latest.lifecycle.requestUndo();
+      else if (this.state.phase === 'saving') latest.undoRequested = true;
+      else {
+        // Behind a failed save it was never sent, so taking it back needs no write.
+        this.queued.pop(); this.readGeneration++;
+        this.update({ document: latest.before, selectedVersion: latest.before.version, affectedPages: latest.command.affectedPages,
+          canUndo: !this.latest?.command.history.action });
+        return { status: 'applied', operationId };
+      }
+      await this.retry(); return { status: 'applied', operationId };
     }
     return this.compensate('undo');
   }

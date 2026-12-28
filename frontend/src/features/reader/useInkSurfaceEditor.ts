@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { boundsOf, fitInk, transformInk, type InkStroke, type Point } from '../ink/inkGeometry';
 import type { InkEditor, InkPreferences } from './inkEditor';
 import { onScreen } from './navigation/pageTurn';
@@ -6,6 +6,10 @@ import { INK_TOOLBAR_SLOT } from './WritingToolbar';
 
 export type InkSurfaceSource = {
   strokes: InkStroke[]; ready: boolean;
+  /** An earlier edit is still being saved; the next one may follow it. */
+  saving?: boolean;
+  /** Something is being drawn or typed, and an edit now would cut it off. */
+  inputActive?: boolean;
   change(strokes: InkStroke[]): void;
   undo?(): void; redo?(): void;
   /** Explicit history admission can remain available during a pending canonical save. */
@@ -95,10 +99,23 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
     else if (clipboard) insert(clipboard.strokes, clipboard.ratio);
   };
   const hasClipboard = source.operations ? source.operations.hasClipboard : !!clipboard?.strokes.length;
+  const waitingStyle = useRef<{ ids: string[]; color?: string; width?: number } | null>(null);
+  useLayoutEffect(() => {
+    const waiting = waitingStyle.current;
+    if (!waiting || !writable || source.saving || source.inputActive) return;
+    waitingStyle.current = null;
+    const ids = waiting.ids.filter(id => strokes.some(stroke => stroke.id === id));
+    // After an Undo the change it followed is gone, so it goes too.
+    if (ids.length && !source.canRedo) source.operations?.commit({ ...waiting, type: 'style', ids });
+  });
   const style = (values: { color?: string; width?: number }) => {
     if (!writable) return;
     if (selected.length) {
-      if (source.operations) source.operations.commit({ type: 'style', ids: selectedIds, ...values });
+      // A colour being dragged reports every shade on the way: during a save only the latest is kept, for one edit after it.
+      if (source.operations && source.saving) {
+        const waiting = waitingStyle.current;
+        waitingStyle.current = { ...(waiting?.ids.join() === selectedIds.join() ? waiting : {}), ids: selectedIds, ...values };
+      } else if (source.operations) source.operations.commit({ type: 'style', ids: selectedIds, ...values });
       else replaceSelected(selected.map(stroke => ({ ...stroke, ...values })));
       return;
     }
@@ -135,7 +152,8 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
       const distance = event.shiftKey ? .01 : .001;
       const delta: Point = [key === 'arrowleft' ? -distance : key === 'arrowright' ? distance : 0,
         (key === 'arrowup' ? -distance : key === 'arrowdown' ? distance : 0) / ratio];
-      action = () => transformSelected(1, 0, delta);
+      // A held key repeats faster than a move can be saved: skip repeats instead of piling them up.
+      action = event.repeat && source.saving ? () => {} : () => transformSelected(1, 0, delta);
     }
     if (action) { event.preventDefault(); event.stopPropagation(); beforeCommand.current?.(); action(); }
   };

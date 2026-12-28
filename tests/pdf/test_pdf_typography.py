@@ -5,10 +5,49 @@ import unittest
 import pymupdf as fitz
 
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf, translation_units
-from papeer.pdf.pdf_typography import FONT_DIRECTORY, TextStyle, first_line_indented, heading_space, merge_wrapped_headings, reading_space, running_headers, text_style, text_html
+from papeer.pdf.pdf_typography import (
+    FONT_DIRECTORY, TextStyle, first_line_indented, heading_space, is_numbered_math_list,
+    caption_lines, merge_wrapped_headings, preserve_imprint, reading_space, running_headers, text_style, text_html,
+)
 
 
 class TypographyTests(unittest.TestCase):
+    def test_publisher_and_linked_authors_are_left_in_place(self):
+        def line(index, y, size, text):
+            return dict(id=f"p1b{index}", page=1, kind="text", bbox=[32,y,510,y+size], font_size=size, text=text)
+        blocks = [line(1, 30, 10, "Journal homepage: www.example.org"),
+                  line(2, 75, 15, "Estimating the\nsystem state"),
+                  line(3, 100, 11, "A. Author, B. Author"),
+                  line(4, 117, 8, "Department of Engineering, City University"),
+                  line(5, 170, 10, "Abstract"),
+                  line(6, 690, 8, "E-mail address: name@example.org")]
+        doc = dict(title="Estimating the system state", pages=[dict(height=750)], blocks=blocks)
+        preserve_imprint(doc)
+        self.assertEqual([u["block"] for u in translation_units(doc)], ["p1b2","p1b5"])
+        doc["blocks"] = [line(2, 75, 15, doc["title"]), line(3, 100, 11, "Abstract"),
+                         line(4, 117, 8, "The University of X collected these measurements.")]
+        preserve_imprint(doc)
+        self.assertEqual(len(translation_units(doc)), 3)
+
+    def test_only_consecutive_panel_labels_start_new_caption_lines(self):
+        self.assertEqual(caption_lines("図2 結果。（a）前。(b) 後。"), "図2 結果。\n（a）前。\n(b) 後。")
+        text = "図3 図2(b)と図4(a)の比較。"
+        self.assertEqual(caption_lines(text), text)
+
+    def test_subsection_above_body_in_same_block_keeps_its_own_weight(self):
+        block = dict(page=9, kind="text", font_size=8, bbox=[30, 125, 280, 225],
+                     text="6.3.3. Allocation algorithm\nThe algorithm starts with equal shares.")
+        style = text_style(block, 9, 800)
+        self.assertEqual(style.role, "runin")
+        html = text_html("6.3.3. リスク配分の手順\n初期値は均等配分とする。", style, {})
+        self.assertIn('font-weight:bold">6.3.3. リスク配分の手順</span>', html)
+        self.assertNotIn("初期値は均等配分とする。</span>", html)
+
+    def test_uppercase_journal_volume_is_not_the_article_title(self):
+        header = dict(page=1, kind="text", font_size=7, bbox=[38, 36, 552, 45],
+                      text="JOURNAL OF CONTROL, VOL. 56, NO. 7, JULY 2011")
+        self.assertEqual(text_style(header, 10, 800).role, "footer")
+
     def test_short_paragraph_uses_adjacent_body_space_before_shrinking(self):
         with tempfile.TemporaryDirectory() as temporary:
             source, output = Path(temporary) / 'source.pdf', Path(temporary) / 'output.pdf'
@@ -60,6 +99,14 @@ class TypographyTests(unittest.TestCase):
         self.assertIn('OF UNCERTAIN', merged[0]['translation_text'])
         self.assertEqual(text_style(merged[0], 10, 792).role, 'title')
 
+    def test_short_bold_title_is_distinct_from_the_small_caps_author_line(self):
+        title = dict(page=1, font_size=9.83, bold_heading=True, bbox=[166, 111, 351, 121],
+                     text="RANDOM CONVEX PROGRAMS∗", formulas=[dict(text="∗")])
+        self.assertEqual(text_style(title, 8.8, 792).role, "title")
+        author = dict(title, text="ALICE ANN ADAMS†", font_size=7.9, bold_heading=False)
+        self.assertEqual(text_style(author, 8.8, 792).role, "body")
+        self.assertNotEqual(text_style(dict(title, page=2), 8.8, 792).role, "title")
+
     def test_bibliography_type_does_not_hide_smaller_footnotes(self):
         from papeer.layout.reading_flow import footnote_ids, source_body_size
         body = dict(id='body', page=1, kind='text', font_size=10, bbox=[40, 80, 280, 500],
@@ -70,7 +117,8 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(footnote_ids([body, note, *refs], 792), {'note'})
 
     def test_lettered_subsections_use_heading_typography(self):
-        for text in ("A. Partitioning scheme", "B. Problem formulation"):
+        for text in ("A. Partitioning scheme", "B. Problem formulation",
+                     "A.1 Matrices in Equation (15)", "B.2.1. Proof of Equation (33)"):
             block = dict(text=text, bbox=[40, 90, 180, 101], font_size=10, formulas=[])
             self.assertEqual(text_style(block, 10, 792).role, "subsection")
         for label in ("I.", "V.", "X.", "III."):
@@ -253,6 +301,31 @@ class TypographyTests(unittest.TestCase):
         distant = dict(body, bbox=[40, 400, 280, 425], text="An introductory paragraph. " * 3)
         self.assertEqual(reading_space(lead, style, [lead, distant], bounds, []).x1, 280)
 
+    def test_indented_lead_in_keeps_its_indent_and_stops_before_the_equation(self):
+        lead = dict(id="lead", bbox=[90, 442, 115, 452], text="Thus,", font_size=10)
+        body = dict(id="body", bbox=[72, 390, 441, 440], text="Previous paragraph. " * 6, font_size=10)
+        formula = dict(id="equation", bbox=[175, 441, 355, 456], kind="formula")
+        style = TextStyle("body", 10, 1.4)
+        bounds = fitz.Rect(0, 0, 612, 792)
+        space = reading_space(lead, style, [body, lead], bounds, [])
+        self.assertEqual((space.x0, space.x1), (90, 441))
+        blocked = reading_space(lead, style, [body, lead, formula], bounds, [])
+        self.assertEqual((blocked.x0, blocked.x1), (90, 172))
+
+    def test_numbered_math_rows_can_use_their_column_width_as_a_group(self):
+        conditions = dict(id="list", bbox=[308, 509, 484, 550], font_size=8, formulas=[{"text": "x"}],
+                          text="1. If x > 1\n2. If x > 0\n3. If x < 0\n4. If x < -1")
+        body = dict(id="body", bbox=[307, 407, 558, 477], text="Previous paragraph. " * 6, font_size=8)
+        bounds = fitz.Rect(0, 0, 595, 794)
+        style = TextStyle("body", 8.8, 1.4)
+        self.assertTrue(is_numbered_math_list(conditions))
+        self.assertFalse(is_numbered_math_list(dict(conditions, formulas=[])))
+        self.assertFalse(is_numbered_math_list(dict(conditions, text="1. If x > 1\n3. If x < 0")))
+        space = reading_space(conditions, style, [body, conditions], bounds, [])
+        self.assertEqual(space.x1, 558)
+        blocked = reading_space(conditions, style, [body, conditions], bounds, [fitz.Rect(520, 540, 530, 548)])
+        self.assertEqual(blocked.x1, 517)
+
     def test_overlapping_translated_fragments_share_layout_without_mutating_cache(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -280,6 +353,15 @@ class TypographyTests(unittest.TestCase):
         block = {"page": 1, "bbox": [120, 170, 490, 240], "font_size": 17,
                  "text": "A Unifying Framework to Uncertainty Quantification of Polynomial Systems Subject to Aleatory and Epistemic Uncertainty"}
         self.assertEqual(text_style(block, 11, 792).role, "title")
+
+    def test_wrapped_title_on_a_small_type_first_page(self):
+        title = dict(page=1, bbox=[38, 162, 431, 192], font_size=13,
+                     text="Optimal control with joint chance constraints\nusing polynomial chaos ⋆",
+                     formulas=[{"text": "⋆"}])
+        self.assertEqual(text_style(title, 8.8, 794).role, "title")
+        self.assertEqual(text_style(dict(title, page=2), 8.8, 794).role, "body")
+        single_line = dict(title, bbox=[38, 162, 431, 175], text="First Author, Second Author, Third Author")
+        self.assertEqual(text_style(single_line, 8.8, 794).role, "body")
 
     def test_repeated_body_sized_running_title_is_not_section(self):
         blocks = [{"id": str(p), "page": p, "bbox": [40, 60, 550, 73], "font_size": 10,
@@ -339,6 +421,54 @@ class TypographyTests(unittest.TestCase):
         block = {"bbox": [40, 90, 275, 120], "text": "3.1 Methodology. Let a stochastic dynamical system be expressed in the form",
                  "font_size": 10}
         self.assertEqual(text_style(block, 10, 700), TextStyle("runin", 10, 1.4))
+        markup = text_html("3.1 手法。対象とする系を示す。", text_style(block, 10, 700), {})
+        self.assertIn("3.1 手法。</span>　対象とする系を示す。", markup)
+
+    def test_roman_section_sharing_a_paragraph_styles_only_the_first_line(self):
+        block = dict(text="I. INTRODUCTION\nThe controller must meet its design constraints.",
+                     bbox=[40, 530, 285, 570], font_size=10)
+        style = text_style(block, 10, 792)
+        self.assertEqual(style.role, "runin")
+        markup = text_html("I. はじめに\n制約を満たす必要がある。", style, {})
+        self.assertIn("I. はじめに</span></p>", markup)
+        self.assertIn("制約を満たす必要がある。</p>", markup)
+
+    def test_small_caps_section_and_appendix_can_appear_in_the_footnote_area(self):
+        for title in ["II. PROBLEM FORMULATION", "APPENDIX B\nPROOF OF THEOREM 1"]:
+            block = dict(id="heading", text=title, bbox=[110, 570, 215, 592], font_size=8.5)
+            style = text_style(block, 10, 792, footnote=True)
+            self.assertEqual(style.role, "section")
+            if "APPENDIX" in title:
+                space = heading_space(block, style, [block], fitz.Rect(0, 0, 600, 792))
+                self.assertGreaterEqual(space.height, 2 * style.size * style.leading)
+        note = dict(block, text="2 We use the approximation in Appendix B.")
+        self.assertEqual(text_style(note, 10, 792, footnote=True).role, "note")
+
+    def test_right_aligned_affiliation_shares_the_author_column(self):
+        name = dict(id="name", page=1, kind="text", bbox=[80, 55, 190, 65], text="Author Name", font_size=9)
+        school = dict(name, id="school", bbox=[130, 67, 190, 77], text="University")
+        mail = dict(name, id="mail", bbox=[110, 79, 190, 90], text="author@example.org")
+        blocks = [name, school, mail]
+        bounds = fitz.Rect(0, 0, 600, 792)
+        style = text_style(school, 9, 792)
+        self.assertEqual(reading_space(school, style, blocks, bounds, []).x0, 80)
+        self.assertEqual(reading_space(mail, style, blocks, bounds, []).x0, 80)
+        self.assertEqual(reading_space(school, style, blocks, bounds, [fitz.Rect(40, 62, 100, 82)]).x0, 103)
+        ordinary = [name, school, dict(mail, text="Ordinary text")]
+        self.assertEqual(reading_space(school, style, ordinary, bounds, []).x0, 130)
+
+    def test_centered_figure_caption_uses_free_width_either_side(self):
+        caption = dict(id="fig", page=2, kind="text", bbox=[325, 390, 545, 404], text="Fig. 1. Results", font_size=8)
+        paragraph = dict(caption, id="body", bbox=[310, 430, 560, 640], text="Column text. " * 8)
+        bounds = fitz.Rect(0, 0, 600, 792)
+        style = text_style(caption, 9, 792)
+        for start, end, others in [(325, 545, [paragraph]), (190, 410, [])]:
+            label = dict(caption, bbox=[start, 390, end, 404])
+            space = reading_space(label, style, [label, *others], bounds, [])
+            self.assertLess(space.x0, start)
+            self.assertEqual(space.x0 + space.x1, start + end)
+            obstruction = fitz.Rect(end, 385, end + 20, 398)
+            self.assertEqual(reading_space(label, style, [label, *others], bounds, [obstruction]).x1, end)
 
     def test_embedded_japanese_faces_and_larger_heading_survive_export(self):
         with tempfile.TemporaryDirectory() as temporary:

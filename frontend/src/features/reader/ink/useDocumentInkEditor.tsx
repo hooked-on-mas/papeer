@@ -172,6 +172,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   };
   const editor = useInkSurfaceEditor({
     source: { strokes: projected, ready: enabled && owned && preferences.mode === 'ink' && session.canEditPage(pageId, token.current),
+      saving: state.phase === 'saving', inputActive: state.inputActive,
       change: () => setError('操作内容を指定して編集してください。'), operations, text,
       selection: { ids: surface?.selectedIds ?? [], set: ids => { session.setSelection(pageId, token.current, ids); } },
       canUndo: enabled && state.canUndo && !state.inputActive, canRedo: enabled && state.canRedo && !state.inputActive,
@@ -215,7 +216,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
     setMode(mode) {
       if (!currentOwner() || annotationFlight.current || annotationGesture.current) return false;
       const current = session.getSnapshot();
-      if (current.phase !== 'idle' || current.surfaces[pageId]?.textDraft) return false;
+      if (!['idle', 'saving'].includes(current.phase) || current.surfaces[pageId]?.textDraft) return false;
       if (mode === 'annotation-move' && !current.surfaces[pageId]?.annotationDraft) return false;
       if (current.inputActive && !current.surfaces[pageId]?.annotationDraft) return false;
       settings.setAnnotationMode(mode); return true;

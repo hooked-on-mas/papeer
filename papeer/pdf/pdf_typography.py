@@ -27,7 +27,10 @@ FONT_CSS = """
 html, body { margin: 0; padding: 0; }
 body { padding: 1pt; }
 """
-_NUMBERED = re.compile(r"^(\d+(?:\.\d+)*\.?|[IVX]+\.|[A-Z]\.)\s+(.+)$", re.S)
+_NUMBERED = re.compile(r"^(\d+(?:\.\d+)*\.?|[A-Z](?:\.\d+)+\.?|[IVX]+\.|[A-Z]\.)\s+(.+)$", re.S)
+_ROMAN_SECTION = re.compile(r"^[IVX]+\.\s+\S[^.!?]*$")
+_SUBSECTION_LINE = re.compile(r"^\d+(?:\.\d+)+\.?\s+[^.!?。！？\n]{1,75}$")
+_APPENDIX = re.compile(r"^APPENDIX [A-Z](?: [^.!?]+)?$")
 _NAMED_HEADINGS = {"abstract", "introduction", "background", "methods", "method", "results",
                    "discussion", "conclusion", "conclusions", "references", "acknowledgments",
                    "acknowledgements", "appendix", "results and limitations"}
@@ -154,6 +157,50 @@ def running_headers(document: dict) -> list[dict]:
     return [dict(b, running_header=True) if b["id"] in repeated else b for b in document["blocks"]]
 
 
+def preserve_imprint(document: dict) -> None:
+    """Keep linked publisher, author and address lines at their original coordinates."""
+    title = "".join(document.get("title", "").split()).casefold()
+    if not title:
+        return
+    first = sorted((b for b in document["blocks"] if b["page"] == 1 and b.get("kind") == "text"),
+                   key=lambda b: b["bbox"][1])
+    heading = next((b for b in first if "".join(b["text"].split()).casefold() == title), None)
+    if not heading or heading["bbox"][1] > document["pages"][0]["height"] * .35:
+        return
+    index = first.index(heading)
+    masthead = first[:index]
+    if any(re.match(r"(?:journal\s+homepage|contents\s+lists\s+available)\b", b["text"].strip(), re.I)
+           for b in masthead):
+        for b in masthead:
+            if len(b["text"]) < 150 and b["bbox"][3] <= heading["bbox"][1]:
+                b["preserve_source"] = True
+        for b in document["blocks"]:
+            if b.get("running_header") and b["bbox"][3] < document["pages"][0]["height"] * .12:
+                b["preserve_source"] = True
+    below = first[index + 1:]
+    if len(below) >= 2:
+        names, affiliation = below[:2]
+        if (0 <= names["bbox"][1] - heading["bbox"][3] < heading["font_size"] * 2
+                and 0 <= affiliation["bbox"][1] - names["bbox"][3] < names["font_size"] * 2
+                and affiliation["font_size"] <= names["font_size"] < heading["font_size"]
+                and len(names["text"]) <= 200 and len(affiliation["text"]) <= 300
+                and not re.search(r"\b(?:abstract|keywords|introduction)\b", names["text"], re.I)
+                and re.search(r"\b(?:university|institute|department|laboratory|college)\b", affiliation["text"], re.I)):
+            names["preserve_source"] = affiliation["preserve_source"] = True
+    for b in below:
+        if len(b["text"]) < 300 and re.match(r"e-?mail\b", b["text"].strip(), re.I) and "@" in b["text"]:
+            b["preserve_source"] = True
+
+
+def caption_lines(text: str) -> str:
+    """Give consecutive panel descriptions separate lines, leaving cross-references alone."""
+    pattern = r"(?:(?<=[。．.：:；;])\s*|\s+)(?=[(（]([a-z])[)）])"
+    panels = re.findall(pattern, text)
+    if len(panels) < 2 or "".join(panels) != "abcdefghijklmnopqrstuvwxyz"[:len(panels)]:
+        return text
+    return re.sub(pattern, "\n", text)
+
+
 def text_style(block: dict, body_size: float, page_height: float, *, footnote: bool = False,
                source_body: float | None = None) -> TextStyle:
     """footnote: reading_flow.footnote_ids found the block to be a footnote.
@@ -166,21 +213,28 @@ def text_style(block: dict, body_size: float, page_height: float, *, footnote: b
     rect = fitz.Rect(block["bbox"])
     if block.get("compact_title"):
         return TextStyle("title", min(17, max(12, block["font_size"] * 1.25)), 1.2)
-    if block.get("running_header"):
+    # A journal's volume line may be all caps even when it only appears
+    # once. Identify the imprint before considering all-capital titles.
+    if block.get("running_header") or (rect.y1 < page_height * .12 and block["font_size"] <= body_size
+                                       and re.search(r"\bVOL\.?\s*\d+\b", text, re.I)):
         return TextStyle("footer", min(8, body_size * .85), 1.2)
     numbered = _NUMBERED.match(text)
     note_markers_only = all(re.fullmatch(r"[∗*†‡]", f.get("text", "").strip()) for f in block.get("formulas", []))
     short = len(text) < 160 and len(text.split()) <= 15 and not block.get("formulas")
-    # A cover sheet may precede the article. Recognize prominent titles from
-    # their typography and geometry rather than the physical page number.
+    # On a small-type first page the 8.8pt body floor understates the contrast
+    # of a wrapped title. Keep the higher bar for single lines and later pages
+    # (a cover sheet can precede the article).
+    wrapped_title = block.get("page") == 1 and not numbered and rect.height >= 1.8 * block["font_size"]
     if (rect.y0 < page_height * .3 and rect.width > 200
             and 5 <= len(text.split()) <= 40 and len(text) < 300
-            and block["font_size"] >= body_size * 1.5):
+            and block["font_size"] >= body_size * (1.4 if wrapped_title else 1.5)):
         return TextStyle("title", min(26, max(17, block["font_size"])), 1.25)
     # Some TeX journals set the paper title in small, all-capital type.
     # Its position and length distinguish it from author names and running heads.
+    short_bold_title = (block.get("bold_heading") and block["font_size"] >= body_size * 1.1
+                        and rect.width > 150 and len(text.split()) >= 3)
     if (block.get("page") == 1 and rect.y0 < page_height * .3
-            and rect.width > 200 and len(text.split()) >= 7 and len(text) < 240
+            and (short_bold_title or rect.width > 200 and len(text.split()) >= 7) and len(text) < 240
             and text.isupper() and not numbered and note_markers_only):
         return TextStyle("title", 17, 1.25)
     if (rect.y0 > page_height * 0.93
@@ -193,8 +247,16 @@ def text_style(block: dict, body_size: float, page_height: float, *, footnote: b
     # Footnotes and captions are set from their own (smaller) source size, not the body size:
     # enlarged to the body size they overflow their boxes and shrink below readability.
     own_size = round(max(6, min(body_size, block["font_size"])), 2)
+    # Small caps near the bottom of a column can look like a footnote.
+    if short and text.isupper() and (_ROMAN_SECTION.fullmatch(text) or _APPENDIX.fullmatch(text)):
+        return TextStyle("section", body_size * 1.34, 1.2)
     if footnote:
         return TextStyle("note", own_size, TIGHT_LEADING)
+    # A drop cap can cause a section title to share the first paragraph's block.
+    first, _, rest = block["text"].strip().partition("\n")
+    if rest and not rest.isupper() and (
+            (first.isupper() and _ROMAN_SECTION.fullmatch(first)) or _SUBSECTION_LINE.fullmatch(first)):
+        return TextStyle("runin", body_size, 1.4)
     if numbered and re.match(r"\d+\.\d+", numbered[1]) and re.match(r"[^.!?]{1,45}\.\s+\w", numbered[2]):
         return TextStyle("runin", body_size, 1.4)
     if short and not re.search(r"[。!?]$", text) and (
@@ -320,7 +382,8 @@ def heading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
              and b["bbox"][1] >= rect.y1 and abs(b["bbox"][0] - rect.x0) < 8
              and b["bbox"][2] > rect.x1 and len(b["text"]) > 60]
     right = min(below, key=lambda b: b["bbox"][1])["bbox"][2] if below else rect.x1
-    height = max(rect.height, style.size * style.leading + 2)
+    rows = 2 if style.role == "section" and re.match(r"^APPENDIX [A-Z]\s*\n", block["text"]) else 1
+    height = max(rect.height, rows * style.size * style.leading + 2)
     top = max(bounds.y0 + 4, rect.y1 - height)
     # Grow only into blank space; the source text and equations keep their places.
     for other in blocks:
@@ -334,6 +397,22 @@ def heading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
         elif obstacle.y0 < rect.y1 and obstacle.x0 >= rect.x1:
             right = min(right, obstacle.x0 - 3)
     return fitz.Rect(rect.x0, top, max(rect.x1, right), rect.y1) & bounds
+
+
+def is_numbered_math_list(block: dict) -> bool:
+    """A sequence of short numbered conditions, one per source line."""
+    if not block.get("formulas"):
+        return False
+    lines = block["text"].strip().splitlines()
+    if len(lines) < 2:
+        return False
+    previous = None
+    for line in lines:
+        marker = re.match(r"\s*(\d{1,3})[.)]\s+", line)
+        if not marker or (previous is not None and int(marker[1]) != previous + 1):
+            return False
+        previous = int(marker[1])
+    return True
 
 
 def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fitz.Rect,
@@ -362,11 +441,29 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
     body_size = body_font_size([b for b in blocks if "text" in b and "font_size" in b])
     # A short equation lead-in (or a short footnote or caption) often occupies only a fraction
     # of its column. Infer the column from nearby prose, then stop at any same-row content.
-    # "Short" is measured in body lines, also for the smaller type of notes.
-    if style.role in {"body", "note", "caption"} and source.height < max(style.size, body_size) * 3:
+    # A lead-in can be indented up to 2.5 em (as in first_line_indented).
+    # Keep its left edge and borrow only to the right.
+    if style.role in {"body", "note", "caption"} and (
+            source.height < max(style.size, body_size) * 3 or is_numbered_math_list(block)):
+        # Right-aligned author details can come out as separate strips of
+        # varying widths. Let the address use the same column as the name.
+        if (style.role == "body" and block.get("page") == 1 and source.y0 < bounds.height * .4
+                and source.width < bounds.width * .3 and not block.get("formulas")):
+            aligned = [b for b in blocks if b.get("kind") == "text" and not b.get("formulas")
+                       and abs(b["bbox"][2] - source.x1) < 2
+                       and b["bbox"][2] - b["bbox"][0] < bounds.width * .3
+                       and max(b["bbox"][1] - source.y1, source.y0 - b["bbox"][3]) < 3 * body_size]
+            if len(aligned) >= 3 and any("@" in b.get("text", "") for b in aligned):
+                left = min(b["bbox"][0] for b in aligned)
+                barriers = [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles
+                for barrier in barriers:
+                    if barrier.y0 < source.y1 and barrier.y1 > source.y0 and barrier.x0 < source.x0:
+                        left = max(left, barrier.x1 + 3)
+                rect.x0 = min(rect.x0, left)
+        inset = max(12, style.size * 2.5) if style.role == "body" else 12
         neighbors = [b for b in blocks if b["id"] != block["id"]
                      and b.get("kind", "text") == "text" and len(b.get("text", "")) > 60
-                     and abs(b["bbox"][0] - source.x0) < 12
+                     and -12 < source.x0 - b["bbox"][0] < inset
                      and b["bbox"][2] > source.x1
                      and b["bbox"][2] - b["bbox"][0] > bounds.width * .25]
         if neighbors:
@@ -378,7 +475,28 @@ def reading_space(block: dict, style: TextStyle, blocks: list[dict], bounds: fit
                 if barrier.y0 < source.y1 and barrier.y1 > source.y0 and barrier.x1 > source.x1:
                     right = min(right, max(source.x1, barrier.x0 - 3))
             rect.x1 = min(bounds.x1, right)
-    top, bottom = max(bounds.y0 + 6, source.y0 - 24), min(bounds.y1 - 6, source.y1 + 24)
+        elif style.role == "caption" and source.height < style.size * 2:
+            # A short figure legend may be centered under a panel or across
+            # the whole page. Allow a few extra characters on the same line.
+            center = (source.x0 + source.x1) / 2
+            columns = [b["bbox"] for b in blocks if b.get("kind") == "text" and len(b.get("text", "")) > 60
+                       and abs(sum(b["bbox"][::2]) / 2 - center) < 3
+                       and b["bbox"][2] - b["bbox"][0] > source.width
+                       and 0 <= b["bbox"][1] - source.y1 < bounds.height * .1]
+            if columns or abs(center - (bounds.x0 + bounds.x1) / 2) < 3:
+                grow = min(2 * style.size, source.x0 - bounds.x0 - 6, bounds.x1 - source.x1 - 6)
+                if columns:
+                    x0, _, x1, _ = min(columns, key=lambda box: box[1])
+                    grow = min(grow, source.x0 - x0, x1 - source.x1)
+                barriers = [fitz.Rect(b["bbox"]) for b in blocks if b["id"] != block["id"]] + obstacles
+                for barrier in barriers:
+                    if barrier.y0 < source.y1 and barrier.y1 > source.y0:
+                        grow = min(grow, max(source.x0 - barrier.x1, barrier.x0 - source.x1) - 3)
+                rect.x0 -= max(0, grow)
+                rect.x1 += max(0, grow)
+    keywords = re.match(r"key\s*words\s*[:\n]", block.get("text", "").strip(), re.I)
+    extra = max(24, source.height) if keywords else 24
+    top, bottom = max(bounds.y0 + 6, source.y0 - 24), min(bounds.y1 - 6, source.y1 + extra)
     barriers = []
     for other in blocks:
         if other["id"] == block["id"]:
@@ -493,8 +611,11 @@ def text_html(text: str, style: TextStyle, images: dict[str, str], *,
         if style.role == "algorithm":
             content = content.replace("  ", "&nbsp; ")
         if style.role == "runin" and index == 0:
-            match = re.match(r"^(\d+(?:\.\d+)+\.?\s*\S+?)(?:\u3000|\s)(.+)$", line.strip())
-            if match:
+            # A translated heading can end with 。 immediately followed by prose.
+            match = re.match(r"^(\d+(?:\.\d+)+\.?\s*\S+?)(?:\s+|(?<=。))(.+)$", line.strip())
+            if "\n" in text and (_ROMAN_SECTION.fullmatch(line.strip()) or _SUBSECTION_LINE.fullmatch(line.strip())):
+                content = '<span style="font-family:PapeerHeading;font-weight:bold">' + content + "</span>"
+            elif match:
                 content = ('<span style="font-family:PapeerHeading;font-weight:bold">'
                            + _content(match[1], images) + "</span>　" + _content(match[2], images))
         # Only the source first-line geometry authorizes automatic indentation.

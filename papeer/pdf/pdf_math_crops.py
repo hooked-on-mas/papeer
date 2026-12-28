@@ -2,7 +2,7 @@
 from functools import lru_cache
 from io import BytesIO
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 import unicodedata
 
 import pymupdf as fitz
@@ -110,10 +110,13 @@ def page_glyph_bounds(page):
     fonts = {}
     type3 = {}
     truetype = set()
+    prose_truetype = set()
     for xref, extension, kind, name, *_ in page.get_fonts():
         if kind == "Type3":
             type3[name] = _type3_bounds(page.parent, xref)
         math_truetype = extension == 'ttf' and bool(_MATH_FONT.search(name))
+        if extension == 'ttf' and not math_truetype:
+            prose_truetype.add(name.split('+')[-1])
         if extension in {"pfa", "cff"} or math_truetype:
             try:
                 read_bounds = (_truetype_outline_bounds if math_truetype else
@@ -158,11 +161,21 @@ def page_glyph_bounds(page):
                 key = (round(origin[0], 2), round(origin[1], 2))
                 result[key] = result[key] | tight if key in result else tight
             continue
-        bounds = fonts.get(span["font"].split("+")[-1])
-        if bounds is None or tuple(span["dir"]) != (1, 0):
+        if tuple(span["dir"]) != (1, 0):
             continue
-        for code, glyph, origin, _ in span["chars"]:
-            if glyph < 0 or glyph >= len(bounds) or bounds[glyph] is None:
+        face = span["font"].split("+")[-1]
+        bounds = fonts.get(face)
+        if bounds is None and face not in prose_truetype:
+            continue
+        for index, (code, glyph, origin, trace_box) in enumerate(span["chars"]):
+            if bounds is None or glyph < 0 or glyph >= len(bounds) or bounds[glyph] is None:
+                # Units like (m³) in the prose face can sit inside a math
+                # crop. Missing its outline would keep all the original line
+                # whitespace. Use this glyph's trace, never another subset's
+                # glyph index (TTF and Type 1 can have the same face name).
+                if (face in prose_truetype and 0 <= code < 128
+                        and (chr(code).isalnum() or chr(code) in ":-.,()[]")):
+                    result.setdefault((round(origin[0], 2), round(origin[1], 2)), fitz.Rect(trace_box))
                 continue
             x0, y0, x1, y1 = bounds[glyph]
             scale = span["size"] / 1000
@@ -174,6 +187,17 @@ def page_glyph_bounds(page):
             box = fitz.Rect(
                 origin[0] + x0 * scale, origin[1] - y1 * vertical,
                 origin[0] + x1 * scale, origin[1] - y0 * vertical)
+            # STIX can draw a zero-advance derivative dot immediately before
+            # its variable. The dot disappears from rawdict, so the restored
+            # equation must include it in the base letter's ink rectangle.
+            if index and span["chars"][index - 1][0] == 0x307 and chr(code).isalpha():
+                dot_origin = span["chars"][index - 1][2]
+                dot = result.get((round(dot_origin[0], 2), round(dot_origin[1], 2)))
+                size = span["size"]
+                if (dot and abs(dot_origin[1] - origin[1]) <= .3 * size
+                        and 0 <= box.y0 - dot.y1 <= .25 * size
+                        and box.x0 - .1 * size <= (dot.x0 + dot.x1) / 2 <= box.x1 + .1 * size):
+                    box |= dot
             key = (round(origin[0], 2), round(origin[1], 2))
             # A negation slash and '=' can have the same trace origin.
             result[key] = result[key] | box if key in result else box
@@ -341,6 +365,117 @@ def _rebuild_type3_rows(item):
     item["lines"] = lines
 
 
+_INDEX_RANGE = re.compile(r"\d+[≤<][a-zA-Z][≤<][a-zA-Z0-9]+$")
+
+
+def _coordinates(box: fitz.Rect) -> list[float]:
+    return [box.x0, box.y0, box.x1, box.y1]
+
+
+def _attach_wrapped_fractions(blocks: list[dict]) -> list[dict]:
+    """Recover a small stacked fraction after an inline equality at the end of a line."""
+    rows = [b for b in blocks if b.get("kind") == "formula" and len(b.get("regions", [])) == 1]
+    changed, attached = {}, set()
+    for block in blocks:
+        if block.get("kind") != "text" or not block.get("formulas"):
+            continue
+        formula = block["formulas"][-1]
+        if (not formula.get("text", "").rstrip().endswith("=") or not formula.get("baseline")
+                or not block.get("translation_text", "").rstrip().endswith(formula["token"])):
+            continue
+        size, lhs = block["font_size"], fitz.Rect(formula["bbox"])
+        axis = formula["baseline"] - size * .22
+        choices = []
+        for b in rows:
+            if b["page"] != block["page"] or b["id"] in attached or b["font_size"] >= size * .85:
+                continue
+            box = fitz.Rect(b["bbox"])
+            if (0 < box.x0 - lhs.x1 < size * 1.5 and box.height <= size
+                    and axis - size * 1.2 < box.y0 < box.y1 < axis + size * 1.2):
+                choices.append((box, b))
+        if len(choices) != 2:
+            continue
+        (top, numerator), (bottom, denominator) = sorted(choices, key=lambda pair: pair[0].y0)
+        if (not top.y1 < axis < bottom.y0 or bottom.y0 - top.y1 > size * .6
+                or abs((top.x0 + top.x1) - (bottom.x0 + bottom.x1)) > size * .4):
+            continue
+        crop = dict(formula, bbox=_coordinates(lhs | top | bottom),
+                    text=f'{formula["text"]}({numerator["text"]})/({denominator["text"]})',
+                    extra_ink=[*formula.get("extra_ink", []), _coordinates(lhs), _coordinates(top), _coordinates(bottom)])
+        changed[block["id"]] = dict(block, formulas=[*block["formulas"][:-1], crop],
+                                    bbox=_coordinates(fitz.Rect(block["bbox"]) | top | bottom),
+                                    regions=[*block["regions"], _coordinates(top | bottom)],
+                                    text=block["text"] + crop["text"][len(formula["text"]):])
+        attached.update([numerator["id"], denominator["id"]])
+    return [changed.get(b["id"], b) for b in blocks if b["id"] not in attached]
+
+
+def attach_inline_scripts(blocks: list[dict]) -> list[dict]:
+    """Return detached scripts and brace tops to their inline image, including in saved layouts."""
+    blocks = _attach_wrapped_fractions(blocks)
+    inline = defaultdict(list)
+    for block in blocks:
+        if block.get("kind") == "text":
+            for index, formula in enumerate(block.get("formulas", [])):
+                inline[block["page"]].append((block, index, fitz.Rect(formula["bbox"])))
+    changed = {}
+    attached = set()
+    for script in blocks:
+        if script.get("kind") != "formula":
+            continue
+        symbols = "".join(script["text"].split())
+        regions = script.get("regions", [script["bbox"]])
+        brace_tops = symbols == "⎧⎫" and len(regions) == 2
+        index_range = _INDEX_RANGE.fullmatch(symbols)
+        # The primed side of a comparison can have the prime and its
+        # superscript on a single detached row. Keep both with that operand.
+        if not (brace_tops or index_range or re.fullmatch(r"′?[\U0001d400-\U0001d7ff]{1,3}", symbols)):
+            continue
+        box = fitz.Rect(script["bbox"])
+        candidates = []
+        for block, index, crop in inline[script["page"]]:
+            size = block["font_size"]
+            contact = min(box.y1, crop.y1) - max(box.y0, crop.y0)
+            if index_range:
+                # A matrix can use two stacked ranges for its row and column
+                # indices. Only attach a tiny second row below the first.
+                text = "".join(block["formulas"][index].get("text", "").split())
+                if (script["font_size"] < size * .7 and box.y1 > crop.y1 and contact >= -size * .1
+                        and crop.x0 < box.x0 and abs(box.x1 - crop.x1) < size * .4
+                        and "]" in text and _INDEX_RANGE.fullmatch(text.rsplit("]", 1)[1])):
+                    candidates.append((contact, block, index))
+                continue
+            if brace_tops:
+                # Extension fonts can put both upper hooks on their own row.
+                # Each must cross the top edge of the same incomplete pair.
+                text = block["formulas"][index]["text"]
+                if (all(c in text for c in "⎨⎩⎬⎭") and not any(c in text for c in symbols)
+                        and all(crop.x0 <= x0 < x1 <= crop.x1 and y0 < crop.y0 < y1 <= crop.y1
+                                for x0, y0, x1, y1 in regions)):
+                    candidates.append((contact, block, index))
+                continue
+            if (script["font_size"] >= size * .8 or box.width > size * 1.5 or box.height > size * 1.2
+                    or min(box.x1, crop.x1) - max(box.x0, crop.x0) < box.width * .5):
+                continue
+            if contact >= -size * .05 and (box.y0 < crop.y0 or box.y1 > crop.y1):
+                candidates.append((contact, block, index))
+        if not candidates:
+            continue
+        _, block, index = max(candidates, key=lambda c: c[0])
+        if block["id"] not in changed:
+            changed[block["id"]] = dict(block, formulas=list(block["formulas"]))
+        target = changed[block["id"]]
+        formula = target["formulas"][index]
+        ink = formula.get("extra_ink", [])
+        if not formula.get("glyph_origins") and not ink:
+            ink = [formula["bbox"]]
+        target["formulas"][index] = dict(formula, bbox=_coordinates(fitz.Rect(formula["bbox"]) | box),
+                                         extra_ink=[*ink, *regions])
+        target["bbox"] = _coordinates(fitz.Rect(target["bbox"]) | box)
+        attached.add(script["id"])
+    return [changed.get(b["id"], b) for b in blocks if b["id"] not in attached]
+
+
 def formula_crop(formula, glyph_bounds):
     original = fitz.Rect(formula["bbox"])
     origins = formula.get("glyph_origins", [])
@@ -353,5 +488,15 @@ def formula_crop(formula, glyph_bounds):
         crop |= box
     # Keep the original horizontal advance; tighten only the contaminated
     # vertical whitespace, with room for antialiasing at the glyph edges.
-    return fitz.Rect(min(original.x0, crop.x0 - .3), crop.y0 - .3,
-                     max(original.x1, crop.x1 + .3), crop.y1 + .3)
+    left, right = min(original.x0, crop.x0 - .3), max(original.x1, crop.x1 + .3)
+    upper, lower = crop.y0 - .3, crop.y1 + .3
+    # A prime or a nested subscript may touch the next line. Drop just the
+    # antialiasing margin on a crowded edge, without shaving the glyph itself.
+    for adjacent in glyph_bounds.values():
+        if adjacent.x1 <= left or adjacent.x0 >= right:
+            continue
+        if adjacent.y0 < upper and upper < adjacent.y1 <= crop.y0 + .1:
+            upper = crop.y0
+        if adjacent.y1 > lower and crop.y1 - .1 <= adjacent.y0 < lower:
+            lower = crop.y1
+    return fitz.Rect(left, upper, right, lower)

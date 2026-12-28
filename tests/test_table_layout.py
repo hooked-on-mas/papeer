@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pymupdf as fitz
 
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf, translation_units
-from papeer.layout.table_layout import separate_tables, table_regions
+from papeer.layout.table_layout import separate_tables, table_regions, trim_table_caption_overlap
 
 
 def make_table(path, horizontal_only=False, rotation=0):
@@ -31,6 +31,53 @@ def make_table(path, horizontal_only=False, rotation=0):
 
 
 class TableLayoutTests(unittest.TestCase):
+    def test_unrelated_table_preserves_tight_bounds_of_mixed_font_caption(self):
+        # The space's font box crosses a second row of math in the caption.
+        # Before detecting tables we already measured the visible ink.
+        line = dict(bbox=[40, 101, 100, 108], spans=[dict(size=7, chars=[
+            dict(c="x", bbox=[40, 101, 45, 108])]), dict(size=10, chars=[
+            dict(c=" ", bbox=[45, 96, 49, 111])]), dict(size=7, chars=[
+            dict(c="y", bbox=[49, 101, 100, 108])])])
+        item = dict(type=0, bbox=line["bbox"], lines=[line])
+        for kind in ("table", "figure"):
+            prose, _ = separate_tables([item], [fitz.Rect(35, 15, 280, 93)], 1, kind)
+            self.assertEqual(prose[0]["lines"][0]["bbox"], [40, 101, 100, 108])
+
+    def test_short_underline_and_row_divider_do_not_trim_the_table(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.draw_line((40, 83), (142, 83))
+            page.draw_line((40, 94), (320, 94))
+            table = dict(kind="table", bbox=[39, 79, 321, 130])
+            caption = dict(kind="text", text="Table 1", regions=[[40, 70, 150, 82.6]])
+            self.assertEqual(trim_table_caption_overlap(page, [caption, table])[1]["bbox"], [39, 79, 321, 130])
+
+    def test_caption_descenders_are_not_restored_with_the_table_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output = Path(tmp) / "source.pdf", Path(tmp) / "out.pdf"
+            with fitz.open() as pdf:
+                page = pdf.new_page(width=360, height=300)
+                page.insert_text((40, 65), "Table 3. Comparison", fontsize=9)
+                page.insert_text((40, 80), "of closed-loop trajectories.", fontsize=9)
+                page.draw_line((40, 83), (320, 83), width=.4)
+                page.insert_text((40, 94), "Indicator", fontsize=9)
+                pdf.save(source)
+            caption = dict(id="caption", page=1, kind="text", text="Table 3. Comparison\nof closed-loop trajectories.",
+                           font_size=9, bbox=[40, 54, 150, 82.6], regions=[[40, 54, 133, 68], [40, 70, 150, 82.6]])
+            table = dict(id="table", page=1, kind="table", text="Indicator", font_size=9,
+                         bbox=[39, 79, 321, 130], regions=[[39, 79, 321, 130]])
+            document = dict(title="Tables", page_count=1, pages=[dict(number=1, width=360, height=300)],
+                            blocks=[caption, table])
+            build_translated_pdf(source, document, {"caption": "表3　比較"}, output)
+            self.assertEqual(table["bbox"][1], 79)
+            with fitz.open(source) as before, fitz.open(output) as after:
+                tail = fitz.Rect(40, 79, 150, 82)
+                self.assertLess(min(before[0].get_pixmap(clip=tail).samples), 200)
+                self.assertEqual(min(after[0].get_pixmap(clip=tail).samples), 255)
+                clip = fitz.Rect(39, 83, 321, 130)
+                self.assertEqual(before[0].get_pixmap(clip=clip).samples,
+                                 after[0].get_pixmap(clip=clip).samples)
+
     def test_filled_segmented_rules_do_not_swallow_two_column_prose(self):
         for rotation in (0, 90):
             with self.subTest(rotation=rotation), tempfile.TemporaryDirectory() as tmp:
