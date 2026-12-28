@@ -7,11 +7,11 @@ export function DocumentOutputControls({ output, blocked, startCapture, captureA
   output: DocumentOutputController; blocked: boolean; startCapture(): void; captureAvailable: boolean;
 }) {
   return <div className="space-y-4 text-sm" role="group" aria-label="資料の書き出し">
-    <div className="space-y-2 rounded-lg border p-3">
-      <div className="font-medium">PDFを書き出す</div>
+    <div className="space-y-3 rounded-lg bg-muted/60 p-4">
+      <div className="font-semibold">PDFを書き出す</div>
       <div className="grid grid-cols-[6rem_1fr] items-center gap-2 text-xs">
         <span className="text-muted-foreground">出力対象</span>
-        <NativeSelect aria-label="出力するページ" className="h-7 text-xs" value={output.pool} disabled={output.busy}
+        <NativeSelect aria-label="出力するページ" className="h-8 text-xs" value={output.pool} disabled={output.busy}
           onChange={e => output.setPool(e.target.value as 'original' | 'translated')}><option value="original">原文</option><option value="translated">訳文</option></NativeSelect>
       </div>
       {output.pool === 'translated' && <label className="flex items-center gap-2 text-xs">
@@ -27,11 +27,11 @@ export function DocumentOutputControls({ output, blocked, startCapture, captureA
       </Button>
     </div>
 
-    <div className="space-y-2 rounded-lg border p-3">
-      <div className="font-medium">範囲を切り抜く</div>
+    <div className="space-y-3 rounded-lg bg-muted/60 p-4">
+      <div className="font-semibold">範囲を切り抜く</div>
       <div className="grid grid-cols-[6rem_1fr] items-center gap-2 text-xs">
         <span className="text-muted-foreground">切り抜き先</span>
-        <NativeSelect aria-label="切り抜き先" className="h-7 text-xs" value={output.destination} disabled={output.busy}
+        <NativeSelect aria-label="切り抜き先" className="h-8 text-xs" value={output.destination} disabled={output.busy}
           onChange={e => output.setDestination(e.target.value as 'note' | 'download' | 'clipboard')}>
           <option value="note">ノートへ追記</option><option value="download">画像を保存</option><option value="clipboard">画像をコピー</option>
         </NativeSelect>

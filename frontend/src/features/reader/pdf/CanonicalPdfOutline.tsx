@@ -57,21 +57,21 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
   const readingRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { readingRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [reading]);
   // A PDF known to have no outline keeps only the narrow strip (the saved open/closed choice is left alone).
-  if (open && entries !== null && entries.length === 0) return <div className="flex h-full w-8 shrink-0 flex-col items-center border-r bg-background py-1">
+  if (open && entries !== null && entries.length === 0) return <div className="flex h-full w-9 shrink-0 flex-col items-center bg-reader-bg pt-1.5 touch:w-11">
     <Button type="button" variant="ghost" size="icon-sm" disabled aria-label="このPDFには目次がありません" title="このPDFには目次がありません"
       className="opacity-40"><ListTree className="size-4" /></Button>
   </div>;
-  if (!open) return <div className="flex h-full w-8 shrink-0 flex-col items-center border-r bg-background py-1">
+  if (!open) return <div className="flex h-full w-9 shrink-0 flex-col items-center bg-reader-bg pt-1.5 touch:w-11">
     <Button type="button" variant="ghost" size="icon-sm" aria-label="目次を開く" title="目次を開く" aria-expanded={false}
       onClick={() => setOpen(true)}><ListTree className="size-4" /></Button>
   </div>;
-  return <nav aria-label="目次" className="flex h-full w-60 shrink-0 flex-col border-r bg-background text-xs">
-    <div className="flex h-8 shrink-0 items-center gap-1 border-b px-2">
-      <ListTree className="size-3.5 text-muted-foreground" /><span className="flex-1 font-medium">目次</span>
+  return <nav aria-label="目次" className="flex h-full w-60 shrink-0 flex-col border-r bg-background text-[0.8125rem]">
+    <div className="flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3">
+      <span className="flex-1 font-semibold">目次</span>
       <Button type="button" variant="ghost" size="icon-xs" aria-label="目次を閉じる" title="目次を閉じる" aria-expanded
-        onClick={() => setOpen(false)}><PanelLeftClose className="size-3.5" /></Button>
+        onClick={() => setOpen(false)}><PanelLeftClose /></Button>
     </div>
-    <div className="min-h-0 flex-1 overflow-y-auto py-1">
+    <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
       {status && <div className="flex flex-col items-start gap-2 px-3 py-2 text-muted-foreground">
         <span role="status">{status}</span>
         {status === '目次を取得できませんでした' && <Button type="button" variant="outline" size="xs" onClick={() => retry(value => value + 1)}>再試行</Button>}
@@ -83,10 +83,10 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
         return <button key={index} type="button" disabled={!target} ref={index === reading ? readingRef : undefined}
           aria-current={index === reading ? 'location' : undefined}
           style={{ paddingLeft: `${10 + Math.min(entry.depth, 6) * 12}px` }}
-          className={`flex w-full items-start gap-2 py-1 pr-2 text-left hover:bg-muted disabled:opacity-40 ${index === reading ? 'bg-primary/10 font-medium text-foreground' : 'text-muted-foreground'}`}
+          className={`flex w-full items-start gap-2 rounded-md py-1.5 pr-2 text-left leading-snug hover:bg-foreground/6 disabled:opacity-40 touch:py-2.5 ${index === reading ? 'bg-accent font-semibold text-foreground' : 'text-muted-foreground'}`}
           onClick={() => { if (target) navigate({ pageId: target.id, backgroundRevision: target.backgroundRevision, start: 0, end: 0, y: entry.anchor_y }); }}>
           <span className="min-w-0 flex-1 break-words">{entry.title}</span>
-          {entry.page !== undefined && <span className="shrink-0 tabular-nums opacity-70">{entry.page}</span>}
+          {entry.page !== undefined && <span className="shrink-0 text-xs tabular-nums opacity-80">{entry.page}</span>}
         </button>;
       })}
     </div>

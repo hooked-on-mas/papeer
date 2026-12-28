@@ -54,7 +54,7 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
     && asset.binding.pdfPage === page.background.pdfPage && asset.binding.widthPt === page.widthPt && asset.binding.heightPt === page.heightPt;
   return <div className="h-full min-h-0 min-w-0" aria-label={view.activeSurface === 'translated' ? '訳文' : '原文'}
     data-canonical-page={page?.id} data-background-revision={page?.backgroundRevision}>
-    <PdfSurface inputBundle={view.inputBundle} asset={matches ? asset : null} assetError={view.assetError || (asset && !matches ? 'pdf-page-mismatch' : '')}
+    <PdfSurface waiting={view.assetWaiting} inputBundle={view.inputBundle} asset={matches ? asset : null} assetError={view.assetError || (asset && !matches ? 'pdf-page-mismatch' : '')}
       retryAsset={view.retryAsset} zoom={view.zoom} paneRef={view.paneRef} scopeRef={view.editor.scopeRef}
       pointer={{ zoom: { get: () => view.zoom, set: view.changeZoom }, allowTouch: view.allowTouch,
         inkGesture: view.inkGesture, lifetimeKey: view.pointerLifetimeKey,

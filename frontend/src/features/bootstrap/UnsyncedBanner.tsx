@@ -19,10 +19,10 @@ export function UnsyncedBanner({ provider, state, loginNeeded, online }: {
     : '変更はこの端末に保存しています。自動でもう一度試します。';
   // Called straight from the click: a browser opens Google's window only then.
   const login = () => { void (state.canConnect ? provider.connect() : provider.prepare()).catch(() => undefined); };
-  return <div aria-label="同期の状態" role="group" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs">
+  return <div aria-label="同期の状態" role="group" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-warning/40 bg-warning/12 px-3 py-1.5 text-xs">
     <div className="min-w-0 flex-1 space-y-0.5">
       <p role="status" className="flex items-start gap-1.5">
-        <CloudOff className="mt-px size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <CloudOff className="mt-px size-3.5 shrink-0 text-warning" />
         <span><strong className="font-semibold">同期できていません。</strong>{detail}</span>
       </p>
       {error && <p role="alert" className="pl-5 text-destructive">{error}</p>}

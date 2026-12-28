@@ -659,7 +659,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     const targetInk = surface === 'original' ? originalInk : translatedInk;
     return { inputBundle, surface, active, status: targetPage ? 'ready' : surface === 'translated' && reading.translationStatus === 'ambiguous' ? 'ambiguous' : 'missing',
       page: targetPage, asset: (surface === 'original' ? originalAsset : translatedAsset).asset,
-      assetError: (surface === 'original' ? originalAsset : translatedAsset).error, retryAsset, zoom,
+      assetError: (surface === 'original' ? originalAsset : translatedAsset).error, assetWaiting: (surface === 'original' ? originalAsset : translatedAsset).waiting, retryAsset, zoom,
       editor: targetInk.editor, paneRef: surface === 'original' ? originalPaneRef : translatedPaneRef,
       annotation: targetInk.annotation,
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
@@ -714,7 +714,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   };
   // Reference asset and input lifetimes remain independent of main resource attempts.
   const reference: DocumentLibraryView['reference'] = referencePage && !deleted ? { status: 'ready', view: {
-    page: referencePage, asset: referenceAsset.asset, assetError: referenceAsset.error,
+    page: referencePage, asset: referenceAsset.asset, assetError: referenceAsset.error, assetWaiting: referenceAsset.waiting,
     retryAsset: () => setReferenceAttempt(value => value + 1), inputBundle, paneRef: referencePaneRef, scopeRef: referenceScopeRef,
     pointerLease: referenceLease, zoom: reading.reference.zoom.kind === 'fit-page' ? 0 : reading.reference.zoom.value,
     setZoom: referencePlace.setGestureZoom, allowContinuation: referencePlace.continuationAllowed,
@@ -838,7 +838,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       ? '背景が変わったため、以前の位置への移動を停止しました。'
       : reading.error ? '表示位置を保存できません。再試行してください。' : '') || (state.error ? '書き込みを保存できません。内容を保持しています。再試行してください。' : ''), status,
     errorDismissOnly: !loadError && !assetError && !!commandError,
-    page, asset: asset.asset, assetError: asset.error, retryAsset,
+    page, asset: asset.asset, assetError: asset.error, assetWaiting: asset.waiting, retryAsset,
     pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, back: backTarget, goBack: () => { commands.dispatch({ type: 'history', direction: 'back' }); }, zoom, editor: ink.editor, state,
     editable: ink.ready && !deleted && binding.sessions.isScopeWritable(), translationImport, rootRef, paneRef, referencePaneRef, landing, reportViewport, changeZoom,
     swipe: () => {},

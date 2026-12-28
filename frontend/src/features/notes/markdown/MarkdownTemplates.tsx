@@ -5,7 +5,11 @@ import { EditGraph } from '../../../runtime/edits/editGraph';
 import { validateTemplateInput } from '../../../runtime/markdown/noteTemplates';
 import { analyzeMarkdownImages } from '../../../runtime/markdown/markdownImages';
 import { assertResourceBindings } from '../../../runtime/edits/contentPublication';
-import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog';
+import { LayoutTemplate } from 'lucide-react';
+import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
+import { NativeSelect } from '../../../components/ui/native-select';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 
 const BUILTIN = ['何を解決する論文？', '新しい点', '主な結果', '前提・限界', '自分に使えそうな点', '疑問・次に調べること'].map(x => `## ${x}`).join('\n\n');
 const BUILTIN_NAME = '読書メモ';
@@ -85,30 +89,50 @@ export function MarkdownTemplates({ binding, currentContent, onInsert, onOpenCha
     finally { setBusy(false); }
   };
   const item = state.templates.find(x => x.id === selected);
-  return <>{!state.ready && state.error && <button type="button" onClick={() => void library.refresh()}>テンプレート一覧の読み込みを再試行</button>}
-    <button type="button" disabled={!state.ready || !!state.pendingId} onClick={() => { onOpenChange(true); setOpen(true); setError(''); }}>テンプレートを使う</button>
-    <Dialog open={open} onOpenChange={next => { if (!next && !busy && !draft && !state.pendingId) { generation.current++; onOpenChange(false); setOpen(false); } }}>
-    <DialogContent showCloseButton={!busy && !draft && !state.pendingId} className="max-h-[90vh] overflow-auto sm:max-w-xl">
-      <DialogTitle>このライブラリのテンプレート</DialogTitle>
-      {error && <p role="alert">{error}</p>}
-      {draft ? <><label>テンプレート名<input aria-label="テンプレート名" value={draft.name} readOnly={busy || editPending || !!draft.id || !!state.pendingId} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-        <label>テンプレート本文<textarea aria-label="テンプレート本文" value={draft.content} readOnly={busy || editPending || !!state.pendingId} onChange={event => setDraft({ ...draft, content: event.target.value })} /></label>
-        <button type="button" disabled={busy} onClick={() => void save()}>テンプレートを保存</button>
-        <button type="button" disabled={busy || editPending || !!state.pendingId} onClick={() => { createIdentity.current = null; setDraft(null); }}>編集を取り消す</button></>
-        : <><label>テンプレート<select aria-label="テンプレート" disabled={busy} value={selected} onChange={event => void choose(event.target.value)}>
-          <option value="">{BUILTIN_NAME}</option>{state.templates.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
-          {busy ? <p role="status">{'\u30c6\u30f3\u30d7\u30ec\u30fc\u30c8\u3092\u8aad\u307f\u8fbc\u3093\u3067\u3044\u307e\u3059\u2026'}</p> : !error && <pre>{content}</pre>}
-          <button type="button" disabled={busy || !!error} onClick={() => { onInsert(content); onOpenChange(false); setOpen(false); }}>ノートに追加</button>
-          <button type="button" disabled={busy} onClick={() => setDraft({ id: null, name: '', content: '' })}>新規作成</button>
-          <button type="button" disabled={busy} onClick={() => setDraft({ id: null, name: '', content: currentContent })}>現在のノートから作成</button>
-          <button type="button" disabled={busy || !!error} onClick={() => setDraft({ id: null, name: '', content })}>コピーして作成</button>
-          {item && <><button type="button" disabled={busy || !!error} onClick={() => setDraft({ id: item.id, name: item.title, content, baseVersion: selectedVersion })}>編集</button>
-            {!confirmDelete ? <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>削除</button> : <>
-              <p>このテンプレートを削除します。追加済みのノートは変わりません。</p>
-              <button type="button" disabled={busy} onClick={() => { setBusy(true); void (state.pendingId ? library.retry() : library.deleteItems([item.id])).then(ok => { if (ok) void choose(''); else setError('削除できません。再試行してください。'); }).finally(() => setBusy(false)); }}>削除を確定</button>
-              <button type="button" disabled={busy || !!state.pendingId} onClick={() => setConfirmDelete(false)}>削除をやめる</button>
-            </>}</>}
-          {error && <button type="button" disabled={busy} onClick={() => void choose(selected)}>読み込みを再試行</button>}</>}
-      <button type="button" disabled={busy || !!draft || !!state.pendingId} onClick={() => { generation.current++; onOpenChange(false); setOpen(false); }}>閉じる</button>
+  const close = () => { generation.current++; onOpenChange(false); setOpen(false); };
+  return <>{!state.ready && state.error && <Button type="button" variant="outline" size="sm" onClick={() => void library.refresh()}>テンプレート一覧の読み込みを再試行</Button>}
+    <Button type="button" variant="ghost" size="sm" aria-label="テンプレートを使う" title="テンプレートを使う" disabled={!state.ready || !!state.pendingId}
+      onClick={() => { onOpenChange(true); setOpen(true); setError(''); }}><LayoutTemplate /><span className="hidden @min-[44rem]/note:inline">テンプレート</span></Button>
+    <Dialog open={open} onOpenChange={next => { if (!next && !busy && !draft && !state.pendingId) close(); }}>
+    <DialogContent showCloseButton={!busy && !draft && !state.pendingId} className="sm:max-w-xl">
+      <DialogHeader><DialogTitle>このライブラリのテンプレート</DialogTitle></DialogHeader>
+      {error && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {draft ? <div className="space-y-4 text-sm">
+        <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">テンプレート名</span>
+          <Input aria-label="テンプレート名" value={draft.name} readOnly={busy || editPending || !!draft.id || !!state.pendingId} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
+        <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">テンプレート本文</span>
+          <textarea aria-label="テンプレート本文" className="h-56 w-full rounded-md border border-input bg-card px-3 py-2 leading-relaxed focus:border-ring focus:ring-3 focus:ring-ring/25 focus:outline-none"
+            value={draft.content} readOnly={busy || editPending || !!state.pendingId} onChange={event => setDraft({ ...draft, content: event.target.value })} /></label>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy || editPending || !!state.pendingId} onClick={() => { createIdentity.current = null; setDraft(null); }}>編集を取り消す</Button>
+          <Button type="button" disabled={busy} onClick={() => void save()}>テンプレートを保存</Button>
+        </DialogFooter>
+      </div> : <div className="space-y-4 text-sm">
+        <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">テンプレート</span>
+          <NativeSelect aria-label="テンプレート" disabled={busy} value={selected} onChange={event => void choose(event.target.value)}>
+            <option value="">{BUILTIN_NAME}</option>{state.templates.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+          </NativeSelect></label>
+        {busy ? <p role="status" className="text-muted-foreground">テンプレートを読み込んでいます…</p>
+          : !error && <pre className="max-h-64 overflow-auto rounded-md bg-muted px-4 py-3 font-sans leading-relaxed whitespace-pre-wrap">{content}</pre>}
+        <div className="flex flex-wrap items-center gap-1">
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setDraft({ id: null, name: '', content: '' })}>新規作成</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setDraft({ id: null, name: '', content: currentContent })}>現在のノートから作成</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy || !!error} onClick={() => setDraft({ id: null, name: '', content })}>コピーして作成</Button>
+          {item && <>
+            <Button type="button" variant="ghost" size="sm" disabled={busy || !!error} onClick={() => setDraft({ id: item.id, name: item.title, content, baseVersion: selectedVersion })}>編集</Button>
+            {!confirmDelete && <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setConfirmDelete(true)}>削除</Button>}
+          </>}
+          {error && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void choose(selected)}>読み込みを再試行</Button>}
+        </div>
+        {item && confirmDelete && <div className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/10 px-3 py-2">
+          <p className="min-w-48 flex-1">このテンプレートを削除します。追加済みのノートは変わりません。</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy || !!state.pendingId} onClick={() => setConfirmDelete(false)}>削除をやめる</Button>
+          <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => { setBusy(true); void (state.pendingId ? library.retry() : library.deleteItems([item.id])).then(ok => { if (ok) void choose(''); else setError('削除できません。再試行してください。'); }).finally(() => setBusy(false)); }}>削除を確定</Button>
+        </div>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy || !!state.pendingId} onClick={close}>閉じる</Button>
+          <Button type="button" disabled={busy || !!error} onClick={() => { onInsert(content); onOpenChange(false); setOpen(false); }}>ノートに追加</Button>
+        </DialogFooter>
+      </div>}
     </DialogContent></Dialog></>;
 }

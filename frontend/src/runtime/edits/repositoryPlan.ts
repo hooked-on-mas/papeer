@@ -19,6 +19,7 @@ export type EditMutation =
   | { kind: 'put-dataset'; scope: EditScope; manifest: DatasetManifest }
   | { kind: 'put-control'; record: DatasetControlRecord }
   | { kind: 'put-resource'; scope: EditScope; resource: StoredResource }
+  | { kind: 'expect-resource'; scope: EditScope; metadata: ResourceMetadata }
   | { kind: 'remember-checkpoint'; scope: EditScope; sha256: string }
   | { kind: 'put-projection'; scope: EditScope; snapshot: Snapshot }
   | { kind: 'prune-projections'; scope: EditScope; targetId: string; versions: readonly string[] };
@@ -81,6 +82,11 @@ export class EditPlanView implements EditTransaction {
     }
     return [...map.values()].filter(v => targetId === undefined || target(v) === targetId);
   }
+  /** The rows this write replaces were read. Asked for every row of a large receive, so it copies none of them. */
+  private assertRead(kind: 'roots' | 'edits' | 'intents', scope: EditScope, targetId: string) {
+    const full = selectorKey({ kind, scope }), exact: ScopeRead = { kind, scope, targetId }, key = selectorKey(exact);
+    if (!this.snapshot.values.some(entry => { const read = selectorKey(entry.read); return read === full || read === key; })) throw new NeedSnapshot([exact]);
+  }
   private set(kind: string, scope: EditScope, id: string, value: unknown) { this.overlay.set(overlayPrefix(kind, scope) + id, clone(value)); }
   private identity() { return { accountId: this.scope.accountId, libraryId: this.scope.libraryId }; }
   private controlValue() {
@@ -93,7 +99,7 @@ export class EditPlanView implements EditTransaction {
   async access() { const before = this.controlValue(); return this.controlOverlay ? datasetAccess(this.controlOverlay) : before.access; }
   putControl(record: DatasetControlRecord) { this.controlValue(); this.controlOverlay = clone(record); this.mutations.push({ kind: 'put-control', record: clone(record) }); }
   async scopedState(scope: EditScope): Promise<DatasetScopeState> { return { roots: this.collection<Snapshot>('roots', scope), edits: this.collection<StoredEdit>('edits', scope), intents: this.collection<{ targetId: string; record: EditIntentRecord }>('intents', scope), datasets: this.datasetValues(scope) }; }
-  putScopedEdit(scope: EditScope, edit: StoredEdit) { this.collection('edits', scope, edit.batch.targetId); this.set('edits', scope, edit.batch.id, edit); this.mutations.push({ kind: 'put-edit', scope: clone(scope), edit: clone(edit) }); }
+  putScopedEdit(scope: EditScope, edit: StoredEdit) { this.assertRead('edits', scope, edit.batch.targetId); this.set('edits', scope, edit.batch.id, edit); this.mutations.push({ kind: 'put-edit', scope: clone(scope), edit: clone(edit) }); }
   private datasetValues(scope: EditScope): DatasetManifest[] { const values = this.value<DatasetManifest[]>({ kind: 'datasets', scope }); const map = new Map(values.map(x => [x.id, x])); for (const mutation of this.mutations) if (mutation.kind === 'put-dataset' && sameScope(mutation.scope, scope)) map.set(mutation.manifest.id, clone(mutation.manifest)); return [...map.values()]; }
   async datasets() { return this.datasetValues(this.scope); }
   putDataset(manifest: DatasetManifest) { this.datasetValues(this.scope); this.mutations.push({ kind: 'put-dataset', scope: clone(this.scope), manifest: clone(manifest) }); }
@@ -115,6 +121,7 @@ export class EditPlanView implements EditTransaction {
   resource = async (id: string, scope = this.scope) => { const key = overlayPrefix('resource', scope) + id; if (this.overlay.has(key)) return clone(this.overlay.get(key)) as ResourceMetadata; return this.value<ResourceMetadata | undefined>({ kind: 'resource', scope, resourceId: id }); };
   async resourceBytes(sha256: string, scope = this.scope) { const key = overlayPrefix('resource-bytes', scope) + sha256; if (this.overlay.has(key)) return clone(this.overlay.get(key)) as Uint8Array; return this.value<Uint8Array | undefined>({ kind: 'resource-bytes', scope, sha256 }); }
   putResource(resource: StoredResource) { this.value({ kind: 'resource', scope: this.scope, resourceId: resource.metadata.id }); this.value({ kind: 'resource-bytes', scope: this.scope, sha256: resource.metadata.sha256 }); this.set('resource', this.scope, resource.metadata.id, resource.metadata); this.set('resource-bytes', this.scope, resource.metadata.sha256, resource.bytes); this.mutations.push({ kind: 'put-resource', scope: clone(this.scope), resource: clone(resource) }); }
+  expectResource(metadata: ResourceMetadata) { this.value({ kind: 'resource', scope: this.scope, resourceId: metadata.id }); this.set('resource', this.scope, metadata.id, metadata); this.mutations.push({ kind: 'expect-resource', scope: clone(this.scope), metadata: clone(metadata) }); }
   async hasCheckpoint(sha256: string) { return this.overlay.has(overlayPrefix('checkpoint-marker', this.scope) + sha256) || this.value<boolean>({ kind: 'checkpoint-marker', scope: this.scope, sha256 }); }
   rememberCheckpoint(sha256: string) { this.value({ kind: 'checkpoint-marker', scope: this.scope, sha256 }); this.set('checkpoint-marker', this.scope, sha256, true); this.mutations.push({ kind: 'remember-checkpoint', scope: clone(this.scope), sha256 }); }
   async intent(targetId: string) { return this.collection<{ targetId: string; record: EditIntentRecord }>('intents', this.scope, targetId)[0]?.record; }

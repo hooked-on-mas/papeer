@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 /** Keep controls reachable without letting wrapped rows consume the reading surface. */
 export function CanonicalReaderControls({ children }: { children: ReactNode }) {
-  return <div className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto bg-background" tabIndex={0} role="region" aria-label="文書操作"
+  return <div className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto border-b bg-background" tabIndex={0} role="region" aria-label="文書操作"
     onKeyDown={event => {
       if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
       const region = event.currentTarget;

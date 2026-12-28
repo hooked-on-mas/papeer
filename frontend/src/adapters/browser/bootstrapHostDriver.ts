@@ -192,7 +192,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
       let flight: Promise<void> | null = null;
       const resources: ScopeResources = {
         repository: built.repository, markdownDrafts: built.markdown, markdownImages: built.images, appendDrafts: built.annotation, readerState: built.preferences, outputFile: browserOutputFile,
-        inkPreferences: built.inkPreferences, workspacePreferences: built.workspacePreferences, selectionPreferences: built.selectionPreferences, queryPreferences: built.queryPreferences,
+        inkPreferences: built.inkPreferences, workspacePreferences: built.workspacePreferences, selectionPreferences: built.selectionPreferences, recentItems: built.recentItems, queryPreferences: built.queryPreferences,
         peerId: authority.admittedPeerId(proof),
         async reauthorize(next, reauthorizeSignal) {
           if (closed || flight) throw new Error('host-closed'); const nextLease = leaseOfProof(next);

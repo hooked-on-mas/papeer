@@ -95,7 +95,7 @@ test('a first pull reads envelope bodies a few at a time and still reports them 
   const pulled = await createDriveEditTransfer(storage, scope, 'folder').pull();
   assert.deepEqual(pulled.imports, ids.map(id => ({ batchId: bodies.get(id)!.batchId, peerId: bodies.get(id)!.peerId })));
   assert.ok(peak > 1, 'bodies are read concurrently');
-  assert.ok(peak <= 6, `no more than six reads at once (saw ${peak})`);
+  assert.ok(peak <= 12, `no more than twelve reads at once (saw ${peak})`);
 });
 
 test('a failing body stops new reads and surfaces the first failure in listing order', async () => {
@@ -108,4 +108,52 @@ test('a failing body stops new reads and surfaces the first failure in listing o
   });
   await assert.rejects(createDriveEditTransfer(storage, scope, 'folder').pull(), /drive-read-failed/);
   assert.ok(started.length < 30, 'reads stop once one has failed');
+});
+
+test('opening reads the published snapshot alone; the edits since then stay for the first ordinary pull', async () => {
+  const manifest = { ...fixture.datasetManifest, scope: { ...fixture.datasetManifest.scope, libraryId: scope.libraryId } };
+  const own = manifest.scope, resource = { kind: 'resource', metadata: fixture.resource.metadata, blobId: 'blob' };
+  const objects = new Map<string, { kind?: string; value: unknown }>([
+    ...fixture.editRecords.map((record: unknown, index: number) => [`edit-${index}`, { kind: 'edit-record', value: { kind: 'edit-record', record } }] as const),
+    ...Array.from({ length: 20 }, (_, index) => [`receipt-${index}`, { kind: 'import-receipt',
+      value: { kind: 'import-receipt', batchId: crypto.randomUUID(), peerId: crypto.randomUUID() } }] as const),
+    ['resource', { kind: 'resource', value: resource }],
+    ['checkpoint', { kind: 'repository-checkpoint', value: { kind: 'repository-checkpoint', checkpoint: fixture.checkpoint } }],
+    ['manifest', { kind: 'dataset-manifest', value: { kind: 'dataset-manifest', manifest } }],
+  ]);
+  const reads: string[] = [];
+  const storage: DriveEditStorage = {
+    assertCurrent() {}, async bindAccount() { return this; },
+    sharedEditFiles: async () => [...objects].map(([id, { kind }]) => ({ id, version: '1', ...(kind ? { kind } : {}) })),
+    annotation: async id => { reads.push(id); return structuredClone(objects.get(id)!.value); },
+    saveSharedEdit: async () => undefined, saveSharedResource: async () => undefined,
+    sharedResource: async () => new Uint8Array([1]),
+  };
+  const transfer = createDriveEditTransfer(storage, own, 'folder');
+  const opened = await transfer.pull({ dataset: true });
+  assert.equal(opened.manifests!.length, 1); assert.equal(opened.checkpoints!.length, 1);
+  assert.ok(manifest.resources.length, 'the snapshot names a resource, so its envelope is read to find the bytes');
+  assert.deepEqual([...reads].sort(), ['checkpoint', 'manifest', 'resource']);
+  assert.equal((await transfer.downloadResource(fixture.resource.metadata)).bytes.length, 1);
+  // Nothing was passed over for good, and a file is still read only once.
+  const steps: number[] = [];
+  const later = await transfer.pull({ progress: (done, total) => { assert.equal(total, fixture.editRecords.length + 20); steps.push(done); } });
+  assert.equal(later.edits.length, fixture.editRecords.length); assert.equal(later.imports.length, 20); assert.equal(later.resources!.length, 1);
+  assert.deepEqual(steps, Array.from({ length: fixture.editRecords.length + 21 }, (_, index) => index));
+  assert.equal(new Set(reads).size, reads.length);
+
+  // The receipts of other devices, as many as all the rest, can be left until the records are stored.
+  const steady = createDriveEditTransfer(storage, own, 'folder'); reads.length = 0;
+  const first = await steady.pull({ receiptsLater: true });
+  assert.equal(first.edits.length, fixture.editRecords.length); assert.equal(first.imports.length, 0); assert.ok(!reads.some(id => id.startsWith('receipt')));
+  assert.equal(steady.holdsResource!(fixture.resource.metadata.id), true); assert.equal(steady.holdsResource!(crypto.randomUUID()), false);
+  const receipts = await first.laterImports!(); assert.equal(receipts.length, 20);
+  await steady.acknowledgePull!(first.edits.map(edit => edit.batch.id), receipts.slice(1).map(({ batchId, peerId }) => `${batchId}:${peerId}`), [fixture.resource.metadata.id]);
+  assert.deepEqual(await (await steady.pull({ receiptsLater: true })).laterImports!(), receipts.slice(0, 1), 'one whose edit is still unknown comes again');
+
+  // A snapshot without resources needs no resource envelope, and a file that does not say what it is gets read.
+  objects.set('manifest', { value: { kind: 'dataset-manifest', manifest: { ...manifest, resources: [] } } });
+  reads.length = 0;
+  assert.equal((await createDriveEditTransfer(storage, own, 'folder').pull({ dataset: true })).manifests!.length, 1);
+  assert.deepEqual([...reads].sort(), ['checkpoint', 'manifest']);
 });

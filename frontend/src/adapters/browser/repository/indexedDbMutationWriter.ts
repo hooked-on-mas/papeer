@@ -27,6 +27,7 @@ export function enqueueEditMutations(tx: IDBTransaction, scope: EditScope, mutat
     case 'put-root':put('roots',m.root.id,m.root);break;case 'put-edit':put('edits',m.edit.batch.id,m.edit);break;
     case 'put-intent':if(m.record)put('intents',m.targetId,m.record);else tx.objectStore('intents').delete(key(ns,m.targetId));break;
     case 'put-dataset':put('datasets',m.manifest.id,m.manifest);break;case 'put-resource':put('resources',m.resource.metadata.id,m.resource.metadata);put('resourceBytes',m.resource.metadata.sha256,m.resource.bytes);break;
+    case 'expect-resource':put('resources',m.metadata.id,m.metadata);break;
     case 'remember-checkpoint':put('checkpoints',m.sha256,true);break;
     case 'put-projection': { const snap=m.snapshot;if(snap.kind!=='document'){put('projections',`${snap.id}:${snap.version}`,snap);break;}
      const project=(page:typeof snap.pages[number])=>{const id=[snap.id,page.id,page.backgroundRevision,page.lifecycleVersion,page.annotationVersion].join(':');put('pages',id,page);return id;};

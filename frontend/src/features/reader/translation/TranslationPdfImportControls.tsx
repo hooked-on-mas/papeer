@@ -30,7 +30,7 @@ export function TranslationPdfImportControls({ controller, openPickerRef, showTr
   const busy = state.phase === 'reading' || state.phase === 'submitting';
   const visible = showTrigger || state.phase !== 'idle' || !!state.error;
   return <section data-document-import-command aria-label="訳文PDFの取込"
-    className={visible ? 'space-y-2 border-b bg-muted/30 px-3 py-2 text-xs' : 'hidden'}>
+    className={visible ? 'space-y-2 border-t bg-muted/60 px-3 py-2 text-xs' : 'hidden'}>
     <input ref={attach} type="file" accept="application/pdf,.pdf" className="hidden" aria-label="取り込む訳文PDF"
       disabled={!controller.available || state.phase !== 'idle'} onClick={chooser.begin} onChange={event => {
         const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
@@ -54,7 +54,7 @@ export function TranslationPdfImportControls({ controller, openPickerRef, showTr
         <div className="flex flex-wrap gap-2">
           {state.pages.map((page, index) => <label key={page.pageId} className="inline-flex items-center gap-1.5">
             <span>訳文 {page.pdfPage}ページ →</span>
-            <NativeSelect aria-label={`訳文${page.pdfPage}ページに対応する原文ページ`} className="h-7 w-auto text-xs"
+            <NativeSelect aria-label={`訳文${page.pdfPage}ページに対応する原文ページ`} className="h-8 w-auto text-xs"
               disabled={busy} value={page.originalPageId === undefined ? '' : page.originalPageId ?? 'none'}
               onChange={event => { if (event.target.value) controller.setMapping(index, event.target.value === 'none' ? null : event.target.value); }}>
               <option value="" disabled>未選択</option><option value="none">対応なし</option>

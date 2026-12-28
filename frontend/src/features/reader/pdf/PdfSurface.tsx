@@ -23,6 +23,8 @@ export type PdfDocumentObservation = Readonly<{ resourceKey: string; instance: o
 export type PdfSurfaceProps = {
   asset: CanonicalPdfAsset | null;
   assetError: string;
+  /** What to say while there is no asset, when its file is still to arrive. */
+  waiting?: string;
   retryAsset(): void;
   zoom: number;
   paneRef: RefObject<HTMLDivElement | null>;
@@ -45,7 +47,7 @@ const PADDING = 16;
 const releaseCanvas = (canvas: HTMLCanvasElement | null) => { if (canvas) { canvas.width = 0; canvas.height = 0; } };
 
 /** Canonical raster/text/input presentation. ReaderSession owns all positions and commands. */
-export function PdfSurface({ asset, assetError, retryAsset, zoom, paneRef, scopeRef, pointer, onMetrics,
+export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneRef, scopeRef, pointer, onMetrics,
   onPdfTextSurface, onDocumentObserved, renderOverlay, inputBundle, textSelection, textSelectionOverlay, onReferenceMeasurement, links }: PdfSurfaceProps) {
   const documentObserver = useRef(onDocumentObserved); documentObserver.current = onDocumentObserved;
   const documentIdentities = useRef(new WeakMap<PDFDocumentProxy, object>());
@@ -233,13 +235,13 @@ export function PdfSurface({ asset, assetError, retryAsset, zoom, paneRef, scope
     {...pointerHandlers} onPointerDownCapture={pointer.activate} onFocusCapture={pointer.activate}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
     {textSelectionOverlay}
-    {error ? <div role="alert" className="p-4">PDFを確認できません。注釈は保持しています。<button type="button" onClick={retryAsset}>PDFを再取得</button></div>
-      : !asset ? <p role="status" className="p-4">PDFを読み込んでいます…</p>
+    {error ? <div role="alert" className="flex flex-col items-center gap-3 p-8 text-center">PDFを確認できません。注釈は保持しています。<button type="button" onClick={retryAsset}>PDFを再取得</button></div>
+      : !asset ? <p role="status" className="p-8 text-center text-muted-foreground">{waiting || 'PDFを読み込んでいます…'}</p>
       : <div className="w-fit min-w-full" style={{ padding: PADDING }}>
         <PdfDocument key={resourceKey} file={asset.url} className="mx-auto w-fit"
           loading={<p role="status">PDFを読み込んでいます…</p>} error={<p role="alert">PDFを読み込めません。</p>}
           onLoadSuccess={events.documentLoaded} onLoadError={events.documentFailed}>
-          {drawnWidth > 0 && <div className="relative border bg-white shadow-sm"
+          {drawnWidth > 0 && <div className="relative border border-black/5 bg-white shadow-paper"
             style={{ width: drawnWidth + 2, height: drawnWidth * ratio + 2, zoom: pageWidth === drawnWidth ? undefined : pageWidth / drawnWidth }}>
             <div ref={surface} data-pdf-surface className="relative" style={{ width: drawnWidth, height: drawnWidth * ratio }}>
             <PdfPage key={pageKey} pageNumber={asset.binding.pdfPage} width={drawnWidth} devicePixelRatio={pixelRatio}

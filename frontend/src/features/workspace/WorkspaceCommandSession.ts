@@ -7,7 +7,9 @@ export type WorkspaceOwner = { readonly identity: object; readonly target: Conte
 /** Each returns whether the library list started the action. */
 /** Called with the new note once it is created; returns true when the caller shows it itself (the list then does not open it in the center). */
 export type AttachedNoteCreated = (id: string, kind: 'markdown' | 'notebook') => boolean;
-export type CatalogActions = { createAttachedNote(ownerId: string, onCreated?: AttachedNoteCreated): boolean; attachFile(ownerId: string): boolean };
+export type CatalogActions = { createAttachedNote(ownerId: string, onCreated?: AttachedNoteCreated): boolean; attachFile(ownerId: string): boolean;
+  /** Started from the desk instead of the list. */
+  createNote?(): boolean; importPdf?(): boolean };
 const sameScope =(a: EditScope, b: EditScope) => a.accountId === b.accountId && a.libraryId === b.libraryId && a.epoch === b.epoch;
 const sameTarget = (a: ContentTarget, b: ContentTarget) => a.id === b.id && a.kind === b.kind;
 const blocked = (reason: string): ContentNavigationResult => ({ status: 'blocked', reason });
@@ -113,6 +115,7 @@ export class WorkspaceCommandSession {
   }
   requestAttachedNote(ownerId: string, onCreated?: AttachedNoteCreated): boolean { return this.available() && !!this.catalogActions?.actions.createAttachedNote(ownerId, onCreated); }
   requestAttachFile(ownerId: string): boolean { return this.available() && !!this.catalogActions?.actions.attachFile(ownerId); }
+  requestCatalogAction(action: 'createNote' | 'importPdf'): boolean { return this.available() && !!this.catalogActions?.actions[action]?.(); }
   registerOwner(owner: WorkspaceOwner): void {
     const target = Object.freeze({ id: owner.target.id, kind: owner.target.kind });
     if (!this.available() || this.navigation.getSnapshot().documentId !== target.id || !this.validateTarget(target)) return;

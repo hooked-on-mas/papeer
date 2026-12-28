@@ -1,23 +1,30 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Page, ResourceMetadata } from '../../runtime/edits/contracts';
 import type { ContentRepository } from '../../runtime/edits/ports';
+import { isStorageFull } from '../../runtime/edits/fileArrivals';
+import { useFileArrival } from '../library/files/useFileArrivals';
 import { canonicalJson } from '../../runtime/edits/editModel';
 import { assertCanonicalPdfResource, canonicalPdfResourceBinding, readCanonicalPdfResourceBytes,
   type CanonicalPdfAsset, type CanonicalPdfResourceBinding, type CanonicalPdfResourceIdentity } from './pdf/canonicalPdfResource';
 
-type Resources = Pick<ContentRepository, 'scope' | 'readResource'>;
+type Resources = Pick<ContentRepository, 'scope' | 'readResource' | 'arrivals'>;
 type Request = { resources: Resources; identity: CanonicalPdfResourceIdentity };
 type Proof = { request: Request; generation: number; metadata: Readonly<ResourceMetadata>; byteLength: number; url: string };
 const failure = 'PDFを読み込めません。保存データを確認して再試行してください。';
+const notReceived = 'PDFを受け取れませんでした。接続を確認して再試行してください。';
+const noRoom = '端末の空きが足りないため、PDFを保存できません。空きを増やしてから再試行してください。';
 
 /** Local resource proof and current-page admission have separate lifetimes.
  * Page/annotation changes never restart a verified resource read or create a URL. */
 export function useDocumentPdfAsset(resources: Resources, page: Page | null, attempt: number): {
-  asset: CanonicalPdfAsset | null; error: string;
+  asset: CanonicalPdfAsset | null; error: string; /** Why there is no page yet, when its file is still to arrive. */ waiting: string;
 } {
   const background = page?.background.kind === 'pdf' ? page.background : null;
+  // A read waits for a file that is on its way. One given up without a connection starts again when there is one.
+  const { place, text: waiting } = useFileArrival(resources, background?.resourceId), offline = place === 'offline';
+  const [arrivals, setArrivals] = useState(0), awaited = useRef(false);
   const resourceKey = background ? canonicalJson({ scope: resources.scope,
-    resourceId: background.resourceId, sourceRevision: background.sourceRevision, attempt }) : null;
+    resourceId: background.resourceId, sourceRevision: background.sourceRevision, attempt, offline, arrivals }) : null;
   const request = useMemo<Request | null>(() => {
     if (!resourceKey) return null;
     const { scope, resourceId, sourceRevision } = JSON.parse(resourceKey) as CanonicalPdfResourceIdentity;
@@ -39,7 +46,13 @@ export function useDocumentPdfAsset(resources: Resources, page: Page | null, att
     return Object.freeze({ ...value, scope: Object.freeze(value.scope) });
   }, [pageKey]);
   const [proof, setProof] = useState<Proof | null>(null);
-  const [failed, setFailed] = useState<{ request: Request; generation: number } | null>(null);
+  const [failed, setFailed] = useState<{ request: Request; generation: number; full: boolean } | null>(null);
+  // It came after all, with the rest: a failed wait for it is taken up again.
+  useEffect(() => {
+    if (place !== 'here') { awaited.current = true; return; }
+    if (awaited.current && failed) setArrivals(value => value + 1);
+    awaited.current = false;
+  }, [place, failed]);
   const lifetime = useRef({ active: false, generation: 0 });
   const requested = useRef(request); requested.current = request;
   useLayoutEffect(() => {
@@ -59,7 +72,7 @@ export function useDocumentPdfAsset(resources: Resources, page: Page | null, att
         url = URL.createObjectURL(new Blob([Uint8Array.from(value.bytes)], { type: 'application/pdf' }));
         if (!alive()) { URL.revokeObjectURL(url); url = undefined; return; }
         setProof({ request, generation, metadata, byteLength: value.bytes.length, url });
-      }).catch(() => { if (alive()) setFailed({ request, generation }); });
+      }).catch((error: unknown) => { if (alive()) setFailed({ request, generation, full: isStorageFull(error) }); });
     }
     return () => {
       current.active = false; current.generation++;
@@ -80,5 +93,5 @@ export function useDocumentPdfAsset(resources: Resources, page: Page | null, att
   const asset = useMemo<CanonicalPdfAsset | null>(() => validPage && binding && verified
     ? Object.freeze({ binding, url: verified.url, metadata: verified.metadata }) : null, [validPage, binding, verified]);
   const resourceFailed = active && failed?.request === request && failed.generation === lifetime.current.generation;
-  return { asset, error: invalidPage || resourceFailed ? failure : '' };
+  return { asset, waiting: asset ? '' : waiting, error: invalidPage || resourceFailed && !offline ? resourceFailed && failed.full ? noRoom : place === 'coming' ? notReceived : failure : '' };
 }

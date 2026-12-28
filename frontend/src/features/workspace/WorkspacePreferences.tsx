@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { BrowserHostContext } from '../reader/BrowserHostContext';
 import { describeDeviceStorage, readDeviceStorage, type DeviceStorageApi, type DeviceStorageState } from './deviceStorage';
-import { SlidersHorizontal } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import type { LibraryScopeBinding } from '../reader/DocumentLibraryBinding';
 import { EDITOR_WIDTHS, SIDEBAR_WIDTHS, WorkspaceSession, type WorkspacePreference } from './WorkspaceSession';
 import { UI_SCALES, rootFontSize } from '../../lib/uiScale';
@@ -49,8 +49,8 @@ function DeviceStorageRow({ storage }: { storage: DeviceStorageApi }) {
     void readDeviceStorage(storage).then(next => { if (live) setInfo(next); });
     return () => { live = false; };
   }, [storage]);
-  return <div className="grid grid-cols-[8.5rem_1fr] items-start gap-3">
-    <span className="text-muted-foreground">この端末の保存</span>
+  return <div className="grid grid-cols-[9rem_1fr] items-start gap-3">
+    <span className="font-medium">この端末の保存</span>
     <div>
       <p>{info ? describeDeviceStorage(info) : '確認中…'}</p>
       {info?.persisted === false && <p className="mt-1 text-xs text-muted-foreground">ホーム画面に追加して使うと保護されやすくなります。</p>}
@@ -70,9 +70,8 @@ function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
     ? [...SIDEBAR_WIDTHS]
     : [...SIDEBAR_WIDTHS, currentSidebar].sort((a, b) => a - b);
   return <div className="flex shrink-0 items-center gap-1.5">
-    <Button type="button" variant="ghost" size="sm" aria-label="表示設定" title="表示設定" onClick={() => changeOpen(true)}>
-      <SlidersHorizontal className="size-4" />
-      <span className="hidden sm:inline">表示設定</span>
+    <Button type="button" variant="ghost" size="icon" aria-label="表示設定" title="表示設定" onClick={() => changeOpen(true)}>
+      <Settings className="size-[1.125rem]" />
     </Button>
     {state.error && <span role="status" className="text-xs text-destructive">表示設定を保存・読込できません。<Button type="button" variant="link" size="xs" onClick={() => session.retry()}>表示設定を再試行</Button></span>}
     <Dialog open={open} onOpenChange={changeOpen}><DialogContent className="sm:max-w-md">
@@ -80,27 +79,27 @@ function WorkspaceSettingsView({ session }: { session: WorkspaceSession }) {
         <DialogTitle>このライブラリの表示設定</DialogTitle>
         <DialogDescription>表示設定は、この端末のライブラリごとに保存します。</DialogDescription>
       </DialogHeader>
-      <div className="grid gap-3 py-1 text-sm">
-        <label className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
-          <span className="text-muted-foreground">配色</span>
+      <div className="grid gap-4 text-sm">
+        <label className="grid grid-cols-[9rem_1fr] items-center gap-3">
+          <span className="font-medium">配色</span>
           <NativeSelect aria-label="配色" value={state.value.theme} onChange={event => session.set({ theme: event.target.value as WorkspacePreference['theme'] })}>
             <option value="system">端末に合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option>
           </NativeSelect>
         </label>
-        <label className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
-          <span className="text-muted-foreground">文字の大きさ</span>
+        <label className="grid grid-cols-[9rem_1fr] items-center gap-3">
+          <span className="font-medium">文字の大きさ</span>
           <NativeSelect aria-label="文字の大きさ" value={state.value.uiScale} onChange={event => session.set({ uiScale: Number(event.target.value) })}>
             {UI_SCALES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </NativeSelect>
         </label>
-        <label className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
-          <span className="text-muted-foreground">サイドバーの幅</span>
+        <label className="grid grid-cols-[9rem_1fr] items-center gap-3">
+          <span className="font-medium">サイドバーの幅</span>
           <NativeSelect aria-label="サイドバーの幅" value={state.value.sidebarWidth} onChange={event => session.set({ sidebarWidth: Number(event.target.value) })}>
             {sidebarOptions.map(width => <option key={width} value={width}>{width}px</option>)}
           </NativeSelect>
         </label>
-        <label className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
-          <span className="text-muted-foreground">右に並べたときの幅</span>
+        <label className="grid grid-cols-[9rem_1fr] items-center gap-3">
+          <span className="font-medium">右に並べたときの幅</span>
           <NativeSelect aria-label="右に並べたときの幅" value={state.value.editorWidth} onChange={event => session.set({ editorWidth: Number(event.target.value) })}>
             {EDITOR_WIDTHS.map(width => <option key={width} value={width}>{width}%</option>)}
           </NativeSelect>

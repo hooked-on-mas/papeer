@@ -135,3 +135,63 @@ test('cold duplicate import receipts and uncertain outcomes use durable state', 
     assert.deepEqual(acknowledgements[1], acknowledgements[0]);
   }
 });
+
+test('received records can be shown before their receipts are sent, and a waiting screen hears how far the pass is', async () => {
+  const value = await repository(), metadata = Array.from({ length: 3 }, () => ({ id: crypto.randomUUID(), sha256: '', mediaType: 'image/png', byteLength: 1 }));
+  const bytes = new Uint8Array([1]), { resourceHash } = await import('../src/runtime/edits/contentPublication.ts');
+  for (const item of metadata) item.sha256 = await resourceHash(bytes);
+  const seen: string[] = []; let atReceipt: ReturnType<EditReplication['getSnapshot']> | undefined, headsAtReceipt: string[] = [];
+  const receiver: EditReplication = new EditReplication(value, {
+    pull: async options => { options!.progress!(0, 4); options!.progress!(4, 4); return { edits: [{ batch: batch(201) }], imports: [], resources: metadata }; },
+    downloadResource: async item => ({ metadata: item, bytes }),
+    imported: async () => { atReceipt = receiver.getSnapshot(); headsAtReceipt = (await value.read(fixture.document.id)).heads; },
+    upload: async () => undefined, uploadResource: async () => undefined,
+  }, 'peer');
+  receiver.subscribe(() => { const { receiving } = receiver.getSnapshot(); if (receiving) seen.push(`${receiving.done}/${receiving.total}`); });
+  await receiver.flush();
+  assert.deepEqual([...new Set(seen)], ['0/4', '4/4']);
+  assert.equal(atReceipt!.running, true); assert.equal(atReceipt!.received, 1); assert.equal(atReceipt!.receiving, null);
+  assert.deepEqual(headsAtReceipt, [batch(201).id]);
+  assert.deepEqual(receiver.getSnapshot(), { running: false, suspended: false, error: '', receiving: null, received: 1 });
+});
+
+test('records are stored before the files they name, and an edit of such a paper does not wait for its file', async () => {
+  const inspect = { inspectPdf: async () => fixture.resource.metadata.pdfPages }, metadata = fixture.resource.metadata;
+  const target = new DurableEditRepository(scope, new EditMemoryDatabase(), inspect);
+  for (const key of ['document', 'markdown', 'library']) await target.initialize(fixture[key]);
+  const bytes = Uint8Array.from(readFileSync(new URL(`../../tests/fixtures/${fixture.resource.file}`, import.meta.url)));
+  const publication: ContentPublication = fixture.publications[0].value, events: string[] = []; let onDrive = true;
+  const receiver = new EditReplication(target, {
+    pull: async () => ({ edits: [{ batch: publication.libraryBatch, publication }], imports: [], resources: [metadata],
+      laterImports: async () => { events.push('receipts'); return [{ batchId: publication.libraryBatch.id, peerId: 'other' }]; } }),
+    upload: async record => { events.push(`upload ${record.batch.id === publication.libraryBatch.id}`); }, uploadResource: async () => { events.push('send file'); },
+    downloadResource: async () => { throw new Error('not in the pass'); }, imported: async () => { events.push('confirm'); }, holdsResource: () => onDrive,
+  }, 'peer', { look: async () => { events.push('look'); }, open: () => { events.push('open'); } });
+  await receiver.flush();
+  assert.deepEqual(events, ['look', 'open', 'confirm', 'receipts']);
+  assert.ok((await target.receipt(publication.libraryBatch.id))?.importedBy.includes('other'));
+  assert.deepEqual(await target.resourceMetadata(metadata.id), metadata);
+  await assert.rejects(target.readResource(metadata.id), /^EditRejected|resource-bytes-missing/);
+  await target.storeResource({ id: metadata.id, sha256: metadata.sha256, mediaType: metadata.mediaType, bytes, expected: metadata });
+  assert.deepEqual((await target.readResource(metadata.id))!.bytes, bytes);
+  await assert.rejects(target.expectResources([{ ...metadata, byteLength: metadata.byteLength + 1 }]), /resource-id-reused/);
+
+  // The same publication made here, its file only described: it is on Drive already, or the sync stops as before.
+  const maker = new DurableEditRepository(scope, new EditMemoryDatabase(), inspect);
+  for (const key of ['document', 'markdown', 'library']) await maker.initialize(fixture[key]);
+  await maker.expectResources([metadata]); assert.equal((await maker.publish(publication)).status, 'durable');
+  const transfer = { pull: async () => ({ edits: [], imports: [] }), downloadResource: async () => { throw new Error('unexpected'); }, imported: async () => undefined,
+    uploadResource: async () => { events.push('send file'); }, upload: async () => { events.push('upload'); }, holdsResource: () => onDrive };
+  events.length = 0; onDrive = false; await assert.rejects(new EditReplication(maker, transfer, 'peer').flush(), /resource-bytes-missing/);
+  assert.deepEqual(events, []);
+  onDrive = true; await new EditReplication(maker, transfer, 'peer').flush(); assert.deepEqual(events, ['upload']);
+});
+
+test('many receipts are noted together, once each, and one of an unknown edit is passed over', async () => {
+  const one = await repository(), many = await repository();
+  for (const value of [one, many]) for (const number of [201, 202, 203]) await value.receive([batch(number)]);
+  const receipts = [201, 202, 202, 203].flatMap(number => ['x', 'y'].map(peerId => ({ batchId: batch(number).id, peerId })));
+  for (const { batchId, peerId } of receipts) await one.acknowledgeImport(batchId, peerId);
+  await many.acknowledgeImports([...receipts, { batchId: crypto.randomUUID(), peerId: 'x' }]);
+  for (const number of [201, 202, 203]) assert.deepEqual(await many.receipt(batch(number).id), await one.receipt(batch(number).id));
+});

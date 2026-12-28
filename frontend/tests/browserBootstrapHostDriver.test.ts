@@ -217,6 +217,9 @@ test('host loss revokes the gate synchronously; same-proof reauthorization resto
   assert.ok(resources.selectionPreferences);
   assert.throws(() => resources.selectionPreferences!.read(), (error: unknown) => error instanceof GateOperationStale);
   assert.throws(() => resources.selectionPreferences!.write({ version: 1, documentId: null, folderId: null }), (error: unknown) => error instanceof GateOperationStale);
+  assert.ok(resources.recentItems);
+  assert.throws(() => resources.recentItems!.read(), (error: unknown) => error instanceof GateOperationStale);
+  assert.throws(() => resources.recentItems!.write(['private']), (error: unknown) => error instanceof GateOperationStale);
   assert.ok(resources.queryPreferences);
   assert.throws(() => resources.queryPreferences!.read(), (error: unknown) => error instanceof GateOperationStale);
   assert.throws(() => resources.queryPreferences!.write({ text: 'private', scope: 'all', tag: '', read: 'all', sort: 'title', descending: false }), (error: unknown) => error instanceof GateOperationStale);
@@ -294,6 +297,6 @@ test('resource close is idempotent and terminal for reauthorization', async () =
 
 test('type surface: resources expose exactly the ScopeResources contract', async () => {
   const f = await fixture(); teardown.push(() => f.driver.close()); const { resources } = await f.open();
-  const keys: (keyof ScopeResources)[] = ['repository', 'markdownDrafts', 'markdownImages', 'appendDrafts', 'readerState', 'inkPreferences', 'outputFile', 'workspacePreferences', 'selectionPreferences', 'queryPreferences', 'peerId', 'reauthorize', 'close'];
+  const keys: (keyof ScopeResources)[] = ['repository', 'markdownDrafts', 'markdownImages', 'appendDrafts', 'readerState', 'inkPreferences', 'outputFile', 'workspacePreferences', 'selectionPreferences', 'recentItems', 'queryPreferences', 'peerId', 'reauthorize', 'close'];
   assert.deepEqual(Object.keys(resources).sort(), [...keys].sort()); await resources.close();
 });

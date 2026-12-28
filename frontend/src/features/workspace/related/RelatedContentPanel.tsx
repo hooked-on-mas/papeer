@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/button';
 import type { DocumentLibraryBinding, LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { useWorkspaceCommands, useWorkspaceFocusBlocker } from '../WorkspaceCommandContext';
+import { WorkspaceHeaderSlotContext } from '../WorkspaceHeaderSlot';
 import { projectRelatedContent } from './relatedContent';
 
 const noSubscribe = () => () => {};
@@ -48,10 +49,13 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
     ? { ...binding, get replication() { return binding.replication; }, documentId: note.id, catalogVersion: noteVersion } : null,
   [binding, note?.id, noteVersion]);
   useLayoutEffect(() => { onNoteShown(!!noteBinding); }, [noteBinding, onNoteShown]);
+  // The note's save state sits beside its name, in this panel's own header.
+  const [noteStatus, setNoteStatus] = useState<HTMLElement | null>(null);
+  const noteSlots = useMemo(() => ({ title: null, status: noteStatus }), [noteStatus]);
   const closeButton = commands && (
-    <Button type="button" variant="ghost" size="icon-xs" aria-label="付属ノート・添付パネルを閉じる" title="閉じる"
+    <Button type="button" variant="ghost" size="icon-sm" aria-label="付属ノート・添付パネルを閉じる" title="閉じる"
       onClick={() => { commands.setRelatedPanelOpen(false); }}>
-      <X className="size-3.5" />
+      <X />
     </Button>
   );
   const open = async (item: { id: string; kind: 'pdf' | 'notebook' | 'markdown' | 'attachment' }) => {
@@ -107,67 +111,68 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   };
   return <section aria-label="付属ノート・添付" className="flex h-full min-h-0 min-w-0 flex-col border-l bg-background">
     {note && noteBinding ? <>
-      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="付属の一覧に戻る" title="一覧に戻る" onClick={() => setNoteId(null)}>
-          <ArrowLeft className="size-3.5" />
+      <div className="flex min-h-11 shrink-0 items-center gap-1 border-b px-1.5">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="付属の一覧に戻る" title="一覧に戻る" onClick={() => setNoteId(null)}>
+          <ArrowLeft />
         </Button>
-        <h2 className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={note.title}>{note.title}</h2>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="ノートを全画面で開く" title="全画面で開く"
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground" title={note.title}>{note.title}</h2>
+        <div ref={setNoteStatus} className="shrink-0 px-1" />
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="ノートを全画面で開く" title="全画面で開く"
           disabled={!available || busy} onClick={() => { void open(note); }}>
-          <Maximize2 className="size-3.5" />
+          <Maximize2 />
         </Button>
         {closeButton}
       </div>
       {error && <p role="alert" className="shrink-0 px-3 py-1 text-xs text-destructive">{error}</p>}
       <div className="min-h-0 flex-1">
         <Suspense key={note.id} fallback={<p role="status" className="p-3 text-xs text-muted-foreground">ノートを開いています…</p>}>
-          {renderNote(noteBinding)}
+          <WorkspaceHeaderSlotContext.Provider value={noteSlots}>{renderNote(noteBinding)}</WorkspaceHeaderSlotContext.Provider>
         </Suspense>
       </div>
     </> : <>
-    <div className="flex shrink-0 items-center justify-between border-b px-3 py-2">
-      <h2 className="truncate text-xs font-semibold text-foreground">付属ノート・添付</h2>
+    <div className="flex min-h-11 shrink-0 items-center justify-between pr-1.5 pl-4">
+      <h2 className="truncate text-sm font-semibold text-foreground">付属ノート・添付</h2>
       {closeButton}
     </div>
-    <div className="min-h-0 flex-1 overflow-auto p-2.5 text-xs">
+    <div className="min-h-0 flex-1 overflow-auto px-3 pt-1 pb-4 text-[0.8125rem]">
       {projection.status === 'ready' && projection.ownerId !== selected.documentId && (
-        <Button type="button" variant="outline" size="sm" className="mb-2 h-auto w-full justify-start whitespace-normal py-1.5 text-left text-xs"
+        <Button type="button" variant="outline" size="sm" className="mb-3 h-auto w-full justify-start py-2 text-left whitespace-normal"
           disabled={!available || busy} onClick={() => { void open(projection.owner); }}>
-          <ArrowLeft className="size-3.5 shrink-0" /><span className="min-w-0 break-words">元の資料: {projection.owner.title}</span>
+          <ArrowLeft className="shrink-0" /><span className="min-w-0 break-words">元の資料: {projection.owner.title}</span>
         </Button>
       )}
       {projection.status === 'ready' && projection.owner.kind !== 'attachment' && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
-          <Button type="button" variant="outline" size="xs" disabled={!available || busy} onClick={() => addToOwner('note', projection.ownerId)}>
-            <Plus className="size-3" />付属ノート
+        <div className="mb-3 grid grid-cols-2 gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={!available || busy} onClick={() => addToOwner('note', projection.ownerId)}>
+            <Plus />付属ノート
           </Button>
-          <Button type="button" variant="outline" size="xs" disabled={!available || busy} onClick={() => addToOwner('file', projection.ownerId)}>
-            <Paperclip className="size-3" />ファイルを添付
+          <Button type="button" variant="outline" size="sm" disabled={!available || busy} onClick={() => addToOwner('file', projection.ownerId)}>
+            <Paperclip />ファイルを添付
           </Button>
         </div>
       )}
       {projection.status === 'unavailable' ? <p role="status" className="text-muted-foreground">付属ノート・添付を確認できません。</p>
-        : projection.items.length === 0 ? <p className="text-muted-foreground">付属ノート・添付はまだありません。</p>
-        : <ul className="min-w-0 space-y-1.5">
+        : projection.items.length === 0 ? <div className="space-y-1 rounded-lg border border-dashed px-4 py-6 text-center text-muted-foreground"><p className="font-medium text-foreground">付属ノート・添付はまだありません。</p><p className="text-xs leading-relaxed">この資料を読みながら書くノートや、補足のファイルをここに置けます。</p></div>
+        : <ul className="min-w-0 space-y-0.5">
           {projection.items.map(item => {
             const Icon = item.kind === 'attachment' ? Paperclip : item.kind === 'notebook' ? NotebookPen : FileText;
             const kindLabel = item.summary ? '要約' : item.kind === 'attachment' ? '添付' : item.kind === 'notebook' ? '手書きノート' : 'Markdown';
             const isCurrent = selected.documentId === item.id;
-            return <li key={item.id} className={`min-w-0 rounded-md border p-1.5 ${isCurrent ? 'border-primary bg-accent/40' : 'bg-card'}`}>
+            return <li key={item.id} className={`min-w-0 rounded-lg ${isCurrent ? 'bg-accent' : ''}`}>
               <button type="button"
-                className="flex w-full min-w-0 items-start gap-2 rounded px-1.5 py-1 text-left hover:bg-muted disabled:opacity-50"
+                className="flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-foreground/6 disabled:opacity-50"
                 disabled={!available || busy}
                 onClick={() => { if (openInPanel && item.kind === 'markdown' && !isCurrent) setNoteId(item.id); else void open(item); }}>
-                <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 break-words">
-                  <span className="text-muted-foreground">{kindLabel}: </span>
-                  <span className="font-medium text-foreground">{item.title}</span>
+                <Icon className="mt-0.5 size-[1.125rem] shrink-0 text-primary" />
+                <span className="min-w-0 flex-1 leading-snug break-words">
+                  <span className="block font-medium text-foreground">{item.title}</span>
+                  <span className="block text-xs text-muted-foreground">{kindLabel}</span>
                 </span>
               </button>
               {isCurrent && item.kind !== 'attachment' && placementOf(item.id) !== 'center' && (
-                <Button type="button" variant="outline" size="xs" className="mt-1.5 w-full" disabled={!available || busy}
+                <Button type="button" variant="outline" size="xs" className="mx-2.5 mb-2" disabled={!available || busy}
                   onClick={() => { void moveCenter(item); }}>
-                  <Columns2 className="size-3" />中央に表示
+                  <Columns2 />中央に表示
                 </Button>
               )}
             </li>;

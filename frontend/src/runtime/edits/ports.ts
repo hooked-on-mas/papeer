@@ -1,5 +1,6 @@
 import type { ContentPublication, EditBatch, LibraryItem, PdfResourcePage, ResourceMetadata, Snapshot, HistoryRecord, RepositoryCheckpoint, EditIntentRecord, EditRecord, DatasetManifest, DatasetControlRecord } from './contracts.ts';
 import type { GraphCheckpoint, GraphView } from './editGraph.ts';
+import type { FileArrivals } from './fileArrivals.ts';
 
 /** Account + library + dataset epoch. An adapter never falls back to another namespace. */
 export type EditScope = { accountId: string; libraryId: string; epoch: string };
@@ -20,6 +21,8 @@ export interface EditRepository {
   pending(): Promise<EditBatch[]>;
   acknowledgeUpload(batchId: string): Promise<void>;
   acknowledgeImport(batchId: string, peerId: string): Promise<void>;
+  /** The same for many at once. A batch that is not here is passed over. */
+  acknowledgeImports?(receipts: { batchId: string; peerId: string }[]): Promise<void>;
 }
 
 export type IntentWriteResult = { status: 'written' | 'cleared' } | { status: 'conflict' };
@@ -36,6 +39,8 @@ export type StoredResource = { metadata: ResourceMetadata; bytes: Uint8Array };
 export interface ResourceInspectionPort { inspectPdf(bytes: Uint8Array): Promise<PdfResourcePage[]> }
 /** Creation/import publishes metadata and initial content together after resource durability. */
 export interface ContentRepository extends EditIntentRepository {
+  /** Present where a library can name files that have not reached this device yet. */
+  readonly arrivals?: FileArrivals;
   datasetControl(): Promise<DatasetControlRecord | undefined>;
   replaceDatasetControl(record: DatasetControlRecord, expectedId: string | null): Promise<{ status: 'written' | 'conflict' }>;
   installedDatasets(): Promise<DatasetManifest[]>;
@@ -45,7 +50,10 @@ export interface ContentRepository extends EditIntentRepository {
   checkpoint(): Promise<RepositoryCheckpoint>;
   installCheckpoint(checkpoint: RepositoryCheckpoint): Promise<void>;
   storeResource(input: ResourceInput): Promise<ResourceMetadata>;
-  readResource(id: string): Promise<StoredResource | undefined>;
+  /** Notes files kept elsewhere before their bytes are here, so that the records naming them can be stored. */
+  expectResources?(resources: ResourceMetadata[]): Promise<void>;
+  /** Waits for a file that is still to arrive; with `wait: false` it rejects instead. */
+  readResource(id: string, options?: { wait?: boolean }): Promise<StoredResource | undefined>;
   resourceMetadata(id: string): Promise<ResourceMetadata | undefined>;
   publish(publication: ContentPublication, history?: HistoryRecord): Promise<CommitResult>;
   pendingPublications(): Promise<ContentPublication[]>;

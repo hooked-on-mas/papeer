@@ -16,11 +16,11 @@ export type LibraryRow = Readonly<{
 
 /** The libraries one place holds, as one list of rows: a row opens its library. */
 export function LibraryRows({ rows, label }: { rows: readonly LibraryRow[]; label: string }) {
-  return <ul aria-label={label} className="divide-y overflow-hidden rounded-lg border bg-background">
+  return <ul aria-label={label} className="divide-y overflow-hidden rounded-lg border bg-card">
     {rows.map(row => <li key={row.key} className="flex items-center">
       {row.onOpen && !row.note ? (
         <button type="button" disabled={row.disabled} onClick={row.onOpen}
-          className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50">
+          className="flex min-w-0 flex-1 items-center gap-2.5 min-h-12 px-3.5 py-2.5 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50">
           <BookOpen className="size-4 shrink-0 text-primary" />
           <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />

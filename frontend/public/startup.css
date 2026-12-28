@@ -1,19 +1,19 @@
 /* The page has the same colours while the main bundle and backend config are loading. */
 :root {
-  --startup-background: oklch(0.985 0.004 80);
-  --startup-foreground: oklch(0.50 0.01 260);
+  --startup-background: oklch(0.9 0.012 165);
+  --startup-foreground: oklch(0.48 0.018 170);
   background: var(--startup-background);
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --startup-background: oklch(0.17 0.006 260);
-  --startup-foreground: oklch(0.68 0.008 260);
+  --startup-background: oklch(0.155 0.008 172);
+  --startup-foreground: oklch(0.725 0.014 165);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
-    --startup-background: oklch(0.17 0.006 260);
-    --startup-foreground: oklch(0.68 0.008 260);
+    --startup-background: oklch(0.155 0.008 172);
+    --startup-foreground: oklch(0.725 0.014 165);
     color-scheme: dark;
   }
 }
@@ -23,5 +23,5 @@ body { margin: 0; background: var(--startup-background); }
   place-items: center;
   height: 100vh;
   color: var(--startup-foreground);
-  font: 13px "Yu Gothic UI", "Hiragino Sans", sans-serif;
+  font: 13px "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", sans-serif;
 }

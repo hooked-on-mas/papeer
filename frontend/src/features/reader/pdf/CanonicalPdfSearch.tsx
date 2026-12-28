@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
@@ -7,6 +8,7 @@ import type { ContentRepository } from '../../../runtime/edits/ports';
 import { canonicalPdfSearchPages } from './canonicalPdfSearchPages';
 import { searchPdfPages, type PdfSearchHit } from './pdfTextSearch';
 import { onScreen } from '../navigation/pageTurn';
+import { cn } from '@/lib/utils';
 
 export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, clear }: { pages: readonly Page[]; currentPageId: string;
   resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void }) {
@@ -15,6 +17,9 @@ export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, 
   const [status, setStatus] = useState('');
   const waiting = useRef(0); // The direction asked for while the search was still running.
   const trigger = useRef<HTMLButtonElement>(null), field = useRef<HTMLInputElement>(null);
+  // The field floats over the corner of the page, as a browser's own does: the toolbar has no room to spare for it.
+  const [host, setHost] = useState<Element | null>(null);
+  const show = () => { setHost(trigger.current?.closest('[data-reader-root]')?.querySelector('#original') ?? null); setOpen(true); };
   // Ctrl+F (⌘F) opens this search. A text editor beside the page keeps its own, as do dialogs.
   useEffect(() => {
     const find = (event: KeyboardEvent) => {
@@ -22,7 +27,7 @@ export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, 
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('[contenteditable]:not([contenteditable=false]), textarea, [role=dialog]')) return;
       if (!trigger.current || !onScreen(trigger.current)) return;
-      event.preventDefault(); setOpen(true); field.current?.select();
+      event.preventDefault(); show(); field.current?.select();
     };
     window.addEventListener('keydown', find);
     return () => window.removeEventListener('keydown', find);
@@ -60,30 +65,32 @@ export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, 
     // Only the arrival of results runs a step asked for earlier.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
-  return <>
-    <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" aria-expanded={open}
-      onClick={() => { clear(); setOpen(value => !value); }}>
-      <Search className="size-3.5" /><span className="hidden @min-[44rem]/ink:inline">本文検索</span>
-    </Button>
-    {open && <div className="inline-flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs">
-      <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-6 w-36 text-xs" value={query} autoFocus
+  const panel = <div className={cn('flex items-center gap-0.5 rounded-lg text-xs', host
+    ? 'absolute top-2 right-4 z-20 max-w-[calc(100%-2rem)] bg-popover p-1.5 text-popover-foreground shadow-float' : 'shrink-0 bg-muted p-0.5')}>
+      <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-8 w-48 min-w-24 text-[0.8125rem] touch:h-10" value={query} autoFocus
         onChange={event => { clear(); waiting.current = 0; setQuery(event.target.value); }}
         onKeyDown={event => {
           if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
           else if (event.key === 'Escape') { event.preventDefault(); clear(); setOpen(false); }
         }} />
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="前の結果" title="前の結果" disabled={!result?.hits.length} onClick={() => step(-1)}>
-        <ChevronUp className="size-3.5" />
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="前の結果" title="前の結果" disabled={!result?.hits.length} onClick={() => step(-1)}>
+        <ChevronUp />
       </Button>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="次の結果" title="次の結果" disabled={!result?.hits.length} onClick={() => step(1)}>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="次の結果" title="次の結果" disabled={!result?.hits.length} onClick={() => step(1)}>
         <ChevronDown className="size-3.5" />
       </Button>
       <span role="status" className="px-1 text-xs text-muted-foreground whitespace-nowrap">
         {status || (result ? `${result.hits.length}件${index >= 0 ? `・${index + 1}件目` : ''}` : '')}
       </span>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="本文検索を閉じる" title="閉じる" onClick={() => { clear(); setOpen(false); }}>
-        <X className="size-3" />
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="本文検索を閉じる" title="閉じる" onClick={() => { clear(); setOpen(false); }}>
+        <X />
       </Button>
-    </div>}
+    </div>;
+  return <>
+    <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" className="shrink-0 text-foreground/75" aria-expanded={open}
+      onClick={() => { clear(); if (open) setOpen(false); else show(); }}>
+      <Search /><span className="hidden @min-[48rem]/ink:inline">本文検索</span>
+    </Button>
+    {open && (host ? createPortal(panel, host) : panel)}
   </>;
 }

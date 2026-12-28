@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ChevronDown, ChevronRight, StickyNote } from 'lucide-react';
+import { ChevronDown, ChevronUp, StickyNote } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { NativeSelect } from '../../../components/ui/native-select';
@@ -15,7 +15,7 @@ export type AnnotationBrowserPanelProps = {
   unavailableReason?: string;
   refreshSources?(): Promise<void>;
 };
-const inputClass = 'h-7 text-xs';
+const inputClass = 'h-8 text-xs';
 const sessionKeys = new WeakMap<AnnotationBrowserSession, number>();
 let nextSessionKey = 0;
 
@@ -139,12 +139,12 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
   };
   return <section aria-label="付箋・ハイライト一覧" className="flex max-h-[55%] min-h-0 shrink-0 flex-col border-t bg-sidebar">
     <button type="button" aria-expanded={expanded} onClick={toggle}
-      className="flex w-full shrink-0 items-center gap-2 px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground">
-      {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-      <StickyNote className="size-3.5 shrink-0" />
+      className="flex min-h-10 w-full shrink-0 items-center gap-2 px-4 text-left text-[0.8125rem] font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground touch:min-h-11">
+      <StickyNote className="size-4 shrink-0" />
       <span className="flex-1 truncate">付箋・ハイライト一覧（{state.rows.length}件）</span>
+      {expanded ? <ChevronDown className="size-4 shrink-0" /> : <ChevronUp className="size-4 shrink-0" />}
     </button>
-    {expanded && <div className="min-h-0 space-y-2 overflow-auto border-t bg-background p-2.5 text-xs">
+    {expanded && <div className="flex min-h-0 flex-col gap-2 overflow-auto px-3 pb-3 text-xs">
       <div className="grid grid-cols-2 gap-1.5">
         <label className="space-y-1">
           <span className="text-muted-foreground">対象</span>
@@ -204,18 +204,19 @@ function AnnotationBrowserPanelInner({ session, openLocation, appendResults, app
         {error || (state.exportError === 'annotation-export-location-invalid' ? '出典として書き出せない位置の注釈があります。内容は保持しています。'
           : state.exportError ? '以前の結果は書き出せません。取得状態を確認して一覧を更新してください。' : '取得できない資料があります。表示中の結果と状態を確認して再試行してください。')}
       </p>}
-      <div ref={paneRef} onScroll={rememberScroll} className="max-h-64 overflow-auto" aria-label="注釈の検索結果">
-        {state.rows.length === 0 && !state.loading && <p className="p-2 text-muted-foreground">条件に一致する注釈はありません。</p>}
+      <div ref={paneRef} onScroll={rememberScroll} className="min-h-36 flex-1 overflow-auto" aria-label="注釈の検索結果">
+        {state.rows.length === 0 && !state.loading && <p className="rounded-md border border-dashed px-3 py-5 text-center text-muted-foreground">条件に一致する注釈はありません。</p>}
         <ol className="space-y-1.5">
           {state.rows.map(row => {
             const stale = state.staleIds.includes(row.documentId), conflicted = state.conflictedIds.includes(row.documentId);
             const chosen = row.sourceVersions.includes(versions[row.key]) ? versions[row.key] : '';
             return <li key={row.key} ref={element => { if (element) rowRefs.current.set(row.key, element); else rowRefs.current.delete(row.key); }}
-              tabIndex={0} onFocus={() => session.select(row.key)} className={`rounded-md border p-2 ${state.selectedKey === row.key ? 'border-primary bg-accent/30' : ''}`}>
-              <p className="font-medium">{row.title} · {row.surface === 'original' ? '原文' : '訳文'} p.{row.pageIndex + 1} · {row.annotation.kind === 'sticky' ? '付箋' : 'ハイライト'}</p>
+              tabIndex={0} onFocus={() => session.select(row.key)} style={{ borderLeftColor: row.annotation.color ?? undefined }}
+              className={`rounded-md border-l-4 bg-card p-2.5 ${state.selectedKey === row.key ? 'ring-1 ring-primary' : ''}`}>
+              <p className="leading-snug font-medium">{row.title} · {row.surface === 'original' ? '原文' : '訳文'} p.{row.pageIndex + 1} · {row.annotation.kind === 'sticky' ? '付箋' : 'ハイライト'}</p>
               {row.annotation.metadata.label && <p>ラベル: {row.annotation.metadata.label}</p>}
               <p className="text-muted-foreground">作成日時: {formatCreatedAt(row.annotation.metadata.createdAt)}{stale ? ' · 以前の結果（再取得が必要）' : ''}</p>
-              {row.annotation.quote && <blockquote className="mt-1 line-clamp-3 whitespace-pre-wrap break-words border-l-2 pl-2 text-muted-foreground">{row.annotation.quote}</blockquote>}
+              {row.annotation.quote && <blockquote className="mt-1.5 line-clamp-3 font-paper text-[0.8125rem] leading-relaxed break-words whitespace-pre-wrap">{row.annotation.quote}</blockquote>}
               {row.annotation.text && <p className="mt-1 whitespace-pre-wrap break-words">{row.annotation.text}</p>}
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {conflicted && <label className="flex items-center gap-1">出典の版 <NativeSelect aria-label="出典の版" className={inputClass} value={chosen}

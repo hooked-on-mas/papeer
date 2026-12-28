@@ -82,7 +82,7 @@ export class RecordingDatabase implements EditDatabase {
         putProjection: snapshot => { trace.push(`putProjection ${stable(snapshot)}`); },
         pruneProjections: async (targetId, versions) => { trace.push(`prune ${targetId} ${stable(versions)}`); },
         resource: async id => { read('resource', id); return out(local.resources.get(id)); },
-        resourceBytes: async () => undefined, putResource: unsupported('putResource'),
+        resourceBytes: async () => undefined, putResource: unsupported('putResource'), expectResource: unsupported('expectResource'),
         hasCheckpoint: async hash => { read('hasCheckpoint'); return local.checkpoints.has(hash); },
         rememberCheckpoint: hash => { trace.push(`rememberCheckpoint ${hash}`); local.checkpoints.add(hash); },
         intent: async () => undefined, intents: async () => [], putIntent: unsupported('putIntent'),

@@ -53,13 +53,13 @@ export function DesktopBootstrapApp({ host }: { host: DesktopBootstrapHost }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+    {closeState === 'refused' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded-lg bg-popover p-2.5 pl-4 text-sm shadow-float">
       <span>入力を確定または取り消し、保存を確認してから終了してください。</span>
-      <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
+      <button type="button" className="rounded-md border border-input px-2.5 py-1 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
     </div>}
-    {closeState === 'failed' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded border bg-background p-2 text-xs shadow-sm">
+    {closeState === 'failed' && <div role="alert" className="fixed bottom-2 left-2 z-[60] flex items-center gap-2 rounded-lg bg-popover p-2.5 pl-4 text-sm shadow-float">
       <span>終了を完了できませんでした。もう一度お試しください。</span>
-      <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
+      <button type="button" className="rounded-md border border-input px-2.5 py-1 hover:bg-muted" onClick={() => host.close.dismiss()}>閉じる</button>
     </div>}
   </div>;
 }
