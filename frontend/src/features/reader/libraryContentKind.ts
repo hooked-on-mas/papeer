@@ -1,5 +1,5 @@
 import type { ContentRepository } from '../../runtime/edits/ports.ts';
-import { EditGraph } from '../../runtime/edits/editGraph.ts';
+import { sharedGraph } from '../../runtime/edits/sharedGraph.ts';
 
 /** Resolve a catalog selection and its content together; one ordinary sync may supply either missing part. */
 export async function resolveLibraryContentKind({ repository, documentId, catalogVersion, refresh, alive = () => true }: {
@@ -12,7 +12,7 @@ export async function resolveLibraryContentKind({ repository, documentId, catalo
     const catalog = await repository.read(repository.scope.libraryId); check();
     const version = catalogVersion ?? (catalog.heads.length === 1 ? catalog.heads[0] : undefined);
     if (!version || !catalog.heads.includes(version)) throw new Error('catalog-head-unavailable');
-    const library = new EditGraph(catalog.checkpoint).snapshot(version);
+    const library = sharedGraph(repository, catalog.checkpoint).snapshot(version);
     if (catalog.checkpoint.libraryId !== repository.scope.libraryId || library?.kind !== 'library' || library.id !== repository.scope.libraryId)
       throw new Error('catalog-invalid');
     const item = library.items.find(item => item.id === documentId);

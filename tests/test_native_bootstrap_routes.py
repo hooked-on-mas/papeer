@@ -90,6 +90,7 @@ def test_missing_forged_stale_cross_scope_and_privileged_routes(client):
  ('resource-metadata',{'resourceId':'r'}), ('receipt',{'batchId':'r'}), ('pending',None), ('pending-records',None),
  ('pending-publications',None), ('checkpoint',None), ('datasets',None), ('dataset-control',None),
  ('intent',{'targetId':'r'}), ('replace-intent',{'targetId':'r','record':None,'expectedId':None}), ('pending-intents',None),
+ ('content-stamps',None),
 ])
 def test_every_normal_route_requires_lease_and_admission(client,route,payload):
     _,_,scope,_ = established(client)

@@ -199,7 +199,7 @@ test('call counts: an identical refresh builds no session EditGraph and replays 
     const before = await countRefreshes(legacy.files), after = await countRefreshes(undefined);
     console.log(`# counts per refresh (initial, identical, after a rename, identical, identical): legacy ${JSON.stringify(before)} product ${JSON.stringify(after)}`);
     assert.deepEqual(before, [{ graph: 1, applyBatch: 24 }, { graph: 1, applyBatch: 24 }, { graph: 1, applyBatch: 25 }, { graph: 1, applyBatch: 25 }, { graph: 1, applyBatch: 25 }]);
-    assert.deepEqual(after, [{ graph: 1, applyBatch: 24 }, { graph: 0, applyBatch: 0 }, { graph: 1, applyBatch: 25 }, { graph: 0, applyBatch: 0 }, { graph: 0, applyBatch: 0 }]);
+    assert.deepEqual(after, [{ graph: 1, applyBatch: 0 }, { graph: 0, applyBatch: 0 }, { graph: 1, applyBatch: 0 }, { graph: 0, applyBatch: 0 }, { graph: 0, applyBatch: 0 }]);
   } finally { legacy.dispose(); }
 });
 
@@ -224,7 +224,7 @@ const MUTANTS: { name: string; mutations: SourceMutation[] }[] = [
   { name: 'history hit ignores the key', mutations: [
     { file: 'session', anchor: 'if (memo && key !== null && memo.history?.key === key) return memo.history.value;', replacement: 'if (memo && memo.history) return memo.history.value;' }] },
   { name: 'a failed restore is remembered as an empty history', mutations: [
-    { file: 'session', anchor: 'const restored = restoreLibraryHistory(this.versions(read), value.version, read.read.history);',
+    { file: 'session', anchor: 'const restored = restoreLibraryHistory(this.versions(read), value.version, read.read.history, this.historyAnswers);',
       replacement: 'let restored: RestoredHistory; try { restored = restoreLibraryHistory(this.versions(read), value.version, read.read.history); } catch (error) { if (memo && key !== null) memo.history = { key, value: { undo: [], redo: [] } }; throw error; }' }] },
   { name: 'a failed graph build is remembered as the root-only graph', mutations: [
     { file: 'session', anchor: '      const built = build();',
@@ -253,6 +253,6 @@ test('detection power: the differential catches deliberately broken copies (and 
   const lazy = await countRefreshes(undefined, [{ file: 'session', anchor: 'if (checkpointKey !== null) this.catalogMemo = memo = { checkpointKey, graph: built };',
     replacement: 'if (checkpointKey !== null) { memo = { checkpointKey, graph: built }; this.catalogMemo ??= memo; }' }]);
   rows.push(`memo never replaced (counts only): ${JSON.stringify(lazy)}`);
-  assert.notDeepEqual(lazy, [{ graph: 1, applyBatch: 24 }, { graph: 0, applyBatch: 0 }, { graph: 1, applyBatch: 25 }, { graph: 0, applyBatch: 0 }, { graph: 0, applyBatch: 0 }]);
+  assert.notDeepEqual(lazy, [{ graph: 1, applyBatch: 0 }, { graph: 0, applyBatch: 0 }, { graph: 1, applyBatch: 0 }, { graph: 0, applyBatch: 0 }, { graph: 0, applyBatch: 0 }]);
   console.log('# detection power:\n# ' + rows.join('\n# '));
 });

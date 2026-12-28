@@ -80,10 +80,12 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
         const target = entry.page === undefined ? undefined : pages.find(page => page.background.kind === 'pdf'
           && current?.background.kind === 'pdf' && page.background.resourceId === current.background.resourceId
           && page.background.sourceRevision === current.background.sourceRevision && page.background.pdfPage === entry.page);
+        // Rows sit close together; only where a chapter or section with parts of its own has ended is there a little room.
+        const gap = index === 0 || entry.depth >= entries[index - 1].depth ? '' : entry.depth === 0 ? 'mt-2' : 'mt-1';
         return <button key={index} type="button" disabled={!target} ref={index === reading ? readingRef : undefined}
           aria-current={index === reading ? 'location' : undefined}
           style={{ paddingLeft: `${10 + Math.min(entry.depth, 6) * 12}px` }}
-          className={`flex w-full items-start gap-2 rounded-md py-1.5 pr-2 text-left leading-snug hover:bg-foreground/6 disabled:opacity-40 touch:py-2.5 ${index === reading ? 'bg-accent font-semibold text-foreground' : 'text-muted-foreground'}`}
+          className={`flex w-full items-start gap-2 rounded-md py-0.5 pr-2 text-left leading-tight hover:bg-foreground/6 disabled:opacity-40 touch:py-1.5 ${gap} ${index === reading ? 'bg-accent font-semibold text-foreground' : 'text-muted-foreground'}`}
           onClick={() => { if (target) navigate({ pageId: target.id, backgroundRevision: target.backgroundRevision, start: 0, end: 0, y: entry.anchor_y }); }}>
           <span className="min-w-0 flex-1 break-words">{entry.title}</span>
           {entry.page !== undefined && <span className="shrink-0 text-xs tabular-nums opacity-80">{entry.page}</span>}

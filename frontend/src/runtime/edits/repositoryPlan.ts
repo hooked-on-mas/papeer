@@ -12,6 +12,10 @@ export type ScopeRead =
   | { kind: 'datasets'; scope: EditScope; manifestId?: string }
   | { kind: 'resource'; scope: EditScope; resourceId: string }
   | { kind: 'resource-bytes' | 'checkpoint-marker'; scope: EditScope; sha256: string };
+/** Operations that may ask for one edit by its id, whatever its target: whether it is stored already, or which one to mark. */
+export const readsEditById = (operation: RepositoryOperation): boolean => operation === 'receipt' || operation === 'commit' || writesEditById(operation);
+/** Marking an edit as sent or received changes nothing but that edit, so having read it alone is enough. */
+export const writesEditById = (operation: RepositoryOperation): boolean => operation === 'acknowledge-upload' || operation === 'acknowledge-import';
 export type EditMutation =
   | { kind: 'put-root'; scope: EditScope; root: Snapshot }
   | { kind: 'put-edit'; scope: EditScope; edit: StoredEdit }
@@ -60,17 +64,23 @@ export class EditPlanView implements EditTransaction {
   private controlOverlay: DatasetControlRecord | undefined;
   readonly scope: EditScope;
   readonly snapshot: CapturedEditSnapshot;
-  constructor(scope: EditScope, snapshot: CapturedEditSnapshot) { this.scope = scope; this.snapshot = snapshot; }
+  private readonly entries: ReadonlyMap<string, SnapshotEntry>;
+  constructor(scope: EditScope, snapshot: CapturedEditSnapshot) {
+    this.scope = scope; this.snapshot = snapshot;
+    this.entries = new Map([...snapshot.values].reverse().map(entry => [selectorKey(entry.read), entry]));
+  }
+  private entry(read: ScopeRead): SnapshotEntry | undefined { return this.entries.get(selectorKey(read)); }
   private value<T>(read: ScopeRead): T {
-    const found = this.snapshot.values.find(entry => selectorKey(entry.read) === selectorKey(read));
+    const found = this.entry(read);
     if (!found) throw new NeedSnapshot([read]);
     return clone(found.value) as T;
   }
   private collection<T>(kind: 'roots' | 'edits' | 'intents', scope: EditScope, targetId?: string): T[] {
     const full: ScopeRead = { kind, scope };
     const exact: ScopeRead = targetId === undefined ? full : { kind, scope, targetId };
-    const fullEntry = this.snapshot.values.find(entry => selectorKey(entry.read) === selectorKey(full));
-    const data = fullEntry ? clone(fullEntry.value) as T[] : this.value<T[]>(exact);
+    const chosen = this.entry(full) ?? this.entry(exact);
+    if (!chosen) throw new NeedSnapshot([exact]);
+    const data = chosen.value as T[]; // Only what is handed out is copied, below.
     const id = (v: T): string => kind === 'roots' ? (v as unknown as Snapshot).id : kind === 'edits' ? (v as unknown as StoredEdit).batch.id : (v as unknown as { targetId: string }).targetId;
     const target = (v: T): string => kind === 'edits' ? (v as unknown as StoredEdit).batch.targetId : id(v);
     const map = new Map(data.map(v => [id(v), v]));
@@ -78,14 +88,14 @@ export class EditPlanView implements EditTransaction {
       const prefix = overlayPrefix(kind, scope);
       if (!key.startsWith(prefix)) continue;
       const keyId = key.slice(prefix.length);
-      if (value === null) map.delete(keyId); else map.set(keyId, clone(value) as T);
+      if (value === null) map.delete(keyId); else map.set(keyId, value as T);
     }
-    return [...map.values()].filter(v => targetId === undefined || target(v) === targetId);
+    return [...map.values()].filter(v => targetId === undefined || target(v) === targetId).map(clone);
   }
   /** The rows this write replaces were read. Asked for every row of a large receive, so it copies none of them. */
   private assertRead(kind: 'roots' | 'edits' | 'intents', scope: EditScope, targetId: string) {
-    const full = selectorKey({ kind, scope }), exact: ScopeRead = { kind, scope, targetId }, key = selectorKey(exact);
-    if (!this.snapshot.values.some(entry => { const read = selectorKey(entry.read); return read === full || read === key; })) throw new NeedSnapshot([exact]);
+    const exact: ScopeRead = { kind, scope, targetId };
+    if (!this.entry({ kind, scope }) && !this.entry(exact)) throw new NeedSnapshot([exact]);
   }
   private set(kind: string, scope: EditScope, id: string, value: unknown) { this.overlay.set(overlayPrefix(kind, scope) + id, clone(value)); }
   private identity() { return { accountId: this.scope.accountId, libraryId: this.scope.libraryId }; }
@@ -99,7 +109,10 @@ export class EditPlanView implements EditTransaction {
   async access() { const before = this.controlValue(); return this.controlOverlay ? datasetAccess(this.controlOverlay) : before.access; }
   putControl(record: DatasetControlRecord) { this.controlValue(); this.controlOverlay = clone(record); this.mutations.push({ kind: 'put-control', record: clone(record) }); }
   async scopedState(scope: EditScope): Promise<DatasetScopeState> { return { roots: this.collection<Snapshot>('roots', scope), edits: this.collection<StoredEdit>('edits', scope), intents: this.collection<{ targetId: string; record: EditIntentRecord }>('intents', scope), datasets: this.datasetValues(scope) }; }
-  putScopedEdit(scope: EditScope, edit: StoredEdit) { this.assertRead('edits', scope, edit.batch.targetId); this.set('edits', scope, edit.batch.id, edit); this.mutations.push({ kind: 'put-edit', scope: clone(scope), edit: clone(edit) }); }
+  putScopedEdit(scope: EditScope, edit: StoredEdit) {
+    if (!this.entry({ kind: 'edit-by-id', scope, batchId: edit.batch.id })) this.assertRead('edits', scope, edit.batch.targetId);
+    this.set('edits', scope, edit.batch.id, edit); this.mutations.push({ kind: 'put-edit', scope: clone(scope), edit: clone(edit) });
+  }
   private datasetValues(scope: EditScope): DatasetManifest[] { const values = this.value<DatasetManifest[]>({ kind: 'datasets', scope }); const map = new Map(values.map(x => [x.id, x])); for (const mutation of this.mutations) if (mutation.kind === 'put-dataset' && sameScope(mutation.scope, scope)) map.set(mutation.manifest.id, clone(mutation.manifest)); return [...map.values()]; }
   async datasets() { return this.datasetValues(this.scope); }
   putDataset(manifest: DatasetManifest) { this.datasetValues(this.scope); this.mutations.push({ kind: 'put-dataset', scope: clone(this.scope), manifest: clone(manifest) }); }
@@ -110,8 +123,8 @@ export class EditPlanView implements EditTransaction {
     const overlay = overlayPrefix('edits', this.scope) + batchId;
     if (this.overlay.has(overlay)) return clone(this.overlay.get(overlay)) as StoredEdit | undefined;
     const full: ScopeRead = { kind: 'edits', scope: this.scope };
-    const found = this.snapshot.values.find(entry => selectorKey(entry.read) === selectorKey(full));
-    return found ? (clone(found.value) as StoredEdit[]).find(edit => edit.batch.id === batchId)
+    const found = this.entry(full);
+    return found ? clone((found.value as StoredEdit[]).find(edit => edit.batch.id === batchId))
       : this.value<StoredEdit | undefined>({ kind: 'edit-by-id', scope: this.scope, batchId });
   }
   putRoot(root: Snapshot) { this.collection('roots', this.scope, root.id); this.set('roots', this.scope, root.id, root); this.mutations.push({ kind: 'put-root', scope: clone(this.scope), root: clone(root) }); }

@@ -89,7 +89,7 @@ export function CanonicalPdfSearch({ pages, currentPageId, resources, navigate, 
   return <>
     <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" className="shrink-0 text-foreground/75" aria-expanded={open}
       onClick={() => { clear(); if (open) setOpen(false); else show(); }}>
-      <Search /><span className="hidden @min-[48rem]/ink:inline">本文検索</span>
+      <Search /><span className="hidden @min-[56rem]/ink:inline">本文検索</span>
     </Button>
     {open && (host ? createPortal(panel, host) : panel)}
   </>;

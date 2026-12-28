@@ -41,7 +41,7 @@ function rewriteImports(text: string, from: string, historySibling: boolean): st
 }
 
 /** Counts (when `count`): historyApplyBatch = applyBatch calls made by libraryHistory, sessionEditGraph = EditGraph constructions by
- * LibrarySession, sessionGraphSnapshot = snapshot() calls on those graphs, sessionApplyBatch = applyBatch calls made by LibrarySession. */
+ * LibrarySession (also the graphs it asks sharedGraph for), sessionGraphSnapshot = snapshot() calls on those graphs, sessionApplyBatch = applyBatch calls made by LibrarySession. */
 export async function instrumentedModules(options: { files?: { history: string; session: string }; mutations?: SourceMutation[]; count?: boolean; label?: string } = {}): Promise<InstrumentedModules> {
   const files = options.files ?? PRODUCT_FILES;
   let history = readFileSync(files.history, 'utf8'), session = readFileSync(files.session, 'utf8');
@@ -57,13 +57,16 @@ export async function instrumentedModules(options: { files?: { history: string; 
     if (!history.includes('applyBatch as __u2ApplyBatch')) throw new Error('history applyBatch import not found');
     session = session.replace(/import \{ EditGraph \} from /, 'import { EditGraph as __U2EditGraph } from ')
       .replace(/import \{ applyBatch, canonicalJson \} from /, 'import { applyBatch as __u2ApplyBatch, canonicalJson } from ');
+    const shared = session.includes('import { sharedGraph } from ');
+    session = session.replace('import { sharedGraph } from ', 'import { sharedGraph as __u2SharedGraph } from ');
     if (!session.includes('EditGraph as __U2EditGraph') || !session.includes('applyBatch as __u2ApplyBatch')) throw new Error('session imports not found');
     session = afterImports(session, `${COUNTER}
 class EditGraph extends __U2EditGraph {
   constructor(checkpoint: ConstructorParameters<typeof __U2EditGraph>[0]) { __u2Count('sessionEditGraph'); super(checkpoint); }
   snapshot(version: string) { __u2Count('sessionGraphSnapshot'); return super.snapshot(version); }
 }
-const applyBatch = (...args: Parameters<typeof __u2ApplyBatch>) => { __u2Count('sessionApplyBatch'); return __u2ApplyBatch(...args); };`);
+const applyBatch = (...args: Parameters<typeof __u2ApplyBatch>) => { __u2Count('sessionApplyBatch'); return __u2ApplyBatch(...args); };${shared ? `
+const sharedGraph = (...args: Parameters<typeof __u2SharedGraph>) => { __u2Count('sessionEditGraph'); return __u2SharedGraph(...args); };` : ''}`);
   }
   const dir = mkdtempSync(path.join(tmpdir(), `b13d-u2-${options.label ?? 'copy'}-`));
   writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}\n');

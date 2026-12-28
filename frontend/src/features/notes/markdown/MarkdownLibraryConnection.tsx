@@ -1,8 +1,9 @@
 import { startReplicationPolling } from '../../library/replication/replicationPolling';
+import { savedStatus, useSteadySaveStatus } from '../../library/replication/saveStatus';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { assertDocumentLibraryBinding, type DocumentLibraryBinding } from '../../reader/DocumentLibraryBinding';
 import { ReaderPlacementSession, type ReaderPlacement } from '../../reader/ReaderPlacementSession';
-import { EditGraph } from '../../../runtime/edits/editGraph';
+import { sharedGraph } from '../../../runtime/edits/sharedGraph';
 import type { MarkdownEditSession, MarkdownEditState, MarkdownImagePort } from './MarkdownEditSession';
 import type { MarkdownConflictPort } from './MarkdownConflictPanel';
 import { useNoteAutosave } from '../useNoteAutosave';
@@ -143,7 +144,7 @@ function MarkdownLibraryState({ binding, render, embedded }: {
         if (!alive()) return;
         const library = await binding.repository.read(binding.repository.scope.libraryId);
         if (!alive()) return;
-        const graph = new EditGraph(library.checkpoint);
+        const graph = sharedGraph(binding.repository, library.checkpoint);
         const catalogVersion = binding.catalogVersion ?? (library.heads.length === 1 ? library.heads[0] : undefined);
         const current = catalogVersion && library.heads.includes(catalogVersion) ? graph.snapshot(catalogVersion) : undefined;
         if (current?.kind !== 'library') throw new Error('library-unavailable');
@@ -188,11 +189,12 @@ function MarkdownLibraryState({ binding, render, embedded }: {
     const alive = () => lifetime.current.active && lifetime.current.generation === generation && binding.sessions.getSnapshot().active;
     await action(alive).catch(() => { if (alive()) setCommandError('操作を完了できませんでした。内容を保持しています。再試行してください。'); });
   };
-  const status = !initialized ? '読み込み中…' : state.imageSaving ? '画像を保存中…' : state.imagePending ? '追加する画像を保持しています'
-    : state.saving ? '保存中…' : state.dirty ? '未保存の変更があります'
-    : !state.ready ? '表示する版を選択してください' : !state.durable ? '端末の保存状態を確認してください' : deleted ? 'この資料は削除されています（閲覧のみ）'
-      : replication.suspended ? (localOnly ? '保存済み' : '保存済み（同期は停止中）') : replication.error ? '保存済み・同期できませんでした（「同期」で再試行）'
-      : pendingCount === null ? '保存済み・同期を確認中' : pendingCount ? (replication.running ? '保存済み・同期中…' : '保存済み・同期待ち') : '保存・同期済み';
+  // Typing is saved by itself a moment later; only a refused save leaves something to attend to.
+  const status = useSteadySaveStatus(!initialized ? { stage: 'now', text: '読み込み中…' } : state.imageSaving ? { stage: 'now', text: '画像を保存中…' }
+    : state.imagePending ? { stage: 'now', text: '追加する画像を保持しています' } : state.saving ? { stage: 'saving', text: '保存中…' }
+    : state.dirty ? { stage: state.error ? 'now' : 'saving', text: '未保存の変更があります' }
+    : !state.ready ? { stage: 'now', text: '表示する版を選択してください' } : !state.durable ? { stage: 'now', text: '端末の保存状態を確認してください' }
+      : savedStatus({ ...replication, deleted, localOnly, pendingCount }), !replication.suspended);
   const selectionRequired = !state.ready && state.heads.length > 1 && state.error.includes('markdown-head-selection-required');
   const bodyError = (!state.error && !state.imageProblem) || selectionRequired ? '' : !state.ready || state.editingBlocked
     ? 'ノートや下書きの保存データを確認できません。内容は保持しています。'

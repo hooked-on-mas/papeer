@@ -6,13 +6,38 @@ import re
 import sys
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _has_surrogate(text: str) -> bool:
+    return not text.isascii() and _SURROGATE.search(text) is not None
+
+
+class CheckedOnce:
+    """Mixin for a deeply immutable value: it keeps the definitions it has met, so shared parts are checked once.
+
+    Every version of a library shares almost all of its items with the version before. Only a success is kept.
+    """
+    __slots__ = ()
+    met: tuple
+
+
 def validate_structure(schema: dict, name: str, value: object) -> None:
     def fail(path):
         raise ValueError(f"Invalid edit data: {path}")
 
     def visit(rule, data, path):
         if "$ref" in rule:
-            return visit(schema["$defs"][rule["$ref"].rsplit("/", 1)[1]], data, path)
+            definition = schema["$defs"][rule["$ref"].rsplit("/", 1)[1]]
+            if not isinstance(data, CheckedOnce):
+                return visit(definition, data, path)
+            met = getattr(data, "met", ())
+            for known in met:
+                if known is definition:
+                    return
+            visit(definition, data, path)
+            data.met = (*met, definition)
+            return
         if "const" in rule:
             if type(data) is not type(rule["const"]) or data != rule["const"]:
                 fail(path)
@@ -44,7 +69,7 @@ def validate_structure(schema: dict, name: str, value: object) -> None:
                 fail(path)
             if "pattern" in rule and not re.fullmatch(rule["pattern"], data):
                 fail(path)
-            if any(0xD800 <= ord(char) <= 0xDFFF for char in data):
+            if _has_surrogate(data):
                 fail(path)
         elif kind in ("number", "integer"):
             if type(data) not in (int, float) or abs(data) > sys.float_info.max or not math.isfinite(data):
@@ -67,7 +92,7 @@ def validate_structure(schema: dict, name: str, value: object) -> None:
                 if key not in data:
                     fail(f"{path}.{key}")
             for key, item in data.items():
-                if any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+                if _has_surrogate(key):
                     fail(path)
                 prop = rule.get("properties", {}).get(key, rule.get("additionalProperties", False))
                 if prop is False:

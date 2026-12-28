@@ -40,9 +40,24 @@ test('PDF corpus validates bytes, uses physical page mapping once per source and
   });
   const result = await corpus.read([pdfItem], new AbortController().signal);
   assert.equal(calls, 1); assert.equal(result[0].status, 'complete'); assert.match(result[0].text, /physical second/); assert.doesNotMatch(result[0].text, /deleted original/);
-  repository.readResource = async () => ({ metadata: resource, bytes: new Uint8Array([3, 2, 1]) });
-  const corrupt = await corpus.read([pdfItem], new AbortController().signal);
-  assert.equal(calls, 1); assert.equal(corrupt[0].status, 'partial'); assert.equal(corrupt[0].text.trim(), '');
+  let fileReads = 0;
+  repository.readResource = async () => { fileReads++; return { metadata: resource, bytes: new Uint8Array([3, 2, 1]) }; };
+  // The text belongs to those bytes by their hash: another search neither reads the file nor takes its text out again.
+  assert.deepEqual(await corpus.read([pdfItem], new AbortController().signal), result); assert.equal(calls, 1); assert.equal(fileReads, 0);
+  const elsewhere = { scope: repository.scope, read: repository.read, readResource: repository.readResource };
+  const corrupt = await createCanonicalLibraryCorpus(elsewhere, async () => { calls++; return new Map([[2, 'corrupt']]); }).read([pdfItem], new AbortController().signal);
+  assert.equal(calls, 1); assert.equal(fileReads, 1); assert.equal(corrupt[0].status, 'partial'); assert.equal(corrupt[0].text.trim(), '');
+});
+
+test('a search given up in the middle of a file takes its text out the next time', async () => {
+  const repository = await setup(), pdfItem = item('pdf'), bytes = new Uint8Array([8, 9]), stop = new AbortController(); let calls = 0;
+  const resource = await repository.storeResource({ id: id(), sha256: await resourceHash(bytes), mediaType: 'application/pdf', bytes });
+  await repository.initialize({ kind: 'document', id: pdfItem.id, version: id(), deletedPages: [], pages: [{ id: id(), backgroundRevision: id(), lifecycleVersion: id(), annotationVersion: id(),
+    widthPt: 600, heightPt: 800, background: { kind: 'pdf', resourceId: resource.id, sourceRevision: resource.sha256, pdfPage: 1 }, annotations: [] }] });
+  const corpus = createCanonicalLibraryCorpus(repository, async (_stored, _pages, signal) => { if (++calls === 1) stop.abort(); signal.throwIfAborted(); return new Map([[1, 'whole text']]); });
+  await assert.rejects(corpus.read([pdfItem], stop.signal));
+  const next = await corpus.read([pdfItem], new AbortController().signal);
+  assert.equal(calls, 2); assert.match(next[0].text, /whole text/); assert.equal(next[0].status, 'complete');
 });
 
 test('resource arrival changes the cheap revision and rechecks the same catalog without creating editing authorities', async () => {

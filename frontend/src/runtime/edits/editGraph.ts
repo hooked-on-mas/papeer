@@ -53,6 +53,11 @@ export class EditGraph {
     this.states = new GraphStates(this.rootSnapshot, this.nodes);
     this.receive(checkpoint.batches);
   }
+  /** This graph with more batches. What this one has checked and built is shared, and this one stays as it is. */
+  extended(batches: EditBatch[]): EditGraph {
+    const next = Object.create(EditGraph.prototype) as EditGraph;
+    Object.assign(next, this); next.receive(batches); return next;
+  }
   receive(batches: EditBatch[]): void {
     // Validate the whole arrival before changing the in-memory graph.
     const nodes = new Map(this.nodes);
@@ -108,6 +113,8 @@ export class EditGraph {
     if (batch.parents.some(parent => !this.states.has(parent))) throw new EditRejected('missing-local-parent');
   }
   getView(): GraphView { return structuredClone(this.view); }
+  /** The graph's own state, not a copy: the caller must neither change nor keep it. */
+  peek(version: string): Snapshot | undefined { return this.states.get(version); }
   snapshot(version: string): Snapshot | undefined { const state = this.states.get(version); return state ? structuredClone(state) : undefined; }
   checkpoint(): GraphCheckpoint { return { version: 1, libraryId: this.libraryId, root: structuredClone(this.rootSnapshot), batches: structuredClone([...this.nodes.values()]) }; }
   /** Every materialized version exactly once: the root first, then each accepted batch after its first parent, each batch applied once

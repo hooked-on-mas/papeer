@@ -24,7 +24,7 @@ OTHER = 'native-foreign-token'
 ID = '00000000-0000-0000-0000-000000000077'
 
 READS = {'read', 'receipt', 'pending', 'pending-records', 'pending-publications', 'checkpoint', 'datasets',
-         'dataset-control', 'intent', 'pending-intents', 'read-resource', 'resource-metadata'}
+         'dataset-control', 'intent', 'pending-intents', 'read-resource', 'resource-metadata', 'content-stamps'}
 WRITES = {'commit', 'publish', 'store-resource', 'replace-intent'}
 PRIVILEGED = {'initialize', 'receive', 'receive-publications', 'receive-records', 'acknowledge-upload',
               'acknowledge-import', 'replace-dataset-control', 'install-dataset', 'install-checkpoint'}
@@ -101,7 +101,7 @@ def payloads(scope, request, handle):
     return {
         'read': read, 'intent': read, 'receipt': {**body, 'batchId': F['rootVersion']},
         'pending': scope, 'pending-records': scope, 'pending-publications': scope, 'checkpoint': scope,
-        'datasets': scope, 'dataset-control': scope, 'pending-intents': scope,
+        'datasets': scope, 'dataset-control': scope, 'pending-intents': scope, 'content-stamps': scope,
         'read-resource': resource, 'resource-metadata': resource,
         'commit': {**body, 'batch': {'kind': 'library', 'id': ID, 'libraryId': scope['libraryId'], 'targetId': scope['libraryId'],
                                      'parents': [F['rootVersion']], 'changes': [{'type': 'put-folder', 'folder': {

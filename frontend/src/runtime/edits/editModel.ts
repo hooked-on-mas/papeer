@@ -4,7 +4,7 @@ import { pyStrip } from '../../lib/pyWhitespace.ts';
 import { activeDocumentPages, allDocumentPages } from './documentPages.ts';
 import { annotationPoints } from './annotationGeometry.ts';
 import { validAnnotationTimestamp } from './annotationTime.ts';
-import { validateStructure } from './schemaValidator.ts';
+import { validateStructure, type Rule } from './schemaValidator.ts';
 import { isNoteTemplate, NOTE_TEMPLATE_METADATA_KEY, NOTE_TEMPLATE_METADATA_VALUE, NOTE_TEMPLATE_NAME_LIMIT, NOTE_TEMPLATE_BUILTIN_NAME } from '../markdown/noteTemplates.ts';
 
 export { EDIT_LIMITS } from './contracts.ts';
@@ -122,8 +122,8 @@ function assertLibrary(snapshot: LibrarySnapshot): void {
     }
   }
 }
-export function assertSnapshot(value: unknown): asserts value is Snapshot {
-  validateSnapshot(value);
+export function assertSnapshot(value: unknown): asserts value is Snapshot { validateSnapshot(value); assertSnapshotRules(value); }
+function assertSnapshotRules(value: Snapshot): void {
   if (value.kind === 'document') {
     const pages = allDocumentPages(value);
     unique(pages.map(page => page.id), 'duplicate-page');
@@ -184,8 +184,10 @@ export function applyBatch(parent: Snapshot, batch: EditBatch): Snapshot {
   return applyBatchResult(parent, batch, false);
 }
 
+/** Parts of the snapshots below. Every version of a library shares almost all of its items with the version before, so each part is checked once. */
+const metParts = new WeakMap<object, Rule>();
 /** Graph-internal application: the graph owns both inputs, has validated the
- * batch and parent, and never exposes their references. Unchanged annotations
+ * batch and parent, and lends them out (peek) only to those who read them. Unchanged annotations
  * therefore need no repeated schema/geometry traversal for a page delta. */
 export function applyValidatedBatch(parent: Snapshot, batch: EditBatch): Snapshot {
   return applyBatchResult(parent, batch, true);
@@ -309,6 +311,7 @@ function applyBatchResult(parent: Snapshot, batch: EditBatch, validatedParent: b
       next = { ...parent, version: batch.id, items: [...items.values()], folders: [...folders.values()], links: [...links.values()], deletions: [...deletions.values()] }; break;
     }
   }
-  if (!validatedParent || batch.kind !== 'page') assertSnapshot(next);
+  if (!validatedParent) assertSnapshot(next);
+  else if (batch.kind !== 'page') { validateStructure(editSchema, 'Snapshot', next, metParts); assertSnapshotRules(next); }
   return next;
 }

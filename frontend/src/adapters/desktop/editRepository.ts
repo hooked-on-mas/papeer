@@ -34,6 +34,7 @@ export function createDesktopEditRepository(scope: EditScope, request: DesktopEd
     installCheckpoint: checkpoint => call<void>('install-checkpoint', { checkpoint: structuredClone(checkpoint) }),
     initialize: (root: Snapshot) => call<void>('initialize', { root }),
     read: (targetId: string) => call<RepositoryState>('read', { targetId }),
+    contentStamps: () => request<Record<string, string>>('/api/edits/content-stamps', stableScope),
     async commit(batch: EditBatch, history?: HistoryRecord): Promise<CommitResult> {
       // Capture at invocation: UI mutation while a request waits must not change the retry payload.
       const payload = structuredClone({ batch, ...(history ? { history } : {}) });

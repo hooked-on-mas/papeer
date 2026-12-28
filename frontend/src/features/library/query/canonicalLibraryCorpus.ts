@@ -1,6 +1,6 @@
 import type { Page } from '../../../runtime/edits/contracts.ts';
 import type { ContentRepository, StoredResource } from '../../../runtime/edits/ports.ts';
-import { EditGraph } from '../../../runtime/edits/editGraph.ts';
+import { openDocumentHeads, type DocumentHeads } from '../../../runtime/edits/documentHeads.ts';
 import { resourceHash } from '../../../runtime/edits/contentPublication.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
 import type { LibraryCorpusEntry, LibraryCorpusPlace, LibraryCorpusPort, LibraryCorpusSegment } from './LibraryQuerySession.ts';
@@ -10,38 +10,45 @@ const annotationText = (page: Page) => page.annotations.map(annotation => annota
   ? annotation.geometry.kind === 'text' ? annotation.geometry.text : ''
   : `${annotation.text}\n${annotation.quote ?? ''}`).join('\n');
 
+/** The text of PDFs, by file and content. Taking it out of a library of papers again for every word typed took many seconds. */
+const pdfTexts = new WeakMap<object, Map<string, ReadonlyMap<number, string>>>();
+const pdfFiles = (read: DocumentHeads): [string, string][] => {
+  const resources = new Map<string, string>();
+  for (const snapshot of read.snapshots) if (snapshot?.kind === 'document') for (const page of [...snapshot.pages, ...(snapshot.translation?.pages ?? [])])
+    if (page.background.kind === 'pdf') resources.set(page.background.resourceId, page.background.sourceRevision);
+  return [...resources].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+};
+
 /** Saved, locally available content only. No Drive, network index, editor acquisition or invented OCR. */
-export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository, 'scope' | 'read'> & Partial<Pick<ContentRepository, 'readResource' | 'resourceMetadata' | 'arrivals'>>,
+export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository, 'scope' | 'read'> & Partial<Pick<ContentRepository, 'readResource' | 'resourceMetadata' | 'arrivals' | 'contentStamps'>>,
   extractPdf?: LibraryPdfTextExtractor): LibraryCorpusPort {
+  // The description of a stored file never changes. One that was not there is asked for again.
+  const described = new Map<string, unknown>(), files = new WeakMap<DocumentHeads, [string, string][]>();
   return { async revision(items, signal) {
     // Files still arriving would otherwise start a search over with each of them. It takes them in once they are all here.
     const arrivals = repository.arrivals?.getSnapshot(), settled = arrivals?.missing.size && !arrivals.active.size ? arrivals.missing : undefined;
-    const revisions: unknown[] = [arrivals?.active.size ? 'arriving' : ''];
+    const revisions: unknown[] = [arrivals?.active.size ? 'arriving' : ''], open = await openDocumentHeads(repository);
     for (const item of items) {
       signal.throwIfAborted(); if (item.kind === 'attachment') continue;
       try {
-        const read = await repository.read(item.id); signal.throwIfAborted();
-        if (read.checkpoint.libraryId !== repository.scope.libraryId || read.checkpoint.root.id !== item.id) throw new Error('library-corpus-scope');
-        const graph = new EditGraph(read.checkpoint), resources = new Map<string, string>();
-        for (const head of read.heads) {
-          const snapshot = graph.snapshot(head); if (snapshot?.kind !== 'document') continue;
-          for (const page of [...snapshot.pages, ...(snapshot.translation?.pages ?? [])]) {
-            if (page.background.kind === 'pdf') resources.set(page.background.resourceId, page.background.sourceRevision);
-          }
-        }
-        const available: unknown[] = [];
-        for (const [id, expectedHash] of [...resources].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-          const metadata = await repository.resourceMetadata?.(id); signal.throwIfAborted();
+        const read = await open(item.id); signal.throwIfAborted();
+        if (read.libraryId !== repository.scope.libraryId || read.root.id !== item.id) throw new Error('library-corpus-scope');
+        const resources = files.get(read) ?? pdfFiles(read), available: unknown[] = []; files.set(read, resources);
+        for (const [id, expectedHash] of resources) {
+          const metadata = described.get(id) ?? await repository.resourceMetadata?.(id); signal.throwIfAborted();
+          if (metadata) described.set(id, metadata);
           available.push([id, expectedHash, metadata ?? null, ...(settled?.has(id) ? ['not-here'] : [])]);
         }
-        revisions.push([item.id, read.checkpoint.root.version, [...read.heads].sort(), [...read.waiting].sort(), available]);
+        revisions.push([item.id, read.root.version, [...read.heads].sort(), [...read.waiting].sort(), available]);
       } catch { signal.throwIfAborted(); revisions.push([item.id, 'missing']); }
     }
     return canonicalJson(revisions);
   }, async read(items, signal) {
     const result: LibraryCorpusEntry[] = [];
     // Resources are shared only within this generation, never across scope or source revision changes.
-    const pdfText = new Map<string, Promise<ReadonlyMap<number, string>>>();
+    const pdfText = new Map<string, Promise<ReadonlyMap<number, string>>>(), open = await openDocumentHeads(repository);
+    let taken = pdfTexts.get(repository); if (!taken) pdfTexts.set(repository, taken = new Map());
+    const texts = taken;
     for (const item of items) {
       signal.throwIfAborted();
       if (item.kind === 'attachment') { result.push({ itemId: item.id, text: '', status: 'unsupported' }); continue; }
@@ -51,12 +58,10 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
         text.push(value); if (value) segments.push({ text: value, kind, ...(place ? { place } : {}) });
       };
       try {
-        const read = await repository.read(item.id); signal.throwIfAborted();
-        if (read.checkpoint.libraryId !== repository.scope.libraryId || read.checkpoint.root.id !== item.id) throw new Error('library-corpus-scope');
-        const graph = new EditGraph(read.checkpoint);
+        const read = await open(item.id); signal.throwIfAborted();
+        if (read.libraryId !== repository.scope.libraryId || read.root.id !== item.id) throw new Error('library-corpus-scope');
         if (!read.heads.length || read.waiting.length) complete = false;
-        for (const head of read.heads) {
-          const snapshot = graph.snapshot(head);
+        for (const snapshot of read.snapshots) {
           if (snapshot?.kind === 'markdown' && item.kind === 'markdown') { add(snapshot.content, 'note'); available = true; continue; }
           if (snapshot?.kind !== 'document' || !['pdf', 'notebook'].includes(item.kind)) { complete = false; continue; }
           available = true;
@@ -71,13 +76,15 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
             let pending = pdfText.get(key);
             if (!pending) {
               pending = (async () => {
+                const before = texts.get(key); if (before) return before;
                 const resource = await repository.readResource?.(background.resourceId, { wait: false }); signal.throwIfAborted();
                 if (!resource || resource.metadata.id !== background.resourceId || resource.metadata.sha256 !== background.sourceRevision
                   || resource.metadata.mediaType !== 'application/pdf' || resource.metadata.byteLength !== resource.bytes.length
                   || await resourceHash(resource.bytes) !== background.sourceRevision) throw new Error('library-corpus-resource');
                 // Extract each physical page once so another logical page/head can safely reuse this resource.
                 if (!extractPdf) throw new Error('library-corpus-pdf-extractor-unavailable');
-                return extractPdf(resource, (resource.metadata.pdfPages ?? []).map((_, index) => index + 1), signal);
+                const text = await extractPdf(resource, (resource.metadata.pdfPages ?? []).map((_, index) => index + 1), signal);
+                texts.set(key, text); return text;
               })();
               pdfText.set(key, pending);
             }

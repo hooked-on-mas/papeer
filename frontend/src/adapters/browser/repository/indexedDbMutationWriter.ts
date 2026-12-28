@@ -8,7 +8,7 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
  if (a instanceof Uint8Array || b instanceof Uint8Array) return a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((v,i) => v === b[i]);
  if (a === undefined || b === undefined) return a === b;
  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v,i) => sameStoredValue(v,b[i]));
- if (a && b && typeof a === 'object' && typeof b === 'object') { const ak=Object.keys(a).sort(), bk=Object.keys(b).sort(); return sameStoredValue(ak,bk) && ak.every(k => sameStoredValue((a as Record<string,unknown>)[k],(b as Record<string,unknown>)[k])); }
+ if (a && b && typeof a === 'object' && typeof b === 'object') { const ak=Object.keys(a); return ak.length===Object.keys(b).length && ak.every(k => Object.prototype.hasOwnProperty.call(b,k) && sameStoredValue((a as Record<string,unknown>)[k],(b as Record<string,unknown>)[k])); }
  return a === b;
 }
 

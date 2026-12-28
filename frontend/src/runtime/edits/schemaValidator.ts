@@ -1,6 +1,6 @@
 /** Structural subset used by edit-contracts.json. Unsupported keywords fail closed. */
 type Schema = { $defs: Record<string, Rule> };
-type Rule = { $ref?: string; const?: unknown; enum?: unknown[]; oneOf?: Rule[]; type?: string;
+export type Rule = { $ref?: string; const?: unknown; enum?: unknown[]; oneOf?: Rule[]; type?: string;
   properties?: Record<string, Rule>; required?: string[]; additionalProperties?: boolean | Rule;
   items?: Rule; minItems?: number; maxItems?: number; minLength?: number; maxLength?: number;
   minimum?: number; maximum?: number; exclusiveMinimum?: number; pattern?: string };
@@ -9,7 +9,8 @@ type Rule = { $ref?: string; const?: unknown; enum?: unknown[]; oneOf?: Rule[]; 
 const MAX_REF_HOPS = 8;
 const hasOwn = Object.prototype.hasOwnProperty;
 
-export function validateStructure(schema: Schema, name: string, value: unknown): void {
+/** `met` keeps the definition that each object has passed, and an object met again is not visited again. Only for objects that never change. */
+export function validateStructure(schema: Schema, name: string, value: unknown, met?: WeakMap<object, Rule>): void {
   const fail = (path: string): never => { throw new Error(`Invalid edit data: ${path}`); };
   /** Follows `$ref` (same precedence as `visit`) at most MAX_REF_HOPS times. undefined = not resolvable, so the caller must not skip. */
   const resolve = (rule: Rule): Rule | undefined => {
@@ -55,7 +56,12 @@ export function validateStructure(schema: Schema, name: string, value: unknown):
     } catch { return false; }
   };
   const visit = (rule: Rule, data: unknown, path: string): void => {
-    if (rule.$ref) return visit(schema.$defs[rule.$ref.split('/').pop()!] ?? fail(path), data, path);
+    if (rule.$ref) {
+      const definition = schema.$defs[rule.$ref.split('/').pop()!] ?? fail(path);
+      if (!met || typeof data !== 'object' || data === null) return visit(definition, data, path);
+      if (met.get(data) === definition) return;
+      visit(definition, data, path); met.set(data, definition); return;
+    }
     if ('const' in rule) { if (data !== rule.const) fail(path); return; }
     if (rule.enum) { if (!rule.enum.includes(data)) fail(path); return; }
     if (rule.oneOf) {

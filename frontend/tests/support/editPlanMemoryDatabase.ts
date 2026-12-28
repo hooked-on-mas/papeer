@@ -3,7 +3,7 @@ import type { DatasetControlRecord, DatasetManifest, EditIntentRecord, ResourceM
 import type { EditScope } from '../../src/runtime/edits/ports.ts';
 import type { StoredEdit } from '../../src/runtime/edits/repository.ts';
 import { scopeKey } from '../../src/runtime/edits/repository.ts';
-import { type CapturedEditSnapshot, type EditMutation, type PlanDatabase, type PreparedEditPlan, type RepositoryOperation, type ScopeRead } from '../../src/runtime/edits/repositoryPlan.ts';
+import { readsEditById, writesEditById, type CapturedEditSnapshot, type EditMutation, type PlanDatabase, type PreparedEditPlan, type RepositoryOperation, type ScopeRead } from '../../src/runtime/edits/repositoryPlan.ts';
 
 type ScopeState = { roots: Map<string, Snapshot>; edits: Map<string, StoredEdit>; intents: Map<string, EditIntentRecord>; datasets: Map<string, DatasetManifest>; resources: Map<string, ResourceMetadata>; bytes: Map<string, Uint8Array>; markers: Set<string> };
 const empty = (): ScopeState => ({ roots: new Map(), edits: new Map(), intents: new Map(), datasets: new Map(), resources: new Map(), bytes: new Map(), markers: new Set() });
@@ -38,7 +38,7 @@ export class EditPlanMemoryDatabase implements PlanDatabase {
     }
   }
   async capture(operation: RepositoryOperation, reads: readonly ScopeRead[]): Promise<CapturedEditSnapshot> {
-    const stableReads = copy([...reads]); if (operation !== 'receipt' && stableReads.some(read => read.kind === 'edit-by-id')) throw new Error('host-operation-forbidden'); const values = stableReads.map(read => copy(this.read(read))); const comparison = {};
+    const stableReads = copy([...reads]); if (!readsEditById(operation) && stableReads.some(read => read.kind === 'edit-by-id')) throw new Error('host-operation-forbidden'); const values = stableReads.map(read => copy(this.read(read))); const comparison = {};
     this.tokens.set(comparison, { operation, reads: stableReads, values: copy(values), used: false });
     return { values: stableReads.map((read, i) => ({ read: copy(read), value: copy(values[i]) })), comparison };
   }
@@ -63,7 +63,8 @@ export class EditPlanMemoryDatabase implements PlanDatabase {
       switch (mutation.kind) {
         case 'put-control': covered = contains('control'); break;
         case 'put-root': covered = contains('roots', mutation.scope, mutation.root.id); break;
-        case 'put-edit': covered = contains('edits', mutation.scope, mutation.edit.batch.targetId); break;
+        case 'put-edit': covered = contains('edits', mutation.scope, mutation.edit.batch.targetId)
+          || writesEditById(operation) && token.reads.some(read => read.kind === 'edit-by-id' && scopeKey(read.scope) === scopeKey(mutation.scope) && read.batchId === mutation.edit.batch.id); break;
         case 'put-intent': covered = contains('intents', mutation.scope, mutation.targetId); break;
         case 'put-dataset': covered = contains('datasets', mutation.scope, mutation.manifest.id); break;
         case 'put-resource': covered = contains('resource', mutation.scope, mutation.resource.metadata.id) && contains('resource-bytes', mutation.scope, mutation.resource.metadata.sha256); break;

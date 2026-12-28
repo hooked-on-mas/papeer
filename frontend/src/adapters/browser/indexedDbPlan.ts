@@ -3,13 +3,13 @@ import { enqueueEditMutations, sameStoredValue as same } from './repository/inde
 import type { EditScope } from '../../runtime/edits/ports.ts';
 import type { Snapshot } from '../../runtime/edits/contracts.ts';
 import type { StoredEdit } from '../../runtime/edits/repository.ts';
-import { selectorKey, type ApplyResult, type CapturedEditSnapshot, type EditMutation, type PlanDatabase, type PreparedEditPlan, type RepositoryOperation, type ScopeRead } from '../../runtime/edits/repositoryPlan.ts';
+import { readsEditById, selectorKey, writesEditById, type ApplyResult, type CapturedEditSnapshot, type EditMutation, type PlanDatabase, type PreparedEditPlan, type RepositoryOperation, type ScopeRead } from '../../runtime/edits/repositoryPlan.ts';
 import { canonicalHostTransaction } from './canonicalHostTransaction.ts';
 import type { BoundPlanEvidence } from '../../runtime/edits/repositoryExecution.ts';
 import type { HostOperation, LocalHostAuthority, PersistentTuple } from './localHostAuthority.ts';
 
 type Row = { key: string; scope: string; value: unknown };
-type Token = { operation: RepositoryOperation; reads: ScopeRead[]; values: unknown[]; witnesses: unknown[]; used: boolean };
+type Token = { operation: RepositoryOperation; reads: ScopeRead[]; witnesses: unknown[]; used: boolean };
 const key = (...parts: string[]) => JSON.stringify(parts);
 const namespace = (scope: EditScope) => key(scope.accountId, scope.libraryId, scope.epoch);
 // A queue is local to one authority and exact scope. CAS remains the authority
@@ -31,10 +31,19 @@ function assertScope(scope: EditScope, read: ScopeRead): void {
  const other = read.kind === 'control' ? read.identity : read.scope;
  if (other.accountId !== scope.accountId || other.libraryId !== scope.libraryId || ('epoch' in other && other.epoch !== scope.epoch)) throw new Error('host-scope-mismatch');
 }
-function assertAdmission(tuple: PersistentTuple | null, scope: EditScope): void {
+export function assertAdmission(tuple: PersistentTuple | null, scope: EditScope): void {
  if (!tuple || !same(tuple.scope,scope)) throw new Error('host-admission-invalid');
 }
-function collect(tx: IDBTransaction, reads: readonly ScopeRead[], finish: (result: { values: unknown[]; witnesses: unknown[] }) => void): void {
+/** Which target each stored edit belongs to, by its key and per scope. That never changes, so the edits of one target can be fetched
+ * alone: without it, every read of one paper took in the edits of the whole library, a few times over. */
+type EditTargets = Map<string, string>;
+const editTargets = new WeakMap<LocalHostAuthority, Map<string, EditTargets>>();
+export function targetsOf(authority: LocalHostAuthority, ns: string): EditTargets {
+ let scopes = editTargets.get(authority); if (!scopes) { scopes = new Map(); editTargets.set(authority, scopes); }
+ let targets = scopes.get(ns); if (!targets) { targets = new Map(); scopes.set(ns, targets); }
+ return targets;
+}
+function collect(authority: LocalHostAuthority, tx: IDBTransaction, reads: readonly ScopeRead[], finish: (result: { values: unknown[]; witnesses: unknown[] }) => void): void {
  const values: unknown[] = new Array(reads.length), witnesses: unknown[] = new Array(reads.length); let left=reads.length;
  const fullRootScopes = new Set(reads.flatMap(read=>read.kind==='roots'&&read.targetId===undefined?[namespace(read.scope)]:[]));
  const fullRoots = new Map<string, ReadonlyMap<string, Row>>(), rootWaiters = new Map<string, ((rows: ReadonlyMap<string, Row>) => void)[]>();
@@ -42,6 +51,21 @@ function collect(tx: IDBTransaction, reads: readonly ScopeRead[], finish: (resul
  if (!left) { finish({values,witnesses}); return; }
  const set = (i: number, value: unknown, physical: unknown) => { values[i]=value; witnesses[i]=physical; if (!--left) finish({values,witnesses}); };
  const validate = (row: Row, scope: string, id: string) => { if(row.scope!==scope || row.key!==key(scope,id)) throw new Error('storage-corruption'); };
+ // A change of the library asks for every document and file by its key. Hundreds of requests take far longer than one for them all.
+ const asked = (kind: 'roots' | 'resource', ns: string) => reads.reduce((count,read)=>count+(read.kind===kind&&namespace(read.scope)===ns?1:0),0);
+ const together = new Map<string, ((rows: ReadonlyMap<string, Row>) => void)[] | null>();
+ /** False if there are few of them, which are asked for one by one. `ready` gets no row for a key that the index does not have. */
+ const joined = (kind: 'roots' | 'resource', ns: string, id: string, ready: (row: Row | undefined) => void): boolean => {
+  const name=kind+ns; let waiting=together.get(name);
+  if(waiting===undefined){
+   if(asked(kind,ns)<=32)waiting=null;
+   else{const list: ((rows: ReadonlyMap<string, Row>) => void)[]=[], request=tx.objectStore(kind==='roots'?'roots':'resources').index('scope').getAll(ns);waiting=list;
+    request.onsuccess=safe(()=>{const rows=new Map((request.result as Row[]).map(row=>[row.key,row]));list.forEach(take=>take(rows));});}
+   together.set(name,waiting);
+  }
+  waiting?.push(rows=>ready(rows.get(key(ns,id))));
+  return waiting!==null;
+ };
  reads.forEach((read,i) => {
   if (read.kind === 'control') {
    const id=key(read.identity.accountId,read.identity.libraryId), a=tx.objectStore('datasetControls').get(id), b=tx.objectStore('datasetAccess').get(id); let n=2;
@@ -59,9 +83,15 @@ function collect(tx: IDBTransaction, reads: readonly ScopeRead[], finish: (resul
   }
   if (read.kind === 'roots' || read.kind === 'edits' || read.kind === 'intents') {
    const issue = () => { const request = read.targetId && read.kind !== 'edits' ? tx.objectStore(read.kind).get(key(ns,read.targetId)) : tx.objectStore(read.kind).index('scope').getAll(ns);
-   request.onsuccess=safe(()=> { const raw = Array.isArray(request.result) ? request.result as Row[] : request.result ? [request.result as Row] : [];
+   request.onsuccess=safe(()=>take(Array.isArray(request.result) ? request.result as Row[] : request.result ? [request.result as Row] : [])); };
+   const take = (found: Row[]) => { let raw = found;
     for(const row of raw){ const parts=JSON.parse(row.key) as unknown; if(!Array.isArray(parts)||parts.length!==2||typeof parts[1]!=='string')throw new Error('storage-corruption'); const id=parts[1]; validate(row,ns,id); const value=row.value as {id?:string;batch?:{id?:string;targetId?:string;libraryId?:string};intent?:{request?:{batch?:{targetId?:string;libraryId?:string};publication?:{libraryBatch?:{targetId?:string;libraryId?:string}}}}}; if(read.kind==='roots'&&value?.id!==id || read.kind==='edits'&&(value?.batch?.id!==id||value?.batch?.libraryId!==read.scope.libraryId) || read.kind==='intents'&&((value?.intent?.request?.batch?.targetId??value?.intent?.request?.publication?.libraryBatch?.targetId)!==id||(value?.intent?.request?.batch?.libraryId??value?.intent?.request?.publication?.libraryBatch?.libraryId)!==read.scope.libraryId))throw new Error('storage-corruption'); if(read.targetId&&read.kind!=='edits'&&id!==read.targetId)throw new Error('storage-corruption'); }
-    const rows=raw.filter(row => (read.targetId === undefined || read.kind !== 'edits' || (row.value as StoredEdit).batch.targetId===read.targetId));
+    if (read.kind==='edits') {
+     const targets=targetsOf(authority,ns);for(const row of raw)targets.set(row.key,(row.value as StoredEdit).batch.targetId);
+     // The witness of one target's edits is those edits, however they were fetched.
+     if(read.targetId!==undefined)raw=raw.filter(row=>(row.value as StoredEdit).batch.targetId===read.targetId);
+    }
+    const rows=raw;
     if (read.kind==='roots') set(i,sorted(rows.map(row=>row.value as Snapshot),v=>v.id),raw);
     else if (read.kind==='edits') set(i,sorted(rows.map(row=>row.value as StoredEdit),v=>v.batch.id),raw);
     else set(i,sorted(rows.map(row=>({targetId:(JSON.parse(row.key) as string[])[1],record:row.value})),v=>v.targetId),raw);
@@ -69,7 +99,23 @@ function collect(tx: IDBTransaction, reads: readonly ScopeRead[], finish: (resul
      const byKey=new Map(raw.map(row=>[row.key,row]));
      fullRoots.set(ns,byKey); const waiting=rootWaiters.get(ns); rootWaiters.delete(ns); waiting?.forEach(ready=>ready(byKey));
     }
-   }); };
+   };
+   if (read.kind === 'edits' && read.targetId !== undefined) {
+    const store=tx.objectStore('edits'), request=store.index('scope').getAllKeys(ns);
+    request.onsuccess=safe(()=>{
+     // The keys are those of this very transaction. Rows that were not seen before are fetched too, and tell their target.
+     const targets=targetsOf(authority,ns), keys=request.result as string[], unseen=keys.filter(k=>!targets.has(k)).length;
+     const wanted=keys.filter(k=>(targets.get(k)??read.targetId)===read.targetId);
+     if(unseen>32||wanted.length*2>keys.length){issue();return;}
+     if(!wanted.length){take([]);return;}
+     const found: Row[]=new Array(wanted.length);let pending=wanted.length;
+     wanted.forEach((k,at)=>{const row=store.get(k);row.onsuccess=safe(()=>{
+      found[at]=row.result as Row;if(--pending)return;
+      const other=found.some(value=>targets.has(value?.key)&&(value.value as StoredEdit)?.batch?.targetId!==targets.get(value.key));
+      if(other)issue();else take(found);
+     });});
+    });return;
+   }
    if (read.kind === 'roots' && read.targetId && fullRootScopes.has(ns)) {
     // Reuse only a verified present primary key from this same transaction.
     // An index miss must still perform the original point read: a corrupt row
@@ -80,18 +126,20 @@ function collect(tx: IDBTransaction, reads: readonly ScopeRead[], finish: (resul
     };
     const rows=fullRoots.get(ns);
     if(rows)ready(rows);else{const waiting=rootWaiters.get(ns)??[];waiting.push(ready);rootWaiters.set(ns,waiting);}
-   } else issue();
+   } else if (read.kind !== 'roots' || !read.targetId || !joined('roots',ns,read.targetId,row=>{if(row)take([row]);else issue();})) issue();
    return;
   }
   if (read.kind==='datasets') { const request=read.manifestId ? tx.objectStore('datasets').get(key(ns,read.manifestId)) : tx.objectStore('datasets').index('scope').getAll(ns);
    request.onsuccess=safe(()=>{ const rows=Array.isArray(request.result)?request.result as Row[]:request.result?[request.result as Row]:[]; for(const row of rows){const value=row.value as {id:string;scope:EditScope};validate(row,ns,value?.id);if(!same(value?.scope,read.scope)||(read.manifestId&&value.id!==read.manifestId))throw new Error('storage-corruption');} set(i,sorted(rows.map(row=>row.value as {id:string}),v=>v.id),rows); });return; }
   const store=read.kind==='resource'?'resources':read.kind==='resource-bytes'?'resourceBytes':'checkpoints';
   if(read.kind!=='resource' && !('sha256' in read))throw new Error('invalid-selector');
-  const id=read.kind==='resource'?read.resourceId:read.sha256, request=tx.objectStore(store).get(key(ns,id));
-  request.onsuccess=safe(()=>{ const row=request.result as Row|undefined; if(row){validate(row,ns,id); if(read.kind==='resource'&&((row.value as {id?:string;sha256?:string})?.id!==id||!/^[0-9a-f]{64}$/.test((row.value as {sha256?:string})?.sha256??'')) || read.kind==='resource-bytes'&&!(row.value instanceof Uint8Array) || read.kind==='checkpoint-marker'&&row.value!==true)throw new Error('storage-corruption');} set(i,read.kind==='checkpoint-marker' ? !!row : row?.value,row); });
+  const id=read.kind==='resource'?read.resourceId:read.sha256;
+  const take=(row: Row|undefined)=>{ if(row){validate(row,ns,id); if(read.kind==='resource'&&((row.value as {id?:string;sha256?:string})?.id!==id||!/^[0-9a-f]{64}$/.test((row.value as {sha256?:string})?.sha256??'')) || read.kind==='resource-bytes'&&!(row.value instanceof Uint8Array) || read.kind==='checkpoint-marker'&&row.value!==true)throw new Error('storage-corruption');} set(i,read.kind==='checkpoint-marker' ? !!row : row?.value,row); };
+  const issue=()=>{const request=tx.objectStore(store).get(key(ns,id));request.onsuccess=safe(()=>take(request.result as Row|undefined));};
+  if(read.kind!=='resource'||!joined('resource',ns,id,row=>{if(row)take(row);else issue();}))issue();
  });
 }
-function covered(reads: readonly ScopeRead[], mutation: EditMutation): boolean {
+function covered(operation: RepositoryOperation, reads: readonly ScopeRead[], mutation: EditMutation): boolean {
  const match=(kind:ScopeRead['kind'],scope?:EditScope,target?:string)=>reads.some(read=>{
   if(read.kind!==kind)return false; if(read.kind==='control')return mutation.kind==='put-control' && read.identity.accountId===mutation.record.identity.accountId && read.identity.libraryId===mutation.record.identity.libraryId;
   if(!scope || namespace(read.scope)!==namespace(scope))return false;
@@ -101,7 +149,8 @@ function covered(reads: readonly ScopeRead[], mutation: EditMutation): boolean {
  });
  switch(mutation.kind){
   case 'put-control':return match('control'); case 'put-root':return match('roots',mutation.scope,mutation.root.id);
-  case 'put-edit':return match('edits',mutation.scope,mutation.edit.batch.targetId); case 'put-intent':return match('intents',mutation.scope,mutation.targetId);
+  case 'put-edit':return match('edits',mutation.scope,mutation.edit.batch.targetId)
+   ||writesEditById(operation)&&reads.some(read=>read.kind==='edit-by-id'&&namespace(read.scope)===namespace(mutation.scope)&&read.batchId===mutation.edit.batch.id); case 'put-intent':return match('intents',mutation.scope,mutation.targetId);
   case 'put-dataset':return match('datasets',mutation.scope,mutation.manifest.id); case 'put-resource':return match('resource',mutation.scope,mutation.resource.metadata.id)&&match('resource-bytes',mutation.scope,mutation.resource.metadata.sha256);
   case 'expect-resource':return match('resource',mutation.scope,mutation.metadata.id);
   case 'remember-checkpoint':return match('checkpoint-marker',mutation.scope,mutation.sha256);
@@ -156,11 +205,13 @@ export class IndexedDbPlan implements PlanDatabase {
    && ['receive-records','acknowledge-upload','acknowledge-import'].includes(operation);
  }
  async capture(operation: RepositoryOperation, reads: readonly ScopeRead[]): Promise<CapturedEditSnapshot> {
-  if (!this.permitted(operation)) throw new Error('host-operation-forbidden'); const stable=structuredClone([...reads]); stable.forEach(read=>{ assertScope(this.scope,read); if(read.kind==='edit-by-id' && operation!=='receipt')throw new Error('host-operation-forbidden'); });
+  if (!this.permitted(operation)) throw new Error('host-operation-forbidden'); const stable=structuredClone([...reads]); stable.forEach(read=>{ assertScope(this.scope,read); if(read.kind==='edit-by-id' && !readsEditById(operation))throw new Error('host-operation-forbidden'); });
   if(new Set(stable.map(selectorKey)).size!==stable.length)throw new Error('duplicate-selector');
-  const values=await canonicalHostTransaction<{values:unknown[];witnesses:unknown[]}>(this.authority,this.host,['roots','edits','intents','datasets','resources','resourceBytes','checkpoints','datasetControls','datasetAccess'],'readonly', (tx,tuple,finish)=>{ assertAdmission(tuple,this.scope);collect(tx,stable,finish); });
-  const token=Object.freeze({}); this.tokens.set(token,{operation,reads:structuredClone(stable),values:structuredClone(values.values),witnesses:structuredClone(values.witnesses),used:false});
-  return {values:stable.map((read,i)=>({read:structuredClone(read),value:structuredClone(values.values[i])})),comparison:token};
+  const values=await canonicalHostTransaction<{values:unknown[];witnesses:unknown[]}>(this.authority,this.host,['roots','edits','intents','datasets','resources','resourceBytes','checkpoints','datasetControls','datasetAccess'],'readonly', (tx,tuple,finish)=>{ assertAdmission(tuple,this.scope);collect(this.authority,tx,stable,finish); });
+  // Every value follows from its rows, so only those are kept to compare with. EditPlanView, the one that reads the values, hands on
+  // copies only: a library is a few MB, and copying it here as well for every step made a small change take over a second.
+  const token=Object.freeze({}); this.tokens.set(token,{operation,reads:structuredClone(stable),witnesses:values.witnesses,used:false});
+  return {values:stable.map((read,i)=>({read:structuredClone(read),value:values.values[i]})),comparison:token};
  }
  async compareAndApply(operation: RepositoryOperation, plan: PreparedEditPlan<unknown>): Promise<ApplyResult> {
   return this.withWriteLease(() => this.compareUnderLease(operation, plan));
@@ -168,13 +219,13 @@ export class IndexedDbPlan implements PlanDatabase {
  private async compareUnderLease(operation: RepositoryOperation, plan: PreparedEditPlan<unknown>): Promise<ApplyResult> {
   if(!this.permitted(operation))throw new Error('host-operation-forbidden'); const token=this.tokens.get(plan.snapshot.comparison);
   if(!token||token.used||token.operation!==operation)throw new Error('invalid-snapshot-token');token.used=true;
-  const mutations=structuredClone([...plan.mutations]); if(!token.reads.length||mutations.some(m=>!covered(token.reads,m)))throw new Error('mutation-prestate-not-captured');
+  const mutations=structuredClone([...plan.mutations]); if(!token.reads.length||mutations.some(m=>!covered(operation,token.reads,m)))throw new Error('mutation-prestate-not-captured');
   for(const m of mutations){if(m.kind==='put-control')throw new Error('host-operation-forbidden'); assertScope(this.scope,{kind:'roots',scope:m.scope});}
   const attempt=this.evidence.startAttempt(); let sent=false, terminal=false;
   const observer={ sent:()=>{sent=true;attempt.sent();}, aborted:()=>{terminal=true;attempt.aborted();},
     completed:(value:unknown)=>{terminal=true;if(value && typeof value==='object' && 'status' in value && value.status==='changed')attempt.casNoWrite();else attempt.committed();} };
   let result: ApplyResult; try { result=await canonicalHostTransaction<ApplyResult>(this.authority,this.host,['roots','edits','intents','datasets','resources','resourceBytes','checkpoints','projections','pages','datasetControls','datasetAccess'],'readwrite',(tx,tuple,finish)=>{
-   assertAdmission(tuple,this.scope);collect(tx,token.reads,result=>{if(!same(result.values,token.values)||!same(result.witnesses,token.witnesses)){finish({status:'changed'});return;} this.apply(tx,mutations,()=>finish({status:'committed'}));});
+   assertAdmission(tuple,this.scope);collect(this.authority,tx,token.reads,result=>{if(!same(result.witnesses,token.witnesses)){finish({status:'changed'});return;} this.apply(tx,mutations,()=>finish({status:'committed'}));});
   },observer); } catch (error) { if(sent&&!terminal)attempt.unknown(); throw error; }
   return result;
  }

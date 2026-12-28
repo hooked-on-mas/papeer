@@ -8,6 +8,8 @@ export type LibraryHistoryEntry = { operationId: string; executionId: string };
 export interface LibraryVersions {
   batch(id: string): EditBatch | undefined;
   snapshot(id: string): LibrarySnapshot | undefined;
+  /** The snapshots were made by applying each batch to its parent's, so applying it once more proves nothing. */
+  readonly replayed?: boolean;
   /** Durable publication records, not inferred from a put-item batch or history entry. */
   publicationOrigin?(id: string): PublicationOrigin | undefined;
   /** Proves a head belongs to this content and descends from its publication root. */
@@ -41,6 +43,7 @@ class HistoryReads {
   /** `canonicalJson(applyBatch(before, batch)) === canonicalJson(after)`, keyed by the batch id: callers have proven that `batch` is
    * this call's batch(batch.id), `before` its parent's snapshot and `after` its own. */
   replayMatches(before: LibrarySnapshot, batch: LibraryEditBatch, after: LibrarySnapshot): boolean {
+    if (this.source.replayed) return true;
     const known = this.replays.get(batch.id);
     if (known !== undefined) return known;
     const matches = canonicalJson(applyBatch(before, batch)) === canonicalJson(after);
@@ -462,8 +465,22 @@ function inverseEdit(versions: HistoryReads, executionId: string, current: Libra
   const inverse: LibraryEditBatch = { kind: 'library', id: newId, libraryId: batch.libraryId, targetId: current.id, parents: [current.version], changes };
   applyBatch(current, inverse); return inverse;
 }
+/** What the check said of each batch, kept from one reading of a library to the next. An answer depends only on the batch and on what led
+ * up to it (libraryEdit never asks about the contents of items), so it is used again only while every batch from the same beginning on
+ * still reads the same. */
+export class LibraryHistoryAnswers {
+  private start = '';
+  private readonly known = new Map<string, { text: string; supported: boolean }>();
+  from(start: string): void { if (start !== this.start) { this.start = start; this.known.clear(); } }
+  get(id: string, text: string, check: () => boolean): boolean {
+    const known = this.known.get(id);
+    if (known?.text === text) return known.supported;
+    if (known) this.known.clear();
+    const supported = check(); this.known.set(id, { text, supported }); return supported;
+  }
+}
 /** Reconstruct only this selected ancestry. Callers must require an explicitly selected catalog head. */
-export function restoreLibraryHistory(source: LibraryVersions, currentVersion: string, records: HistoryRecord[]): {
+export function restoreLibraryHistory(source: LibraryVersions, currentVersion: string, records: HistoryRecord[], answers = new LibraryHistoryAnswers()): {
   undo: LibraryHistoryEntry[]; redo: LibraryHistoryEntry[];
 } {
   const versions = new HistoryReads(source);
@@ -481,10 +498,12 @@ export function restoreLibraryHistory(source: LibraryVersions, currentVersion: s
     path.push(batch); id = batch.parents[0];
   }
   if (versions.batch(id) && seen.has(id) && path.some(batch => batch.id === id)) throw new EditRejected('library-history-cycle');
+  if (path.length) answers.from(canonicalJson([id, versions.snapshot(id) ?? null]));
   for (const batch of path.reverse()) {
     const record = byId.get(batch.id);
-    let supported = false;
-    try { libraryEdit(versions, batch.id, !!record?.action); supported = true; } catch { /* Unsupported/bare operations are a boundary. */ }
+    const supported = answers.get(batch.id, canonicalJson([batch, !!record?.action, versions.publicationOrigin(batch.id) ?? null]), () => {
+      try { libraryEdit(versions, batch.id, !!record?.action); return true; } catch { return false; /* Unsupported/bare operations are a boundary. */ }
+    });
     if (!record || !supported) { undo = []; redo = []; continue; }
     if (record.operationId !== batch.id || record.afterVersion !== batch.id || record.beforeVersion !== batch.parents[0]) throw new EditRejected('history-mismatch');
     if (!record.action) { undo.push({ operationId: batch.id, executionId: batch.id }); redo = []; }

@@ -3,6 +3,7 @@ import { analyzeMarkdownImages } from '../../runtime/markdown/markdownImages.ts'
 import type { ContentRepository, EditIntentRepository } from '../../runtime/edits/ports.ts';
 import type { ContentPublication, DeletionRecord, DocumentSnapshot, EditIntent, Folder, HistoryRecord, ItemLink, LibraryChange, LibraryEditBatch, LibraryItem, LibrarySnapshot, ResolutionBatch } from '../../runtime/edits/contracts.ts';
 import { EditGraph } from '../../runtime/edits/editGraph.ts';
+import { sharedGraph } from '../../runtime/edits/sharedGraph.ts';
 import { applyBatch, canonicalJson } from '../../runtime/edits/editModel.ts';
 import { publicationItem, resourceHash } from '../../runtime/edits/contentPublication.ts';
 import { BatchCommitSession } from '../../runtime/edits/batchCommitSession.ts';
@@ -17,7 +18,7 @@ import {
 import { deletedContent, type DeletedContent } from './recovery/deletedContent.ts';
 import { LibraryQuerySession, type LibraryCorpusPort, type LibraryQueryPreferencePort } from './query/LibraryQuerySession.ts';
 import { createCanonicalLibraryCorpus } from './query/canonicalLibraryCorpus.ts';
-import { assertLibraryEdit, inverseLibraryEdit, restoreLibraryHistory } from './libraryHistory.ts';
+import { assertLibraryEdit, inverseLibraryEdit, LibraryHistoryAnswers, restoreLibraryHistory } from './libraryHistory.ts';
 import { reorderLibraryEntry, type LibraryTreeEntry, type LibraryTreePlacement } from './tree/canonicalLibraryReorder.ts';
 
 export type LibraryCreateInput = { kind: 'markdown' | 'notebook'; title: string; folderId?: string | null; ownerId?: string | null; templateContent?: string;
@@ -48,9 +49,9 @@ const requestBatch = (request: LibraryRequest) => 'publication' in request ? req
 /** The one EditGraph of a catalog read (B13-d U2). It is a pure function of the read's checkpoint, which this session never mutates, and
  * it is only asked for snapshot() (a clone; nobody calls receive), so catalog(), the conflict versions and the history versions share it.
  * Built on first use; a failed build is not kept, so a later use fails the same way. */
-function catalogGraph(checkpoint: ConstructorParameters<typeof EditGraph>[0]): () => EditGraph {
+function catalogGraph(checkpoint: ConstructorParameters<typeof EditGraph>[0], repository?: LibraryRepository): () => EditGraph {
   let graph: EditGraph | undefined;
-  return () => graph ??= new EditGraph(checkpoint);
+  return () => graph ??= repository ? sharedGraph(repository, checkpoint) : new EditGraph(checkpoint);
 }
 const NOT_PLAIN = Symbol('not-plain');
 /** B13-d U4: the exact text of a plain JSON value (object key order kept), or null when it holds anything else: undefined, NaN, ±Infinity, -0,
@@ -98,6 +99,7 @@ export class LibrarySession {
   private resolutionDiscarding = false;
   private conflictGraph?: EditGraph;
   private catalogMemo?: CatalogMemo;
+  private readonly historyAnswers = new LibraryHistoryAnswers();
   private selectedSnapshot: LibrarySnapshot | null = null;
   getSelectedSnapshot = (): LibrarySnapshot | null => this.state.ready && this.selectedSnapshot?.version === this.state.selectedVersion
     ? structuredClone(this.selectedSnapshot) : null;
@@ -175,7 +177,7 @@ export class LibrarySession {
     // lazily as before, and remembered once it has been built successfully.
     const checkpointKey = exactJsonKey(read.checkpoint), known = this.catalogMemo;
     let memo: CatalogMemo | undefined = checkpointKey !== null && known?.checkpointKey === checkpointKey ? known : undefined;
-    const build = catalogGraph(read.checkpoint);
+    const build = catalogGraph(read.checkpoint, checkpointKey !== null ? this.repository : undefined);
     const graph = () => {
       if (memo) return memo.graph;
       const built = build();
@@ -223,7 +225,7 @@ export class LibrarySession {
     const key = intact ? exactJsonKey([value.version, read.read.history, read.read.publicationOrigins === undefined ? null : [read.read.publicationOrigins],
       read.deletedEntries.map(([id, , checkpointKey]) => [id, checkpointKey])]) : null;
     if (memo && key !== null && memo.history?.key === key) return memo.history.value;
-    const restored = restoreLibraryHistory(this.versions(read), value.version, read.read.history);
+    const restored = restoreLibraryHistory(this.versions(read), value.version, read.read.history, this.historyAnswers);
     if (memo && key !== null) memo.history = { key, value: restored };
     return restored;
   }
@@ -256,12 +258,12 @@ export class LibrarySession {
   private versions(read: Awaited<ReturnType<LibrarySession['catalog']>>) {
     const graph = read.graph(), batches = new Map(read.read.checkpoint.batches.map(batch => [batch.id, batch]));
     const origins = new Map((read.read.publicationOrigins ?? []).map(origin => [origin.batchId, origin]));
-    return { publicationOrigin: (id: string) => origins.get(id), contentVersion: (itemId: string, head: string) => {
+    return { replayed: true, publicationOrigin: (id: string) => origins.get(id), contentVersion: (itemId: string, head: string) => {
       const origin = [...origins.values()].find(value => value.itemId === itemId && value.contentVersion);
       const content = read.deletedGraphs.get(itemId);
       return !!origin?.contentVersion && !!content?.snapshot(head) && content.descendsFrom(head, origin.contentVersion);
     }, batch: (id: string) => batches.get(id), snapshot: (id: string) => {
-      const snapshot = graph.snapshot(id); return snapshot?.kind === 'library' ? snapshot : undefined;
+      const snapshot = graph.peek(id); return snapshot?.kind === 'library' ? snapshot : undefined;
     } };
   }
   private makeCreateInverse(publication: ContentPublication, inverseId = this.makeId(), deletionId = this.makeId()) {
@@ -317,10 +319,10 @@ export class LibrarySession {
     if (history.operationId !== batch.id || history.afterVersion !== batch.id || history.beforeVersion !== batch.parents[0]) throw new Error('library-history-mismatch');
     const versions = this.versions(read), known = versions.batch(batch.id);
     if (known && canonicalJson(known) !== canonicalJson(batch)) throw new Error('library-history-payload-mismatch');
-    const includingPending = { publicationOrigin: versions.publicationOrigin, contentVersion: versions.contentVersion, batch: (id: string) => id === batch.id ? batch : versions.batch(id),
+    const includingPending = { replayed: true, publicationOrigin: versions.publicationOrigin, contentVersion: versions.contentVersion, batch: (id: string) => id === batch.id ? batch : versions.batch(id),
       snapshot: (id: string) => id === batch.id ? after : versions.snapshot(id) };
     assertLibraryEdit(includingPending, batch.id, !!history.action);
-    const restored = restoreLibraryHistory(includingPending, batch.id, [...read.read.history, history]);
+    const restored = restoreLibraryHistory(includingPending, batch.id, [...read.read.history, history], this.historyAnswers);
     if (history.action) {
       const destination = restored[history.action.kind === 'undo' ? 'redo' : 'undo'];
       const entry = destination[destination.length - 1];

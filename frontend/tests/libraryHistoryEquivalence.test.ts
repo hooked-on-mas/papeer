@@ -153,7 +153,7 @@ async function uiShaped() {
   await commit(batch([{ type: 'put-item', item: { ...head.items.find(item => item.id === first)!, position: 100 } }]));
   return repository;
 }
-test('call counts: one applyBatch per history batch and one session EditGraph per catalog read (pre-U2: 8 per publication, 3 per read)', async () => {
+test('call counts: one applyBatch per history batch, none when the graph has made the snapshots, and one session EditGraph per catalog read (pre-U2: 8 per publication, 3 per read)', async () => {
   const repository = await uiShaped();
   const results: Record<string, Record<string, number>> = {};
   for (const [name, files] of [['legacy', LEGACY_FILES], ['product', PRODUCT_FILES]] as const) {
@@ -175,7 +175,7 @@ test('call counts: one applyBatch per history batch and one session EditGraph pe
   }
   console.log(`# counts: ${JSON.stringify(results)}`);
   assert.deepEqual(results.legacy, { refreshEditGraph: 3, refreshHistoryApplyBatch: 20 * 8 + 3 + 4, restoreApplyBatch: 20 * 8 + 3 + 4 });
-  assert.deepEqual(results.product, { refreshEditGraph: 1, refreshHistoryApplyBatch: 24, restoreApplyBatch: 24 });
+  assert.deepEqual(results.product, { refreshEditGraph: 1, refreshHistoryApplyBatch: 0, restoreApplyBatch: 24 });
 });
 
 // ---------------------------------------------------------------- detection power of the differential
@@ -208,7 +208,7 @@ const HISTORY_MUTANTS: { name: string; mutations: SourceMutation[] }[] = [
 const SESSION_MUTANTS: { name: string; mutations: SourceMutation[] }[] = [
   { name: 'catalog graph shared across reads (module level)', mutations: [
     { file: 'session', anchor: 'function catalogGraph(', replacement: 'const SHARED: { graph?: EditGraph } = {};\nfunction catalogGraph(' },
-    { file: 'session', anchor: 'return () => graph ??= new EditGraph(checkpoint);', replacement: 'void graph; return () => SHARED.graph ??= new EditGraph(checkpoint);' }] },
+    { file: 'session', anchor: 'return () => graph ??= repository ? sharedGraph(repository, checkpoint) : new EditGraph(checkpoint);', replacement: 'void graph; return () => SHARED.graph ??= new EditGraph(checkpoint);' }] },
   { name: 'conflict graph kept from the first display', mutations: [
     { file: 'session', anchor: 'this.conflictGraph = read.graph();', replacement: 'this.conflictGraph ??= read.graph();' }] },
   { name: 'versions() reuses the last displayed graph', mutations: [

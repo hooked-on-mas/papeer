@@ -11,6 +11,7 @@ from typing import NoReturn
 
 from papeer.store.contracts import EDIT_LIMITS, CONFLICT_SUFFIX, validate_editbatch, validate_snapshot
 from papeer.store.geometry import annotation_points
+from papeer.store.schema_validator import CheckedOnce
 
 
 def conflict_title(title: str) -> str:
@@ -29,7 +30,8 @@ def _immutable(*args, **kwargs):
     raise TypeError("immutable edit state")
 
 
-class _FrozenDict(dict):
+class _FrozenDict(dict, CheckedOnce):
+    __slots__ = ("met",)
     __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = __ior__ = _immutable
 
     def __deepcopy__(self, memo):
@@ -474,6 +476,14 @@ class EditGraph:
         self.states = _GraphStates(self.root, self.nodes)
         self.view = {}
         self.receive(checkpoint["batches"])
+
+    def fork(self):
+        """An independent graph of the same contents. All that both hold is immutable, so nothing is checked or built again."""
+        other = object.__new__(EditGraph)
+        other.root, other.library_id, other.nodes = self.root, self.library_id, self.nodes
+        other.states = _GraphStates(self.root, self.nodes, self.states)
+        other.view = deepcopy(self.view)
+        return other
 
     def receive(self, batches):
         nodes = dict(self.nodes)

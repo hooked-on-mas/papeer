@@ -1,7 +1,7 @@
 import type { ContentRepository, EditScope } from './ports.ts';
 import { selectorKey, type EditPlanView, type ScopeRead } from './repositoryPlan.ts';
 
-export type RepositoryMethod = Exclude<keyof ContentRepository, 'scope' | 'arrivals'>;
+export type RepositoryMethod = Exclude<keyof ContentRepository, 'scope' | 'arrivals' | 'contentStamps'>;
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value) ? value as ObjectValue : undefined;
@@ -41,8 +41,10 @@ export function seedRepositoryReads(scope: EditScope, method: RepositoryMethod, 
     case 'checkpoint': case 'installCheckpoint': case 'receive': case 'receiveRecords': case 'receivePublications':
       reads.push({ kind: 'roots', scope }, { kind: 'edits', scope }); break;
     case 'commit': case 'publish': {
-      reads.push({ kind: 'edits', scope });
       const batch = method === 'publish' ? object(input?.libraryBatch) : input;
+      // An edit needs those of its own target, and whether its id is taken; a publication must be the only one of its item.
+      if (method === 'publish') reads.push({ kind: 'edits', scope });
+      else { addTarget('edits', string(batch?.targetId)); const id = string(batch?.id); if (id !== undefined) reads.push({ kind: 'edit-by-id', scope, batchId: id }); }
       addTarget('roots', string(batch?.targetId));
       if (method === 'publish' && Array.isArray(batch?.changes)) for (const change of batch.changes) {
         const entry = object(change), item = object(entry?.item);
@@ -52,7 +54,11 @@ export function seedRepositoryReads(scope: EditScope, method: RepositoryMethod, 
       break;
     }
     case 'receipt': if (target !== undefined) reads.push({ kind: 'edit-by-id', scope, batchId: target }); break;
-    case 'pending': case 'pendingRecords': case 'pendingPublications': case 'acknowledgeUpload': case 'acknowledgeImport': case 'acknowledgeImports':
+    case 'acknowledgeUpload': case 'acknowledgeImport': if (target !== undefined) reads.push({ kind: 'edit-by-id', scope, batchId: target }); break;
+    case 'acknowledgeImports':
+      if (Array.isArray(args[0])) for (const entry of args[0]) { const id = string(object(entry)?.batchId); if (id !== undefined) reads.push({ kind: 'edit-by-id', scope, batchId: id }); }
+      break;
+    case 'pending': case 'pendingRecords': case 'pendingPublications':
       reads.push({ kind: 'edits', scope }); break;
     case 'readResource': case 'resourceMetadata':
       if (target !== undefined) reads.push({ kind: 'resource', scope, resourceId: target }); break;
@@ -120,7 +126,9 @@ export function repositoryDependencies(view: EditPlanView, method: RepositoryMet
   // Inputs are always bound to the captured operation scope. A nested object
   // cannot select a different epoch; only the explicit manifest proof above can.
   visit(args, view.scope);
+  // The contents that came with earlier publications are not looked at again by a new edit.
+  const batches = method === 'commit' || method === 'publish';
   for (const entry of view.snapshot.values) if (entry.read.kind === 'roots' || entry.read.kind === 'edits')
-    visit(entry.value, entry.read.scope);
+    visit(batches && entry.read.kind === 'edits' && Array.isArray(entry.value) ? entry.value.map(edit => object(edit)?.batch) : entry.value, entry.read.scope);
   return unique(reads);
 }

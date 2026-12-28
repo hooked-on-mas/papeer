@@ -8,9 +8,11 @@ from uuid import uuid4
 
 import pytest
 
-from papeer.store.model import EditGraph
+import papeer.store.repository as repository_module
+from papeer.store.model import EditGraph, _freeze
 from native_core_test_authority import core_repository
 from papeer.store.repository import StorageIntegrityError
+from papeer.store.schema_validator import validate_structure
 
 FOLDER = Path(__file__).parent / "fixtures"
 FIXTURE = json.loads((FOLDER / "shared-edits.json").read_text("utf-8"))
@@ -188,3 +190,106 @@ def test_empty_receive_keeps_validation_and_only_writes_repaired_history(setup, 
     assert after["history"] == [records[0]["history"]]
     assert len(after["receipts"]) == len(before["receipts"])
     assert after["heads"] == before["heads"]
+
+
+def test_stored_text_is_checked_once_and_again_whenever_it_changed(setup, monkeypatch):
+    repository, connection = setup
+    repository.initialize(FIXTURE["document"])
+    target = FIXTURE["document"]["id"]
+    assert repository.commit(FIXTURE["batches"][0])["status"] == "durable"
+    before = repository.read(target)
+    checked = []
+    original = repository_module.assert_edit_record
+    monkeypatch.setattr(repository_module, "assert_edit_record", lambda value: (checked.append(value["batch"]["id"]), original(value)))
+    assert repository.read(target) == before
+    assert checked == []
+    for table in ("edit_batches", "edit_roots"):
+        with connection() as db:
+            text = db.execute(f"SELECT payload FROM {table} WHERE target=?", (target,)).fetchone()[0]
+            broken = text.replace('"kind"', '"kinb"', 1)
+            assert broken != text
+            db.execute(f"UPDATE {table} SET payload=? WHERE target=?", (broken, target))
+        for _ in range(2):  # A refusal is not remembered as a pass.
+            with pytest.raises(StorageIntegrityError, match="stored-data-invalid"):
+                repository.read(target)
+        with connection() as db:
+            db.execute(f"UPDATE {table} SET payload=? WHERE target=?", (text, target))
+        assert repository.read(target) == before
+    with connection() as db:  # The same text in another row is another case.
+        db.execute("UPDATE edit_batches SET id=? WHERE target=?", (str(uuid4()), target))
+    with pytest.raises(StorageIntegrityError, match="stored-data-invalid"):
+        repository.read(target)
+
+
+def test_only_unchangeable_parts_skip_a_repeated_structure_check():
+    schema = {"$defs": {"Outer": {"type": "object", "properties": {"part": {"$ref": "#/$defs/Part"}}, "required": ["part"], "additionalProperties": False},
+                        "Part": {"type": "object", "properties": {"size": {"type": "number"}}, "required": ["size"], "additionalProperties": False},
+                        "Other": {"type": "object", "properties": {"part": {"$ref": "#/$defs/Name"}}, "required": ["part"], "additionalProperties": False},
+                        "Name": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": False}}}
+    part = _freeze({"size": 1})
+    for _ in range(2):
+        validate_structure(schema, "Outer", {"part": part})
+    with pytest.raises(ValueError):  # Having passed one definition says nothing about another.
+        validate_structure(schema, "Other", {"part": part})
+    dict.__setitem__(part, "size", "1")  # Not possible in use; it shows that the part is not visited again.
+    validate_structure(schema, "Outer", {"part": part})
+    wrong = _freeze({"size": "1"})
+    for _ in range(2):  # A refusal is not remembered as a pass.
+        with pytest.raises(ValueError):
+            validate_structure(schema, "Outer", {"part": wrong})
+    plain = {"size": 1}
+    validate_structure(schema, "Outer", {"part": plain})
+    plain["size"] = "1"
+    with pytest.raises(ValueError):
+        validate_structure(schema, "Outer", {"part": plain})
+
+
+def test_a_graph_used_again_reads_as_one_built_from_what_is_stored(setup, monkeypatch):
+    repository, connection = setup
+    target = FIXTURE["document"]["id"]
+
+    def compare():
+        used = [repository.read(target) for _ in range(2)]
+        monkeypatch.setattr(repository_module, "_GRAPHS", type(repository_module._GRAPHS)())
+        assert used == [repository.read(target)] * 2
+        return used[0]
+    repository.initialize(FIXTURE["document"])
+    first = compare()
+    parent = first["heads"][0]
+    for batch in cumulative_batches(3):
+        assert repository.commit(batch)["status"] == "durable"
+        compare()
+    assert repository.read(target)["heads"] != [parent]
+    before = repository.read(target)
+
+    # A write that is undone at its very end leaves nothing behind.
+    late = deepcopy(FIXTURE["batches"][0])
+    late["id"] = str(uuid4()); late["parents"] = before["heads"]
+    late["expected"]["annotationVersion"] = before["heads"][0]
+    prune = repository._prune_projections
+    monkeypatch.setattr(repository, "_prune_projections", lambda *args: (_ for _ in ()).throw(sqlite3.OperationalError("disk")))
+    assert repository.commit(late)["status"] == "aborted"
+    monkeypatch.setattr(repository, "_prune_projections", prune)
+    assert repository.read(target) == before
+    result = repository.read(target)
+    result["checkpoint"]["root"]["pages"].clear(); result["checkpoint"]["batches"].clear()  # What was handed out is the caller's own.
+    assert repository.read(target) == before
+    with connection() as db:  # Less is stored than was known.
+        db.execute("DELETE FROM edit_batches WHERE id=?", (before["heads"][0],))
+    assert repository.read(target)["heads"] != before["heads"]
+    compare()
+
+
+def test_content_stamps_change_with_the_edits_of_an_item_and_with_nothing_else(setup):
+    repository, _ = setup
+    other = deepcopy(FIXTURE["document"]); other["id"] = str(uuid4())
+    repository.initialize(FIXTURE["document"]); repository.initialize(other)
+    before = repository.content_stamps()
+    assert set(before) == {FIXTURE["document"]["id"], other["id"]}
+    batch = FIXTURE["batches"][0]
+    assert repository.commit(batch)["status"] == "durable"
+    after = repository.content_stamps()
+    assert after[other["id"]] == before[other["id"]]
+    assert after[batch["targetId"]] != before[batch["targetId"]]
+    repository.acknowledge(batch["id"])
+    assert repository.content_stamps() == after

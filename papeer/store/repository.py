@@ -6,9 +6,11 @@ Old annotation/note tables are not dual-written; activation belongs to explicit 
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from copy import deepcopy
 import json
 import sqlite3
+import threading
 import hashlib
 import pymupdf
 
@@ -34,6 +36,54 @@ def _stored(payload, validate):
         return value
     except (ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
         raise StorageIntegrityError('stored-data-invalid') from error
+
+# Digests of stored texts that passed their checks. The checks depend on the text and on the row's own keys, all of which
+# go into the digest, so the same row passes again and is only parsed; one that changed in any way is another digest. Without this, listing a library of a few hundred
+# papers took seconds each time, and an idle synchronization pass kept a processor core busy.
+_CHECKED: set[bytes] = set()
+_CHECKED_LIMIT = 100_000
+
+def _text_key(*parts):
+    digest = hashlib.sha256()
+    for part in parts:
+        if part is None: digest.update(b'-'); continue
+        data = part.encode('utf8', 'surrogatepass') if isinstance(part, str) else bytes(part)
+        digest.update((b's' if isinstance(part, str) else b'b') + b'%d:' % len(data)); digest.update(data)
+    return digest.digest()
+
+def _remember_checked(key):
+    if len(_CHECKED) >= _CHECKED_LIMIT: _CHECKED.clear()
+    _CHECKED.add(key)
+
+# The graphs built last, per scope and target. One is used again only for what is stored now: every one of its parts is compared with the
+# stored ones, and only what came after is added to it. An entry is never used itself, only its forks, so threads do not meet in it.
+_GRAPHS: OrderedDict[tuple[str, str], EditGraph] = OrderedDict()
+_GRAPHS_LIMIT = 32
+_GRAPHS_LOCK = threading.Lock()
+
+def _remember_graph(namespace, graph):
+    kept = graph.fork()
+    with _GRAPHS_LOCK:
+        _GRAPHS[(namespace, graph.root["id"])] = kept
+        _GRAPHS.move_to_end((namespace, graph.root["id"]))
+        while len(_GRAPHS) > _GRAPHS_LIMIT: _GRAPHS.popitem(last=False)
+
+def _build_graph(namespace, library_id, root, batches):
+    with _GRAPHS_LOCK: known = _GRAPHS.get((namespace, root["id"]))
+    stored = {batch["id"]: batch for batch in batches}
+    if known is not None and known.root == root and all(stored.get(key) == node for key, node in known.nodes.items()):
+        graph = known.fork()
+        added = [batch for batch in batches if batch["id"] not in known.nodes]
+        if not added: return graph
+        graph.receive(added)
+    else:
+        graph = EditGraph({"version": 1, "libraryId": library_id, "root": root, "batches": batches})
+    _remember_graph(namespace, graph)
+    return graph
+
+def _published_id(publication):
+    """The item of a publication that has passed publication_item() already."""
+    return next(change["item"]["id"] for change in publication["libraryBatch"]["changes"] if change["type"] == "put-item")
 
 def _check(condition):
     if not condition: raise ValueError('stored-key-mismatch')
@@ -84,7 +134,10 @@ class SqliteEditRepository:
         def validate(value):
             assert_snapshot(value)
             _check(value['id'] == target and ((value['kind'] == 'library') == (target == self.scope['libraryId'])))
-        return _stored(payload,validate)
+        key = _text_key('root',self.scope['libraryId'],target,payload)
+        if key in _CHECKED: return json.loads(payload)
+        value = _stored(payload,validate); _remember_checked(key)
+        return value
 
     def _stored_intent(self, target, payload):
         return _stored(payload,lambda value: assert_edit_intent(value,self.scope['libraryId'],target))
@@ -379,9 +432,12 @@ class SqliteEditRepository:
             history = _stored(history_payload,lambda value: None) if history_payload is not None else None
             publication = _stored(publication_payload,lambda value: None) if publication_payload is not None else None
             record = {'batch':batch, **({'history':history} if history_payload is not None else {}), **({'publication':publication} if publication_payload is not None else {})}
+            checked = _text_key('edit',scope['libraryId'],key,target,payload,history_payload,publication_payload)
             try:
-                assert_edit_record(record)
-                _check(batch['id'] == key and batch['targetId'] == target and batch['libraryId'] == scope['libraryId'])
+                if checked not in _CHECKED:
+                    assert_edit_record(record)
+                    _check(batch['id'] == key and batch['targetId'] == target and batch['libraryId'] == scope['libraryId'])
+                    _remember_checked(checked)
                 _check(isinstance(receipt,dict) and set(receipt) == {'id','targetId','durable','upload','importedBy'})
                 _check(receipt['id'] == key and receipt['targetId'] == target and receipt['durable'] is True)
                 _check(receipt['upload'] in ('pending','accepted') and isinstance(receipt['importedBy'],list) and all(isinstance(value,str) for value in receipt['importedBy']))
@@ -413,7 +469,7 @@ class SqliteEditRepository:
         published = {}  # parent version -> ids of the items published on it
         for edit in edits:
             if "publication" in edit:
-                published.setdefault(edit["batch"]["parents"][0], []).append(publication_item(edit["publication"])["id"])
+                published.setdefault(edit["batch"]["parents"][0], []).append(_published_id(edit["publication"]))
         kept = {root["version"], *graph.view["heads"]}
         for version in graph.states:
             snapshot = graph.states[version]
@@ -578,7 +634,7 @@ class SqliteEditRepository:
         if root is None:
             reject("missing-target")
         edits = self._edits(db, target_id)
-        return EditGraph({"version": 1, "libraryId": self.scope["libraryId"], "root": root, "batches": [edit["batch"] for edit in edits]}), edits
+        return _build_graph(self.namespace, self.scope["libraryId"], root, [edit["batch"] for edit in edits]), edits
 
     def _current(self, db, target_id):
         """(heads, the state at each head) of one target; the states are frozen (deepcopy before changing)."""
@@ -666,12 +722,23 @@ class SqliteEditRepository:
     def read(self, target_id):
         with self._transaction('read') as db:
             graph, edits = self._graph(db, target_id)
-            return {**graph.view, "checkpoint": graph.checkpoint(), "receipts": [edit["receipt"] for edit in edits],
+            # The batches as stored (by id): a graph used again has them in the order in which it received them.
+            checkpoint = {"version": 1, "libraryId": self.scope["libraryId"], "root": deepcopy(graph.root), "batches": [edit["batch"] for edit in edits]}
+            return {**graph.view, "checkpoint": checkpoint, "receipts": [edit["receipt"] for edit in edits],
                     "publicationOrigins": [{"batchId": edit["batch"]["id"], "itemId": change["item"]["id"],
                                             "kind": change["item"]["kind"], "contentVersion": edit["publication"].get("content", {}).get("version")}
                                            for edit in edits if "publication" in edit
                                            for change in edit["publication"]["libraryBatch"]["changes"] if change["type"] == "put-item"],
                     "history": [edit["history"] for edit in edits if "history" in edit and history_status(edit, edits, [graph.root]) != "invalid"]}
+
+    def content_stamps(self):
+        """For each stored item, a text that is another one once its root or its edits are others. Both are only ever added, so their ids tell."""
+        with self._transaction('read') as db:
+            stamps = {target: hashlib.sha256() for (target,) in db.execute("SELECT target FROM edit_roots WHERE scope=?", (self.namespace,))}
+            for target, batch_id in db.execute("SELECT target,id FROM edit_batches WHERE scope=? ORDER BY id", (self.namespace,)):
+                if target in stamps:
+                    stamps[target].update(batch_id.encode() + b"\n")
+            return {target: stamp.hexdigest() for target, stamp in stamps.items()}
 
     def _commit_in(self, db, batch, history=None, publication=None):
         matches = self._edits(db,batch_id=batch['id'])
@@ -691,6 +758,7 @@ class SqliteEditRepository:
         if projection is None:
             reject(graph.view["rejected"].get(batch["id"], "unresolved-batch"))
         self._assert_bindings(db, projection)
+        _remember_graph(self.namespace, graph)  # If this write is undone after all, it no longer matches what is stored.
         receipt = {"id": batch["id"], "targetId": batch["targetId"], "durable": True, "upload": "pending", "importedBy": []}
         self._put(db, {"batch": batch, "receipt": receipt, **({"history": history} if history else {}), **({"publication": publication} if publication else {})})
         self._project(db, projection)
@@ -721,7 +789,7 @@ class SqliteEditRepository:
             if history is not None and old.get("history") != history:
                 reject("history-id-reused")
             return {"status": "durable", "receipt": old["receipt"]}
-        if any("publication" in edit and publication_item(edit["publication"])["id"] == item["id"] for edit in edits):
+        if any("publication" in edit and _published_id(edit["publication"]) == item["id"] for edit in edits):
             reject("publication-item-reused")
         graph, _ = self._graph(db, batch["targetId"])
         parent = graph.states.get(batch["parents"][0])
@@ -772,7 +840,7 @@ class SqliteEditRepository:
             original = {edit["batch"]["id"]: edit for edit in existing}
             ids = dict(original)
             existing_ids = set(ids)
-            published_ids = {publication_item(edit["publication"])["id"]: edit["batch"]["id"] for edit in existing if "publication" in edit}
+            published_ids = {_published_id(edit["publication"]): edit["batch"]["id"] for edit in existing if "publication" in edit}
             for publication in publications:
                 batch = publication["libraryBatch"]
                 item = publication_item(publication)
@@ -819,8 +887,8 @@ class SqliteEditRepository:
                     if target == self.scope["libraryId"]:
                         reject("missing-target")
                     continue  # Listed before its creation/checkpoint; durable private parent-waiting data.
-                graph = EditGraph({"version": 1, "libraryId": self.scope["libraryId"], "root": root,
-                                   "batches": [edit["batch"] for edit in ids.values() if edit["batch"]["targetId"] == target]})
+                graph = _build_graph(self.namespace, self.scope["libraryId"], root,
+                                     [edit["batch"] for edit in ids.values() if edit["batch"]["targetId"] == target])
                 for batch_id, reason in graph.view["rejected"].items():
                     if batch_id not in existing_ids:
                         reject(reason)

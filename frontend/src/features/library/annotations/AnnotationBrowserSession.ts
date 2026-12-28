@@ -35,11 +35,13 @@ export class AnnotationBrowserSession {
   private locationController?: AbortController;
   private flight?: Promise<void>;
   private entries = new Map<string, AnnotationCorpusEntry>();
+  /** What the corpus gave for the entries above. It gives the same object again for a document that has not changed. */
+  private acquired = new Map<string, AnnotationCorpusEntry>();
   private allRows: readonly AnnotationBrowserRow[] = [];
   private readonly listeners = new Set<() => void>();
   private state: AnnotationBrowserState = freeze({ query: defaults(), rows: [], loading: false,
     missingIds: [], partialIds: [], conflictedIds: [], staleIds: [], selectedKey: null, scroll: null, error: '', exportError: '' });
-  constructor(options: { repository: Pick<ContentRepository, 'scope' | 'read'>; isActive: () => boolean;
+  constructor(options: { repository: Pick<ContentRepository, 'scope' | 'read' | 'contentStamps'>; isActive: () => boolean;
     readExistingConfirmed?: ExistingConfirmedAnnotationModel; corpus?: AnnotationCorpusPort }) {
     this.scope = freeze({ ...options.repository.scope }); this.isActive = options.isActive;
     this.corpus = options.corpus ?? createCanonicalAnnotationCorpus(options.repository, options.readExistingConfirmed);
@@ -111,18 +113,22 @@ export class AnnotationBrowserSession {
       try {
         const acquired = await this.corpus.read(items, controller.signal);
         if (!alive()) return;
-        const byId = new Map(structuredClone(acquired).map(entry => [entry.documentId, entry]));
+        const byId = new Map(acquired.map(entry => [entry.documentId, entry]));
         const next = new Map<string, AnnotationCorpusEntry>(), stale: string[] = [];
         for (const item of items) {
-          const entry = byId.get(item.id) ?? { documentId: item.id, heads: [], sources: [], status: 'missing' as const, conflicted: false, error: 'annotation-source-missing' };
-          const previous = this.entries.get(item.id);
+          const given = byId.get(item.id), last = this.entries.get(item.id);
+          if (given && last && given === this.acquired.get(item.id) && given.status !== 'missing') { next.set(item.id, last); continue; }
+          const entry = structuredClone(given) ?? { documentId: item.id, heads: [], sources: [], status: 'missing' as const, conflicted: false, error: 'annotation-source-missing' };
+          const previous = last;
           if (entry.status === 'missing' && previous?.sources.length) {
             next.set(item.id, { ...entry, heads: previous.heads, sources: previous.sources, conflicted: previous.conflicted }); stale.push(item.id);
           } else next.set(item.id, entry);
         }
-        const unchanged = canonicalJson([...next]) === canonicalJson([...this.entries]);
+        const before = [...this.entries.values()], after = [...next.values()];
+        const unchanged = after.length === before.length && after.every((entry, index) => entry === before[index])
+          || canonicalJson([...next]) === canonicalJson([...this.entries]);
         if (!unchanged || canonicalJson(stale) !== canonicalJson(this.state.staleIds)) this.invalidateLocation();
-        this.entries = next;
+        this.entries = next; this.acquired = byId;
         if (!unchanged) this.allRows = projectCanonicalAnnotations([...next.values()].flatMap(entry => entry.sources));
         const ids = (status: AnnotationCorpusEntry['status']) => [...next.values()].filter(entry => entry.status === status).map(entry => entry.documentId);
         this.update({ loading: false, missingIds: ids('missing'), partialIds: ids('partial'), staleIds: stale,

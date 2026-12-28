@@ -65,12 +65,6 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
         </Button>
         <span className="mx-1 h-5 w-px bg-foreground/15" />
       </div>}
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
-        <Undo2 />
-      </Button>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="やり直す" title="やり直す" disabled={blocked || !view.state.canRedo} onClick={view.redo}>
-        <Redo2 />
-      </Button>
       {view.canAppendImage && <>
         <input ref={imagePicker.attach} type="file" accept="image/*" aria-label="追加する画像" className="hidden"
           disabled={blocked || view.state.imagePending || view.state.imageSaving}
@@ -84,6 +78,14 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
         <X />画像の追加を取り消す
       </Button>}
       <ToolbarSlot className="flex min-w-0 flex-auto flex-wrap items-center gap-1" />
+      <div className="ml-auto flex shrink-0 items-center">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
+          <Undo2 />
+        </Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="やり直す" title="やり直す" disabled={blocked || !view.state.canRedo} onClick={view.redo}>
+          <Redo2 />
+        </Button>
+      </div>
     </div>
     {showWidthHint && <p role="status" className="shrink-0 border-t bg-muted px-3 py-1.5 text-xs">画面が狭いため並べられません（左右のパネルを閉じると並べられます）</p>}
     {view.heads.length > 1 && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-warning/12 px-3 py-1.5 text-xs">

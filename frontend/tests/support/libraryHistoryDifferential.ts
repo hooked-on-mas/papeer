@@ -56,7 +56,7 @@ export type Store = {
 export const cloneStore = (store: Store): Store => ({ ...structuredClone({ batches: store.batches, snapshots: store.snapshots, origins: store.origins, content: store.content }),
   contentOk: store.contentOk, cloneSnapshots: store.cloneSnapshots });
 export const storeDigest = (store: Store) => stable({ ...store });
-export function versionsOf(store: Store): Required<LibraryVersions> {
+export function versionsOf(store: Store): Required<Omit<LibraryVersions, 'replayed'>> {
   return {
     batch: id => store.batches.get(id),
     snapshot: id => { const value = store.snapshots.get(id); return value && store.cloneSnapshots ? structuredClone(value) : value; },
@@ -265,7 +265,7 @@ export function record(tally: Tally, scenario: string, probe: string, legacyOutc
 export function compareStore(tally: Tally, scenario: string, store: Store, records: HistoryRecord[], head: string, a: HistoryImpl, b: HistoryImpl, rng: Rng, full: boolean): void {
   const original = storeDigest(store), storeA = cloneStore(store), storeB = cloneStore(store);
   const va = versionsOf(storeA), vb = versionsOf(storeB);
-  const probe = (name: string, run: (impl: HistoryImpl, versions: Required<LibraryVersions>, own: Store) => unknown) =>
+  const probe = (name: string, run: (impl: HistoryImpl, versions: Required<Omit<LibraryVersions, 'replayed'>>, own: Store) => unknown) =>
     record(tally, scenario, name, outcome(() => run(a, va, storeA)), outcome(() => run(b, vb, storeB)));
   const versionIds = [...store.snapshots.keys(), ...store.batches.keys()].filter((value, index, all) => all.indexOf(value) === index);
   const restoreAt = full ? [...versionIds, uuid(0xddddd)] : [head, ...versionIds.filter(() => rng.chance(0.25))];

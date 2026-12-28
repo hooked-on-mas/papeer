@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
-import { committed, durable, inks } from './ordinaryStorage.ts';
+import { committed, draw, durable, inks } from './ordinaryStorage.ts';
 import { createNotebook, ordinaryWeb } from './ordinaryWeb.ts';
 
 /** Pauses between lifting the pen and the next stroke, as in handwriting. */
@@ -122,3 +122,20 @@ for (const engine of ['chromium', 'webkit'] as const) for (const kind of ['noteb
     assert.equal(after.pendingIntents, 0);
   });
 }
+
+test('the save status does not change with every stroke', { timeout: 120_000 }, async t => {
+  const { page } = await ordinaryWeb(t, 'chromium');
+  await createNotebook(page, 'Steady status');
+  await page.getByRole('button', { name: 'ペン', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  await slowSaves(page);
+  await page.evaluate(() => {
+    const seen: string[] = []; (window as unknown as { seenStatus: string[] }).seenStatus = seen;
+    const look = () => { const text = document.querySelector('[role="status"][title^="保存"]')?.textContent ?? ''; if (text !== seen[seen.length - 1]) seen.push(text); };
+    look(); new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  // Long enough for each stroke to be saved before the next one starts.
+  for (let stroke = 0; stroke < 6; stroke++) { await draw(page, .1 + stroke * .05); await delay(500); }
+  await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { seenStatus: string[] }).seenStatus), ['保存済み', '保存中…', '保存済み']);
+});

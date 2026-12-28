@@ -1,8 +1,10 @@
 import { startReplicationPolling } from '../library/replication/replicationPolling';
+import { savedStatus, useSteadySaveStatus } from '../library/replication/saveStatus';
 import { useDocumentPdfImport } from './pdf/import/useDocumentPdfImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Page, DocumentSnapshot, PageChange } from '../../runtime/edits/contracts';
 import { EditGraph } from '../../runtime/edits/editGraph';
+import { sharedGraph } from '../../runtime/edits/sharedGraph';
 import { assertDocumentLibraryBinding, type DocumentLibraryBinding } from './DocumentLibraryBinding';
 import { useDocumentInkEditor } from './ink/useDocumentInkEditor';
 import { canonicalJson } from '../../runtime/edits/editModel';
@@ -373,7 +375,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         if (!alive()) return;
         const library = await binding.repository.read(binding.repository.scope.libraryId);
         if (!alive()) return;
-        const graph = new EditGraph(library.checkpoint);
+        const graph = sharedGraph(binding.repository, library.checkpoint);
         const catalogVersion = binding.catalogVersion ?? (library.heads.length === 1 ? library.heads[0] : undefined);
         const current = catalogVersion && library.heads.includes(catalogVersion) ? graph.snapshot(catalogVersion) : undefined;
         if (current?.kind !== 'library') throw new Error('library-unavailable');
@@ -469,9 +471,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (loadError) setLoadAttempt(value => value + 1);
     void session.retry().then(synchronize).catch(() => setLoadError('保存を再試行できませんでした。内容は保持しています。'));
   };
-  const status = !state.ready ? '読み込み中…' : state.phase === 'saving' ? '保存中…'
-    : state.phase !== 'idle' ? '未保存の変更があります' : deleted ? 'この資料は削除されています（閲覧のみ）' : replication.suspended ? (localOnly ? '保存済み' : '保存済み（同期は停止中）') : replication.error ? '保存済み・同期できませんでした（「同期」で再試行）'
-      : pendingCount === null ? '保存済み・同期を確認中' : pendingCount ? (replication.running ? '保存済み・同期中…' : '保存済み・同期待ち') : '保存・同期済み';
+  const status = useSteadySaveStatus(!state.ready ? { stage: 'now', text: '読み込み中…' } : state.phase === 'saving' ? { stage: 'saving', text: '保存中…' }
+    : state.phase !== 'idle' ? { stage: 'now', text: '未保存の変更があります' }
+      : savedStatus({ ...replication, deleted, localOnly, pendingCount }), !replication.suspended);
   const waitingToChange = useRef(false);
   const runDocumentChange = async (build: (document: DocumentSnapshot, batchId: string) => PageChange[], selectId?: string, report = true) => {
     if (!initialized || deleted || kind !== 'notebook' || !lifetime.current.active) return { status: 'refused', reason: 'notebook-unavailable' } as const;

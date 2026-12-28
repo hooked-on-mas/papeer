@@ -347,15 +347,14 @@ export class DurableEditRepository implements ContentRepository {
       history: edits.flatMap(edit => edit.history && historyStatus(edit, edits, [graph.root]) !== 'invalid' ? [edit.history] : []) };
   });
   private async commitIn(tx: EditTransaction, stable: EditBatch, stableHistory?: HistoryRecord, publication?: ContentPublication): Promise<CommitResult> {
-    const all = await tx.edits();
-    const duplicate = all.find(edit => edit.batch.id === stable.id);
+    const duplicate = await tx.editById(stable.id);
     if (duplicate) {
       if (canonicalJson(duplicate.batch) !== canonicalJson(stable)) throw new EditRejected('batch-id-reused');
       if (stableHistory && (!duplicate.history || canonicalJson(duplicate.history) !== canonicalJson(stableHistory))) throw new EditRejected('history-id-reused');
       return { status: 'durable', receipt: duplicate.receipt };
     }
-    const { graph } = await this.graph(tx, stable.targetId);
-    if (stableHistory && historyStatus({ batch: stable, history: stableHistory }, all, [graph.root]) === 'invalid') throw new EditRejected('history-action-order');
+    const { graph, edits } = await this.graph(tx, stable.targetId);
+    if (stableHistory && historyStatus({ batch: stable, history: stableHistory }, edits, [graph.root]) === 'invalid') throw new EditRejected('history-action-order');
     graph.assertLocal(stable); graph.receive([stable]);
     const projection = graph.snapshot(stable.id);
     if (!projection) throw new EditRejected(graph.getView().rejected[stable.id] ?? 'unresolved-batch');
@@ -496,7 +495,7 @@ export class DurableEditRepository implements ContentRepository {
     .filter(edit => edit.receipt.upload === 'pending' && edit.publication).map(edit => edit.publication!));
   private acknowledge(batchId: string, peerId?: string) {
     return this.write(peerId === undefined ? 'edit' : 'stage', async tx => {
-      const edit = (await tx.edits()).find(edit => edit.batch.id === batchId);
+      const edit = await tx.editById(batchId);
       if (!edit) throw new EditRejected('unknown-receipt');
       const receipt = { ...edit.receipt, importedBy: [...edit.receipt.importedBy] };
       if (peerId === undefined) receipt.upload = 'accepted';
@@ -510,8 +509,9 @@ export class DurableEditRepository implements ContentRepository {
     const peers = new Map<string, Set<string>>();
     for (const { batchId, peerId } of receipts) peers.set(batchId, (peers.get(batchId) ?? new Set()).add(peerId));
     return this.write('stage', async tx => {
-      for (const edit of await tx.edits()) {
-        const added = [...peers.get(edit.batch.id) ?? []].filter(peer => !edit.receipt.importedBy.includes(peer));
+      for (const [id, named] of peers) {
+        const edit = await tx.editById(id); if (!edit) continue;
+        const added = [...named].filter(peer => !edit.receipt.importedBy.includes(peer));
         if (added.length) tx.putEdit({ ...edit, receipt: { ...edit.receipt, importedBy: [...edit.receipt.importedBy, ...added] } });
       }
     });

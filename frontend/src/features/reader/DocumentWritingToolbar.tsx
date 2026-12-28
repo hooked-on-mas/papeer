@@ -104,7 +104,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
   const placementDisabled = view.loading || view.state.phase !== 'idle'
     || Object.values(view.state.surfaces).some(surface => surface.textDraft)
     || (view.state.inputActive && !view.annotation.canReposition());
-  // Undo stays first and the tools stay second, so neither moves when the settings after them change.
+  // The tools stay first, so they do not move when the settings after them change.
   const toolButton = (tool: InkTool, label: string, Icon: LucideIcon) => (
     <button key={tool} type="button" aria-pressed={inkTool(tool)} aria-label={label} title={label} disabled={busy}
       className={cn(TOOL, inkTool(tool) && TOOL_ON)}
@@ -205,11 +205,16 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
           </div>
         </div>
 
+        {writingBarOpen && <div className="flex shrink-0 items-center text-xs">
+          <WritingHistoryButtons canUndo={!view.loading && view.state.canUndo && !view.state.inputActive}
+            canRedo={!view.loading && view.state.canRedo && !view.state.inputActive}
+            onUndo={view.undo} onRedo={view.redo} className={TOOL} />
+        </div>}
         <Button type="button" variant={writingBarOpen ? 'mark' : 'outline'} size="sm"
           aria-pressed={writingBarOpen} aria-label="書き込みツール" disabled={!writingBarOpen && busy}
           title={writingBarOpen ? '書き込みを終えて読む（文章を選べます）' : '書き込む（ペン・図形・付箋など）'}
           onClick={toggleWritingBar}>
-          <PenLine className={writingBarOpen ? undefined : 'text-mark'} /><span className="hidden @min-[44rem]/ink:inline">{writingBarOpen ? '書き込みを終える' : '書き込む'}</span>
+          <PenLine className={writingBarOpen ? undefined : 'text-mark'} /><span className={cn('hidden', writingBarOpen ? '@min-[50rem]/ink:inline' : '@min-[44rem]/ink:inline')}>{writingBarOpen ? '書き込みを終える' : '書き込む'}</span>
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="リーダーのその他" title="表示・配置・書き出し" className={TOOL}>
@@ -254,10 +259,6 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
       {writingBarOpen && (
         <div className="flex w-full flex-col gap-x-0.5 gap-y-1 border-t bg-[color-mix(in_oklch,var(--mark)_7%,var(--background))] px-2 py-1 text-xs @min-[72rem]/ink:flex-row @min-[72rem]/ink:items-center">
           <div className="tool-strip flex shrink-0 items-center gap-0.5 @min-[30rem]/ink:flex-wrap">
-            <WritingHistoryButtons canUndo={!view.loading && view.state.canUndo && !view.state.inputActive}
-              canRedo={!view.loading && view.state.canRedo && !view.state.inputActive}
-              onUndo={view.undo} onRedo={view.redo} className={TOOL} />
-            <span className={DIVIDER} />
             {toolButton('pen', 'ペン', PenLine)}
             {toolButton('highlighter', '蛍光ペン', Highlighter)}
             {toolMenu('図形', shapeActive, shape, SHAPES)}

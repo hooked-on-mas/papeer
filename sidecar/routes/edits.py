@@ -1,6 +1,7 @@
 """Authenticated I/O for shared edit repositories. No UI or operation semantics here."""
 import base64
 from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from papeer.store.repository import SqliteEditRepository
@@ -125,9 +126,15 @@ def initialize(body: InitializeRequest, access=Depends(canonical_access)):
 @router.post("/read")
 def read(body: ReadRequest, access=Depends(canonical_access)):
     try:
-        return repository(body.scope, access).read(body.targetId)
+        # Already plain JSON values: a library of a few hundred papers is not walked through once more to convert it.
+        return JSONResponse(repository(body.scope, access).read(body.targetId))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/content-stamps")
+def content_stamps(body: Scope, access=Depends(canonical_access)) -> dict[str, str]:
+    return repository(body, access).content_stamps()
 
 
 @router.post("/commit")

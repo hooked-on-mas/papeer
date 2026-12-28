@@ -358,3 +358,19 @@ test('detection power: deliberately broken copies of the product are caught by t
     assert.deepEqual(survivors, [], 'every mutant must be killed');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('an object that has passed a definition is not visited again with it, but still is with another definition or without the memory', () => {
+  const small: Loose = { $defs: { Outer: { type: 'object', properties: { part: { $ref: '#/$defs/Part' } }, required: ['part'], additionalProperties: false },
+    Part: { type: 'object', properties: { size: { type: 'number' } }, required: ['size'], additionalProperties: false },
+    Other: { type: 'object', properties: { part: { $ref: '#/$defs/Name' } }, required: ['part'], additionalProperties: false },
+    Name: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false } } };
+  const met = new WeakMap<object, Loose>(); let reads = 0;
+  const part = { get size() { reads++; return 1; } };
+  validateStructure(small as never, 'Outer', { part }, met); const first = reads;
+  assert.ok(first > 0);
+  validateStructure(small as never, 'Outer', { part }, met); assert.equal(reads, first);
+  for (let turn = 0; turn < 2; turn++) { const seen = reads; validateStructure(small as never, 'Outer', { part }); assert.ok(reads > seen); }
+  assert.throws(() => validateStructure(small as never, 'Other', { part }, met), /Invalid edit data/);
+  const wrong = { size: '1' };
+  for (let turn = 0; turn < 2; turn++) assert.throws(() => validateStructure(small as never, 'Outer', { part: wrong }, met), /Invalid edit data/);
+});

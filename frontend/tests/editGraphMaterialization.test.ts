@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EditGraph } from '../src/runtime/edits/editGraph.ts';
+import { sharedGraph } from '../src/runtime/edits/sharedGraph.ts';
 import { applyBatch } from '../src/runtime/edits/editModel.ts';
 import type { DocumentSnapshot, PageEditBatch, Snapshot } from '../src/runtime/edits/contracts.ts';
 import { editGraphHistoryFixture, graphFixtureId as id } from './support/editGraphHistoryFixture.ts';
@@ -81,4 +82,26 @@ test('local page validation enforces the cumulative point limit without revisiti
   const graph = new EditGraph(fixture);
   assert.equal(graph.getView().rejected[fixture.batches[0].id], 'page-point-limit');
   assert.deepEqual(graph.getView().heads, [fixture.root.version]);
+});
+
+test('a shared graph equals one built from what was read, and is used again only as far as that is the same', () => {
+  const all = editGraphHistoryFixture(12), repository = {}, part = (count: number) => structuredClone({ ...all, batches: all.batches.slice(0, count) });
+  const same = (checkpoint: typeof all) => {
+    const shared = sharedGraph(repository, checkpoint), built = new EditGraph(checkpoint);
+    assert.deepEqual(shared.getView(), built.getView());
+    for (const batch of checkpoint.batches) assert.deepEqual(shared.snapshot(batch.id), built.snapshot(batch.id));
+    return shared;
+  };
+  const first = same(part(5)), view = first.getView();
+  assert.equal(same(part(5)), first, 'the same reading gives the same graph');
+  const grown = same(part(12));
+  assert.notEqual(grown, first); assert.deepEqual(first.getView(), view, 'the earlier graph stays as it was');
+  assert.equal(first.snapshot(all.batches[11].id), undefined);
+  same(part(5)); // Read again with less (another store under the same repository): nothing of the longer one is left.
+  const changed = part(12), page = changed.batches[11]; if (page.kind !== 'page') throw new Error('page expected');
+  same(part(12)); for (const change of page.changes) if (change.type === 'create' && change.annotation.kind === 'ink') change.annotation.style.color = '#654321';
+  assert.notDeepEqual(page, all.batches[11]); same(changed);
+  const late = part(12); late.batches.splice(4, 1); // A parent is missing: its descendants wait, and are applied once it arrives.
+  assert.ok(same(late).getView().waiting.length > 0); assert.deepEqual(same(part(12)).getView().waiting, []);
+  assert.notEqual(sharedGraph({}, part(12)), sharedGraph(repository, part(12)), 'nothing is shared between repositories');
 });

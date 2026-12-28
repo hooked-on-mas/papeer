@@ -41,6 +41,8 @@ export interface ResourceInspectionPort { inspectPdf(bytes: Uint8Array): Promise
 export interface ContentRepository extends EditIntentRepository {
   /** Present where a library can name files that have not reached this device yet. */
   readonly arrivals?: FileArrivals;
+  /** For each stored item, a text that is another one once its root or edits (not their receipts or history) are others. Far cheaper than reading them. */
+  contentStamps?(): Promise<Record<string, string>>;
   datasetControl(): Promise<DatasetControlRecord | undefined>;
   replaceDatasetControl(record: DatasetControlRecord, expectedId: string | null): Promise<{ status: 'written' | 'conflict' }>;
   installedDatasets(): Promise<DatasetManifest[]>;

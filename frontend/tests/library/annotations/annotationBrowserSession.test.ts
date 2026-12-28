@@ -205,3 +205,29 @@ test('location validation survives unchanged polls and rejects changes or explic
     } else assert.deepEqual(result, { status: 'refused', reason: 'annotation-request-stale' }, action);
   }
 });
+
+test('a list over the whole library reads a document again only once it has changed', async () => {
+  const { document, catalog } = data(), stored = new DurableEditRepository(scope, new EditMemoryDatabase()), other = structuredClone(document);
+  other.id = id(40); await stored.initialize(document); await stored.initialize(other);
+  catalog.items.push({ ...catalog.items[0], id: other.id, title: 'Other', position: 1 });
+  let reads: string[] = [], tells = true;
+  const repository = { scope, read: async (target: string) => { reads.push(target); return stored.read(target); }, contentStamps: async () => {
+    if (!tells) throw new Error('unavailable');
+    return Object.fromEntries(await Promise.all([document, other].map(async value => [value.id, (await stored.read(value.id)).checkpoint.batches.map(batch => batch.id).join()] as const)));
+  } };
+  const session = new AnnotationBrowserSession({ repository, isActive: () => true });
+  await session.setCatalog(catalog, document.id); session.setQuery({ scope: 'all' });
+  assert.deepEqual(reads, [document.id, other.id]); assert.equal(session.getSnapshot().rows.length, 2);
+  const rows = session.getSnapshot().rows; reads = [];
+  await session.refresh(); assert.deepEqual(reads, []); assert.equal(session.getSnapshot().rows, rows);
+  const page = document.pages[0], before = page.annotations[0] as StickyNote;
+  assert.equal((await stored.commit({ kind: 'page', id: id(41), libraryId: scope.libraryId, targetId: document.id, parents: [document.version],
+    expected: { pageId: page.id, backgroundRevision: page.backgroundRevision, lifecycleVersion: page.lifecycleVersion, annotationVersion: page.annotationVersion },
+    changes: [{ type: 'update', annotation: { ...before, text: 'changed' } }] })).status, 'durable');
+  await session.refresh(); assert.deepEqual(reads, [document.id]);
+  assert.deepEqual(session.getSnapshot().rows.map(row => row.annotation.text).sort(), ['changed', 'initial ＡＢＣ']);
+  reads = []; const renamed = structuredClone(catalog); renamed.version = id(42); renamed.items[1].title = 'Renamed';
+  await session.setCatalog(renamed, document.id); assert.deepEqual(reads, []);
+  assert.deepEqual(session.getSnapshot().rows.map(row => row.title).sort(), ['Paper', 'Renamed']);
+  tells = false; await session.refresh(); assert.deepEqual(reads, [document.id, other.id], 'a repository that cannot tell is read in full');
+});

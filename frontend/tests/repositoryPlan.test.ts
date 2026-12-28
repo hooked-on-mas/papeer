@@ -93,7 +93,7 @@ test('receipt selects one edit by batch ID without granting a write witness', as
   assert.equal((await db.capture('receipt', [absent])).values[0].value, undefined);
   const otherScope = { ...scope, epoch: 'other' };
   assert.equal((await db.capture('receipt', [{ ...selector, scope: otherScope }])).values[0].value, undefined);
-  await assert.rejects(db.capture('commit', [selector]), /host-operation-forbidden/);
+  await assert.rejects(db.capture('publish', [selector]), /host-operation-forbidden/);
   await assert.rejects(db.compareAndApply('receipt', { snapshot, mutations: [{ kind: 'put-edit', scope, edit }], result: undefined }), /mutation-prestate-not-captured/);
 });
 

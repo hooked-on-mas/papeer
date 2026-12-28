@@ -4,6 +4,7 @@ import { createPlanEvidence, fingerprintPlanInput } from '../../runtime/edits/re
 import { createPlannedRepositoryDraft, type RepositoryOperationHost } from '../../runtime/edits/repositoryFacadeDraft.ts';
 import { IndexedDbPlan } from './indexedDbPlan.ts';
 import { readMissingResources } from './repository/missingResources.ts';
+import { readContentStamps } from './repository/contentStamps.ts';
 import { scopeArrivals, withArrivals } from './scopeArrivals.ts';
 import { LocalHostAuthority, createLocalHostGate } from './localHostAuthority.ts';
 import type { MarkdownDraftPort } from '../../features/notes/markdown/MarkdownDraftPort.ts';
@@ -31,7 +32,8 @@ export function createBrowserScopePorts(authority: LocalHostAuthority, lease: Ho
   createEvidence: (operation, fixed) => createPlanEvidence(fingerprintPlanInput(operation, fixed)),
   run: (_operation, evidence, action) => gate.run(undefined, operation => authority.withOperationDatabase(operation, () => action(new IndexedDbPlan(authority, operation, scope, evidence.bind(operation))))),
  };
- const stored: ContentRepository = createPlannedRepositoryDraft(scope, host, inspection);
+ const stored: ContentRepository = Object.freeze({ ...createPlannedRepositoryDraft(scope, host, inspection),
+  contentStamps: () => gate.run(undefined, operation => readContentStamps(authority, operation, scope)) });
  let repository = stored;
  if (authority.storageKind(proof) === 'google-drive') {
   const arrivals = scopeArrivals(authority, scope); repository = withArrivals(stored, arrivals);

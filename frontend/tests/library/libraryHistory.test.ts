@@ -8,7 +8,7 @@ import {
   removeLibraryLinks, renameLibraryFolder, renameLibraryItem, restoreDeletedLibraryItems, setLibraryItemsRead,
   updateLibraryBibliography, updateLibraryTags,
 } from '../../src/features/library/canonicalLibraryOperations.ts';
-import { assertLibraryEdit, assertLibraryMetadataEdit, inverseLibraryEdit, restoreLibraryHistory } from '../../src/features/library/libraryHistory.ts';
+import { assertLibraryEdit, assertLibraryMetadataEdit, inverseLibraryEdit, LibraryHistoryAnswers, restoreLibraryHistory } from '../../src/features/library/libraryHistory.ts';
 import { canonicalLibraryRows } from '../../src/features/library/tree/canonicalLibraryTree.ts';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 for (const kind of ['markdown', 'notebook', 'attachment'] as const) {
@@ -50,6 +50,33 @@ for (const kind of ['markdown', 'notebook', 'attachment'] as const) {
     assert.throws(() => inverseLibraryEdit(versions, batch.id, linked, id(97), { observed }));
   });
 }
+test('remembered answers give the same history whenever an earlier batch, the beginning or a publication record changed', () => {
+  const answers = new LibraryHistoryAnswers();
+  const same = (versions: Parameters<typeof restoreLibraryHistory>[0], head: string, records: HistoryRecord[]) => {
+    const kept = restoreLibraryHistory(versions, head, records, answers);
+    assert.deepEqual(kept, restoreLibraryHistory(versions, head, records)); return kept.undo.length;
+  };
+  const build = (first: 'rename' | 'both', before = 'root') => {
+    const h = setup(); if (before !== 'root') h.root.items[0].metadata = { before };
+    const a: LibraryEditBatch = { kind: 'library', id: id(10), libraryId: h.root.id, targetId: h.root.id, parents: [h.root.version],
+      changes: first === 'rename' ? renameLibraryItem(h.root, id(3), 'a') : [{ type: 'put-item', item: { ...h.root.items[0], title: 'x', metadata: { other: 'y' } } }] };
+    const one = h.apply(h.root, a), two = h.rename(one, 11, 'b');
+    return { ...h, head: h.rename(two, 12, 'c').version };
+  };
+  const plain = build('rename');
+  assert.equal(same(plain.versions, plain.head, plain.records), 3);
+  assert.equal(same(plain.versions, plain.head, plain.records), 3);
+  const changed = build('both'); // The same ids, but the first batch is one that cannot be undone.
+  assert.equal(same(changed.versions, changed.head, changed.records), 2);
+  assert.equal(same(plain.versions, plain.head, plain.records), 3);
+  const elsewhere = build('rename', 'other');
+  assert.equal(same(elsewhere.versions, elsewhere.head, elsewhere.records), 3);
+  const h = setup(), item = { ...h.root.items[0], id: id(90), title: 'created' };
+  const created = h.apply(h.root, { kind: 'library', id: id(92), libraryId: h.root.id, targetId: h.root.id, parents: [h.root.version], changes: [{ type: 'put-item', item }] });
+  assert.equal(same(h.versions, created.version, h.records), 0);
+  const origin = { batchId: created.version, itemId: item.id, kind: 'markdown' as const, contentVersion: id(93) };
+  assert.equal(same({ ...h.versions, publicationOrigin: key => key === created.version ? origin : undefined }, created.version, h.records), 1);
+});
 function setup() {
   const root: LibrarySnapshot = { kind: 'library', id: id(1), version: id(2), items: [{ id: id(3), title: ' before ', kind: 'markdown', ownerId: null,
     folderId: null, position: 0, tags: [], read: false, metadata: {} }], folders: [], links: [], deletions: [] };
