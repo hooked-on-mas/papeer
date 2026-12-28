@@ -40,7 +40,7 @@ const RANGES: readonly (readonly [InkTool, string, LucideIcon])[] = [['region', 
 
 const TOOL = 'inline-flex size-9 min-w-9 w-auto shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap text-foreground/75 transition-colors hover:bg-foreground/8 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-expanded:bg-foreground/8 touch:h-10 touch:min-w-10 [&_svg]:size-[1.125rem] [&_svg]:shrink-0';
 /** The tool in hand: a white key on the tinted bar, its icon in the ink of corrections. */
-const TOOL_ON = 'bg-card font-semibold text-mark shadow-[0_0_0_1px_var(--mark)] hover:bg-card hover:text-mark';
+const TOOL_ON = 'bg-card font-semibold text-mark shadow-[inset_0_0_0_1px_var(--mark)] hover:bg-card hover:text-mark';
 const DIVIDER = 'mx-1.5 h-5 w-px shrink-0 bg-foreground/15';
 
 /** `aiControls`: the host's translation and summary entry (PC only), placed beside the display switch. */
@@ -145,11 +145,12 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
       }}>
       {/* 1段目: 読むための操作 */}
       <div className="flex min-h-11 w-full items-center gap-1 px-2 text-xs touch:min-h-12 in-data-[workspace-focus=true]:pr-[var(--focus-exit-width,11rem)]">
-        <div className="tool-strip flex min-w-0 flex-1 items-center gap-1 py-1 @min-[30rem]/ink:flex-wrap">
+        {/* A paper's few controls take a second row on a phone, so that 原文・訳文・左右 and the search are never out of sight. */}
+        <div className={cn('flex min-w-0 flex-1 items-center gap-1 py-1', view.kind === 'pdf' ? 'flex-wrap' : 'tool-strip @min-[30rem]/ink:flex-wrap')}>
           <PageNavigatorView paperId={view.documentId} currentPage={view.pageIndex + 1} count={view.pageCount} compact
             atStart={!view.canPrevious} atEnd={!view.canNext} disabled={navDisabled}
             onMove={amount => { if (amount === -1 || amount === 1) view.move(amount); }} onJump={view.jump} />
-          <NativeSelect aria-label="倍率" title="表示の倍率" className="h-8 w-auto shrink-0 border-transparent bg-transparent pl-2 text-xs hover:border-transparent hover:bg-foreground/7 touch:h-10"
+          <NativeSelect aria-label="倍率" title="表示の倍率" className={cn('h-8 w-auto shrink-0 border-transparent bg-transparent pl-2 text-xs hover:border-transparent hover:bg-foreground/7 touch:h-10', view.kind === 'pdf' && '@max-[30rem]/ink:order-1')}
             disabled={view.state.inputActive || view.state.phase !== 'idle'} value={view.zoom}
             onChange={event => view.changeZoom(Number(event.target.value), true)}>
             <option value={0}>ページ全体</option><option value={1}>幅に合わせる</option>
@@ -165,7 +166,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
               {([['original', '原文'], ['translated', '訳文'], ['split', '左右']] as const).map(([mode, label]) => (
                 <button key={mode} type="button" aria-pressed={view.display === mode} disabled={navDisabled}
                   title={mode === 'split' ? '原文と訳文を左右に並べる' : `${label}を表示`}
-                  className={cn('h-7 rounded-md px-2.5 text-xs transition-colors disabled:opacity-45 touch:h-9 @min-[44rem]/ink:px-3',
+                  className={cn('h-7 rounded-md px-2 text-xs transition-colors disabled:opacity-45 touch:h-9 @min-[30rem]/ink:px-2.5 @min-[44rem]/ink:px-3',
                     view.display === mode ? 'bg-card font-semibold text-primary shadow-[0_1px_2px_oklch(0.2_0.03_168/0.16)]' : 'text-muted-foreground hover:text-foreground')}
                   onClick={() => view.changeDisplay(mode)}>{label}</button>
               ))}

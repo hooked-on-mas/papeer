@@ -14,7 +14,7 @@ function Sheet({ item, disabled, onOpen }: { item: DeskItem; disabled: boolean; 
   const head = deskRunningHead(item), author = item.metadata.author, title = item.title.replace(/\.pdf$/i, '');
   const unread = item.kind === 'pdf' && !item.read;
   return <button type="button" disabled={disabled} onClick={onOpen} title={item.title} aria-label={`${item.title}を開く${unread ? '（未読）' : ''}`}
-    className={cn('group/sheet relative flex aspect-[5/6] w-full flex-col overflow-hidden rounded-[2px] bg-white px-4 pt-3.5 pb-3 text-[oklch(0.24_0.012_170)] shadow-paper transition-transform duration-150 ease-out',
+    className={cn('group/sheet relative flex aspect-[5/6] min-h-[12.5rem] w-full flex-col overflow-hidden rounded-[2px] bg-white px-4 pt-3.5 pb-3 text-[oklch(0.24_0.012_170)] shadow-paper transition-transform duration-150 ease-out',
       'hover:-translate-y-1 focus-visible:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:opacity-60 motion-reduce:hover:translate-y-0',
       item.kind === 'notebook' && 'bg-[linear-gradient(oklch(0.9_0.02_220)_1px,transparent_1px)] bg-[size:100%_1.375rem] bg-[position:0_2.5rem]')}>
     <span className="flex h-4 w-full items-center gap-2 text-[0.75rem] leading-4 text-[oklch(0.48_0.012_170)]">
@@ -23,11 +23,11 @@ function Sheet({ item, disabled, onOpen }: { item: DeskItem; disabled: boolean; 
     </span>
     {item.kind === 'pdf'
       ? <span className="flex min-h-0 flex-1 flex-col items-center gap-2 pt-4 text-center font-paper">
-        <span className="line-clamp-5 text-[1.0625rem] leading-[1.28] font-semibold text-balance [overflow-wrap:anywhere]">{title}</span>
-        {author && <span className="line-clamp-2 text-[0.8125rem] leading-snug text-[oklch(0.4_0.012_170)] italic">{author}</span>}
+        <span className="line-clamp-4 shrink-0 text-[1.0625rem] leading-[1.28] font-semibold text-balance [overflow-wrap:anywhere]">{title}</span>
+        {author && <span className="line-clamp-1 shrink-0 text-[0.8125rem] leading-snug text-[oklch(0.4_0.012_170)] italic">{author}</span>}
       </span>
       : <span className="flex min-h-0 flex-1 flex-col pt-3 text-left">
-        <span className="line-clamp-6 text-[0.9375rem] leading-[1.375rem] font-semibold [overflow-wrap:anywhere]">{title}</span>
+        <span className="line-clamp-5 shrink-0 text-[0.9375rem] leading-[1.375rem] font-semibold [overflow-wrap:anywhere]">{title}</span>
       </span>}
     {item.tags.length > 0 && <span className="w-full truncate border-t border-[oklch(0.9_0.005_170)] pt-2 text-left text-[0.75rem] leading-4 text-[oklch(0.48_0.012_170)]">{item.tags.join('・')}</span>}
   </button>;
