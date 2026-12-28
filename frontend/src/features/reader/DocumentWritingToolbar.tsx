@@ -56,14 +56,16 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
   if (view.editor.tool !== 'select' && view.editor.tool !== 'capture') lastWritingTool.current = view.editor.tool;
   // Sticky notes and note selection borrow the select tool; finishing them goes back to the pen in use, not to reading.
   // Only modes started from this toolbar return; a tap on a note while reading stays reading.
-  const returnToPen = useRef(false);
+  const returnToPen = useRef(false), entering = useRef(false);
   const writingBarOpen = view.editor.tool !== 'select' || view.annotation.mode !== 'ink' && returnToPen.current;
   const beginAnnotationMode = (mode: 'sticky-place' | 'annotation-select' | 'ink') => {
     returnToPen.current = mode !== 'ink' || returnToPen.current;
-    view.annotation.setMode(mode);
+    entering.current = view.annotation.setMode(mode) && mode !== 'ink';
   };
   useEffect(() => {
-    if (!returnToPen.current || view.annotation.mode !== 'ink' || busy) return;
+    if (view.annotation.mode !== 'ink') { entering.current = false; return; }
+    // Still the render before a mode chosen just now: the pen must not take its place.
+    if (!returnToPen.current || entering.current || busy) return;
     returnToPen.current = false;
     if (view.editor.tool === 'select') run(() => view.editor.setTool(lastWritingTool.current));
     // Waits for the note to be entered and saved (busy) before the pen comes back.
@@ -268,7 +270,8 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
                 <StickyNote />{annotationSelecting ? '付箋・ハイライトの選択を終える' : '付箋・ハイライトを選ぶ'}
               </DropdownMenuItem>
             </>)}
-            <button type="button" disabled={busy} aria-pressed={view.annotation.mode === 'sticky-place'}
+            {/* The mode cannot change while the last note is still being saved. */}
+            <button type="button" disabled={busy || view.annotation.busy} aria-pressed={view.annotation.mode === 'sticky-place'}
               aria-label="付箋を貼る" title="付箋を貼る"
               className={cn(TOOL, view.annotation.mode === 'sticky-place' && TOOL_ON)}
               onClick={() => beginAnnotationMode(view.annotation.mode === 'sticky-place' ? 'ink' : 'sticky-place')}>
