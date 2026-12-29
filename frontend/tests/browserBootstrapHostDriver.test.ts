@@ -297,6 +297,9 @@ test('resource close is idempotent and terminal for reauthorization', async () =
 
 test('type surface: resources expose exactly the ScopeResources contract', async () => {
   const f = await fixture(); teardown.push(() => f.driver.close()); const { resources } = await f.open();
-  const keys: (keyof ScopeResources)[] = ['repository', 'markdownDrafts', 'markdownImages', 'appendDrafts', 'readerState', 'inkPreferences', 'outputFile', 'workspacePreferences', 'selectionPreferences', 'recentItems', 'queryPreferences', 'peerId', 'reauthorize', 'close'];
-  assert.deepEqual(Object.keys(resources).sort(), [...keys].sort()); await resources.close();
+  const keys: (keyof ScopeResources)[] = ['repository', 'markdownDrafts', 'markdownImages', 'appendDrafts', 'readerState', 'inkPreferences', 'outputFile', 'workspacePreferences', 'selectionPreferences', 'recentItems', 'queryPreferences', 'pdfTextStore', 'peerId', 'reauthorize', 'close'];
+  assert.deepEqual(Object.keys(resources).sort(), [...keys].sort());
+  assert.ok(resources.pdfTextStore);
+  await resources.close();
+  await assert.rejects(resources.pdfTextStore.read('a'.repeat(64)), /host-closed|stale|revoked|closed/i);
 });

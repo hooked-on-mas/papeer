@@ -6,6 +6,7 @@ and the sidecar's own routes (/api/commands/*) through TestClient. No call leave
 from pathlib import Path
 import threading
 from urllib.error import URLError
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
@@ -233,6 +234,18 @@ def test_a_sync_job_is_one_per_library_follows_a_cancel_and_keeps_the_sidecar_aw
     result = deps.job_manager.get_job(first).result
     assert result.library == "L1" and result.uploaded == 2 and result.complete
     assert sync_jobs.running_job("L1") is None
+
+
+def test_the_window_can_exchange_reading_positions_with_its_library(drive, monkeypatch):
+    monkeypatch.setattr(instance, "launcher", lambda: "app")
+    lease, operation, replication = drive.open_in_window()
+    headers = {**HEADERS, "X-Papeer-Host-Lease": lease, "X-Papeer-Provider-Operation": operation}
+    path = "/api/edits/provider-owner/replication/reading"
+    position = '[{"number":4}]'
+    saved = drive.client.post(path, json={"replicationId": replication, "device": str(uuid4()), "payload": position}, headers=headers)
+    assert saved.status_code == 200 and saved.json() == []
+    read = drive.client.post(path, json={"replicationId": replication, "device": str(uuid4())}, headers=headers)
+    assert read.status_code == 200 and read.json() == [position]
 
 
 def test_the_windows_flush_goes_on_while_a_pass_has_more_to_receive(drive, monkeypatch):

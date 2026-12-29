@@ -52,7 +52,7 @@ PROVIDER_OWNER = {'provider-owner/resume-retained', 'provider-owner/cancel-resum
                   'provider-owner/acknowledge', 'provider-owner/open-installed', 'provider-owner/open-selected',
                   'provider-owner/replication/open', 'provider-owner/replication/status',
                   'provider-owner/replication/flush', 'provider-owner/replication/suspend',
-                  'provider-owner/replication/resume'}
+                  'provider-owner/replication/resume', 'provider-owner/replication/reading'}
 
 
 @pytest.fixture
@@ -393,6 +393,7 @@ def test_provider_owner_routes_reject_bad_capabilities_before_network_or_storage
     bodies['provider-owner/open-selected'] = {'handleId': 'forged'}
     for path in ('status', 'flush', 'suspend', 'resume'):
         bodies['provider-owner/replication/' + path] = {'replicationId': 'forged'}
+    bodies['provider-owner/replication/reading'] = {'replicationId': 'forged', 'device': ID, 'payload': '[]'}
     variants = [AUTH, {**AUTH, 'X-Papeer-Host-Lease': lease},
                 {**AUTH, 'X-Papeer-Provider-Operation': operation},
                 {**AUTH, 'X-Papeer-Host-Lease': 'forged', 'X-Papeer-Provider-Operation': operation},
