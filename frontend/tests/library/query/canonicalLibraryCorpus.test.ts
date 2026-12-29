@@ -117,3 +117,59 @@ test('the next library open uses the extracted text with the same hash without o
   assert.equal((await corpus.read([pdf], signal))[0].status, 'complete');
   assert.equal(results[0].status, 'complete'); assert.match(results[0].text, /local words/);
 });
+
+async function twoPapers() {
+  const repository = await setup(), items = [item('pdf'), item('pdf')], hashes: string[] = [];
+  for (const [n, paper] of items.entries()) {
+    const bytes = new Uint8Array([1, n, 7]), sha256 = await resourceHash(bytes);
+    hashes.push(sha256);
+    const resource = await repository.storeResource({ id: id(), sha256, mediaType: 'application/pdf', bytes });
+    await repository.initialize({ kind: 'document', id: paper.id, version: id(), deletedPages: [],
+      pages: [1, 2].map(pdfPage => ({ id: id(), widthPt: 600, heightPt: 800, annotationVersion: id(), backgroundRevision: id(),
+        lifecycleVersion: id(), annotations: [], background: { kind: 'pdf' as const, resourceId: resource.id, sourceRevision: sha256, pdfPage } })) });
+  }
+  const saved = new Map<string, ReadonlyMap<number, string>>();
+  const store = { read: async (sha: string) => saved.get(sha), keys: async () => [...saved.keys()],
+    write: async (sha: string, pages: ReadonlyMap<number, string>) => { saved.set(sha, pages); } };
+  return { repository, hashes, items, store, saved };
+}
+
+test('idle extraction resumes at a page boundary and only indexes new sources', async () => {
+  const { repository, hashes, items, store, saved } = await twoPapers();
+  createCanonicalLibraryCorpus(repository); // The session is created before the panel supplies storage.
+  const first = new AbortController(), calls: number[] = [];
+  const corpus = createCanonicalLibraryCorpus(repository, async (_, pages, signal, idle) => {
+    assert.ok(idle);
+    for (const page of pages) {
+      if (idle.pages.has(page)) continue;
+      calls.push(page); idle.pages.set(page, 'memory');
+      if (calls.length === 1) first.abort();
+      signal.throwIfAborted();
+    }
+    return idle.pages;
+  }, store);
+  const pause = async () => {}, signal = new AbortController().signal;
+  await assert.rejects(corpus.prepare([items[0]], first.signal, pause, true), { name: 'AbortError' });
+  assert.equal(saved.size, 0);
+  await corpus.prepare([items[0]], signal, pause, true);
+  assert.deepEqual(calls, [1, 2]); assert.ok(saved.has(hashes[0]));
+  await corpus.prepare(items, signal, pause, true);
+  await corpus.prepare(items.map(paper => ({ ...paper, title: 'updated' })), signal, pause, true);
+  assert.deepEqual(calls, [1, 2, 1, 2]); assert.equal(saved.size, 2);
+});
+
+test('ready text is reported before an uncached recent PDF, with no partial hits from the background', async () => {
+  const { repository, hashes, items, store, saved } = await twoPapers();
+  const seen: string[] = [];
+  saved.set(hashes[1], new Map([[1, 'ready'], [2, 'ready']]));
+  const corpus = createCanonicalLibraryCorpus(repository, async () => {
+    assert.deepEqual(seen, [items[1].id]);
+    return new Map([[1, 'new'], [2, 'new']]);
+  }, store, () => [items[0].id]);
+  const signal = new AbortController().signal;
+  const revision = await corpus.scan!(items, signal, entry => {
+    assert.equal(entry.status, 'complete'); seen.push(entry.itemId);
+  });
+  assert.deepEqual(seen, [items[1].id, items[0].id]);
+  assert.equal(revision, await corpus.revision!(items, signal));
+});

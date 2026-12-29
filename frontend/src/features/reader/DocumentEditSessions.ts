@@ -15,7 +15,7 @@ function supportsLibrary(repository: RegistryRepository): repository is LibraryR
   return typeof repository.publish === 'function';
 }
 
-export type DocumentSessionsState = { ready: boolean; active: boolean; error: string; unhandledTargets: readonly string[] };
+export type DocumentSessionsState = { ready: boolean; active: boolean; error: string; unhandledTargets: readonly string[]; pdfImports?: number };
 export type ScopeLeaveResult = { status: 'allowed' } | { status: 'refused'; reason: string; targets: string[] };
 
 /** One document authority per repository scope. Views borrow sessions; closing/moving a view never discards one. */
@@ -150,6 +150,23 @@ export class DocumentEditSessions {
     const sources = state.request?.input.kind === 'annotations' ? state.request.input.result.rows.map(row => row.documentId) : [];
     return [...sources, ...(state.destinationId ? [state.destinationId] : []),
       ...(state.creation ? [state.creation.identity.itemId, this.scope.libraryId] : [])];
+  }
+  /** A translation or replacement changes a document without changing the catalog version. */
+  pdfImported() {
+    if (!this.state.active) return;
+    this.update({ pdfImports: (this.state.pdfImports ?? 0) + 1 });
+    const library = this.librarySession;
+    if (library) void library.query.setCatalog(library.getSnapshot().items);
+  }
+  /** Called only by idle work. A stationary pen or a slow save still owns the foreground. */
+  hasPendingInput() {
+    if (this.scopeViewHeld()) return true;
+    for (const session of this.sessions.values()) {
+      const state = session.getSnapshot();
+      if (state.inputActive || state.phase === 'saving') return true;
+    }
+    for (const session of this.markdownSessions.values()) if (!session.canLeave()) return true;
+    return false;
   }
   private heldTargets() {
     return [...new Set([...this.sessions].filter(([, session]) => !session.canNavigate()).map(([id]) => id)

@@ -38,6 +38,7 @@ import { canDropLibraryLinks, canLinkLibraryItems } from '../canonicalLibraryOpe
 import { FileArrivalsStatus } from '../files/FileArrivalsStatus';
 import { itemFiles } from '../files/itemFiles';
 import { useArrivals } from '../files/useFileArrivals';
+import { startIdlePdfPreparation } from '../query/idlePdfPreparation';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
 import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
@@ -72,27 +73,6 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const corpus = useMemo(() => createCanonicalLibraryCorpus(binding.repository, readLibraryPdfText, binding.pdfTextStore,
     () => readRecent(binding.recentItems)), [binding.repository, binding.pdfTextStore, binding.recentItems]);
   useEffect(() => { library.query.setCorpus(corpus); }, [library, corpus]);
-  // Prepare newly added files one at a time after the library has settled. Opening an existing library
-  // never starts a scan of the whole collection. Foreground search takes priority.
-  const known = useRef<Set<string> | null>(null), pendingText = useRef(new Set<string>());
-  useEffect(() => {
-    if (!state.ready || !state.selectedVersion) return;
-    const papers = state.items.filter(item => item.kind === 'pdf');
-    if (known.current) for (const item of papers) if (!known.current.has(item.id)) pendingText.current.add(item.id);
-    known.current = new Set(papers.map(item => item.id));
-    if (display.loading || !pendingText.current.size) return;
-    const controller = new AbortController();
-    const index = async () => {
-      for (const item of papers) {
-        if (controller.signal.aborted || document.hidden) return;
-        if (!pendingText.current.has(item.id)) continue;
-        await corpus.read([item], controller.signal);
-        pendingText.current.delete(item.id);
-      }
-    };
-    const timer = window.setTimeout(() => { void index().catch(() => {}); }, 3000);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [state.ready, state.selectedVersion, state.items, display.loading, corpus]);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
   const awaiting = useArrivals(binding.repository, files => !!files?.online && files.missing.size > 0);
@@ -210,6 +190,16 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const selectedOwner = state.items.find(item => item.id === selectedOwnerId && !item.ownerId && item.kind !== 'attachment');
   const enabled = registry.ready && registry.active;
   const canEdit = enabled && state.ready && !state.busy && !state.pendingId && !state.attachment && state.heads.length === 1;
+  const transferring = useArrivals(binding.repository, files => !!files?.active.size);
+  const allowPreparation = canEdit && !opening && !importProgress && !transferring
+    && !display.loading && !selected.busy && !!binding.pdfTextStore;
+  useEffect(() => {
+    if (!allowPreparation) return;
+    const busy = () => binding.sessions.hasPendingInput() || library.query.getSnapshot().loading
+      || binding.replication.getSnapshot().running || library.getSnapshot().busy;
+    return startIdlePdfPreparation((signal, pause) =>
+      corpus.prepare(library.getSnapshot().items, signal, pause, !finePointer), busy, !finePointer);
+  }, [allowPreparation, corpus, finePointer, library, binding, state.selectedVersion, selected.documentId, replication.received, registry.pdfImports]);
   const selectedCatalog = library.getSelectedSnapshot();
   const formOpen = !!renaming || !!tagDraft || !!folderDraft || !!relationDraft || !!bibliographyDraft;
   const scopeFormHeld = useRef(false); scopeFormHeld.current = formOpen || !!createDraft?.title.trim() || opening;
@@ -824,7 +814,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
           </NativeSelect>
         </label>}
         {display.preferenceError && <p role="alert" className="text-destructive">検索条件を保存または復元できません。条件を確認してください。 <Button type="button" variant="link" size="xs" onClick={() => { void library.query.retryPreference(); }}>検索条件を再試行</Button></p>}
-        {display.loading && <p role="status" className="text-muted-foreground">保存済み本文を検索しています…{display.progress && <span className="ml-1 tabular-nums">{display.progress.done} / {display.progress.total}件・一致 {display.ids.length}件</span>}</p>}
+        {display.loading && <p role="status" className="flex flex-wrap items-center gap-x-2 text-muted-foreground tabular-nums">
+          <span className="font-medium text-foreground">{display.ids.length}件一致</span>
+          <span>本文を検索中…{display.progress && ' ' + display.progress.done + ' / ' + display.progress.total + '件'}</span>
+        </p>}
         {display.flat && !display.loading && <p role="status" className="text-muted-foreground">{display.ids.length}件の資料が一致</p>}
         {display.query.scope === 'metadata' && display.query.text && !display.loading && <p className="text-muted-foreground">
           名前・タグ・書誌情報を検索しています。<Button type="button" variant="link" size="xs" className="h-auto px-0"

@@ -1,4 +1,6 @@
 [
+  { "name": "view-idle-scheduling", "source": "window.cancelIdleCallback(window.requestIdleCallback(work));", "layer": "ui", "reject": false },
+  { "name": "domain-idle-scheduling", "source": "window.requestIdleCallback(work);", "layer": "domain", "reject": true },
   { "name": "view-layout-package", "source": "import { Panel } from 'react-resizable-panels';", "layer": "ui", "reject": false },
   { "name": "domain-layout-package", "source": "import { Panel } from 'react-resizable-panels';", "layer": "domain", "reject": true },
   { "name": "domain-tauri", "source": "import { invoke } from '@tauri-apps/api/core'; invoke('read');", "layer": "domain", "reject": true },

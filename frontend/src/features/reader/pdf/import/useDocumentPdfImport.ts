@@ -22,6 +22,12 @@ export function useDocumentPdfImport({ binding, document, page, active, inputBlo
   return { state, name, available: active() && !!page && current.ready && !!current.document && current.selectedVersion === current.document.version && document.canNavigate(),
     stage(file: File) { if (!page) return Promise.resolve(false); setName(file.name); return session.stage(page, async () => {
       if (!file.size || file.size > 128 * 1024 * 1024) throw new Error('notebook-pdf-size'); return new Uint8Array(await file.arrayBuffer());
-    }); }, retry: session.retry, submit: (mode: 'insert' | 'insert-all' | 'replace', physical: number) => session.submit(mode, physical), cancel: () => session.cancel(), canLeave: session.canLeave };
+    }); }, retry: session.retry,
+    async submit(mode: 'insert' | 'insert-all' | 'replace', physical: number) {
+      const result = await session.submit(mode, physical);
+      if (result.status === 'applied') binding.sessions.pdfImported();
+      return result;
+    },
+    cancel: () => session.cancel(), canLeave: session.canLeave };
 }
 export type DocumentPdfImportController = ReturnType<typeof useDocumentPdfImport>;

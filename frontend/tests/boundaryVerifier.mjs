@@ -63,7 +63,7 @@ const ambientRoots = new Set(['window', 'document', 'navigator', 'globalThis', '
 const forbiddenMembers = new Set([...hostGlobals, 'cookie', 'cookieStore', 'sendBeacon', 'serviceWorker', 'storage', 'clipboard', 'location', '__TAURI_INTERNALS__']);
 const uiRootMembers = {
   window: new Set(['addEventListener', 'removeEventListener', 'dispatchEvent', 'getSelection', 'getComputedStyle', 'matchMedia',
-    'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'innerWidth', 'innerHeight',
+    'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'innerWidth', 'innerHeight',
     'devicePixelRatio', 'visualViewport', 'scrollX', 'scrollY', 'scrollTo', 'document', 'navigator']),
   document: new Set(['addEventListener', 'removeEventListener', 'dispatchEvent', 'createElement', 'createTextNode', 'createRange',
     'createTreeWalker', 'getElementById', 'querySelector', 'querySelectorAll', 'getSelection', 'elementFromPoint', 'elementsFromPoint', 'activeElement',

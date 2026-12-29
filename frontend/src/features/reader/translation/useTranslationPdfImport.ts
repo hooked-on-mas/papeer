@@ -29,6 +29,11 @@ export function useTranslationPdfImport({ binding, document, active, inputBlocke
       return new Uint8Array(await file.arrayBuffer());
     }); },
     setMapping: (index: number, originalPageId: string | null) => session.setMapping(index, originalPageId),
-    submit: () => session.submit(), retry: session.retry, cancel: () => { session.cancel(); }, canLeave: session.canLeave };
+    async submit() {
+      const result = await session.submit();
+      if (result.status === 'applied') binding.sessions.pdfImported();
+      return result;
+    },
+    retry: session.retry, cancel: () => { session.cancel(); }, canLeave: session.canLeave };
 }
 export type TranslationPdfImportController = ReturnType<typeof useTranslationPdfImport>;

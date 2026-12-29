@@ -208,3 +208,30 @@ test('widening keeps titles available while body results come in, and ignores a 
   gate.resolve([]); await scan;
   assert.deepEqual(search.getSnapshot().ids, ['b']);
 });
+
+test('streamed results append while searching and only changed bodies are rematched on refresh', async () => {
+  const reads: string[] = [], gate = deferred<void>();
+  let revision = '1';
+  const query = new LibraryQuerySession({
+    read: async () => [], revision: async () => revision,
+    async scan(_, _signal, report, reuse) {
+      for (const id of ['b', 'a']) {
+        if (reuse?.(id, id === 'a' ? revision : 'same')) continue;
+        reads.push(id);
+        report({ itemId: id, status: 'complete', text: id === 'b' || revision === '1' ? 'term' : 'other' });
+      }
+      await gate.promise; return revision;
+    },
+  });
+  const items = [item('a', 'A'), item('b', 'B')];
+  await query.setCatalog(items);
+  const scanning = query.setQuery({ text: 'term', scope: 'content', sort: 'title' });
+  await new Promise(resolve => setTimeout(resolve, 130));
+  assert.deepEqual(query.getSnapshot().ids, ['b', 'a']);
+  gate.resolve(); await scanning;
+  assert.deepEqual(query.getSnapshot().ids, ['a', 'b']);
+  revision = '2'; await query.setCatalog(items);
+  assert.deepEqual(reads, ['b', 'a', 'a']); assert.deepEqual(query.getSnapshot().ids, ['b']);
+  await query.setQuery({ text: 'other' });
+  assert.deepEqual(query.getSnapshot().ids, ['a']);
+});

@@ -15,13 +15,15 @@ export type LibraryCorpusPlace = { pageId: string; backgroundRevision: string; s
 /** A piece of the entry's text with its origin. Only used to show where a match was; matching uses text. */
 export type LibraryCorpusSegment = { text: string; kind: 'body' | 'annotation' | 'note'; place?: LibraryCorpusPlace };
 export type LibraryCorpusEntry = { itemId: string; text: string; segments?: readonly LibraryCorpusSegment[]; status: 'complete' | 'partial' | 'missing' | 'unsupported' };
+export type ReuseResult = (itemId: string, revision: string) => boolean;
+type Match = { revision: string; metadata: string; found: boolean; snippet?: LibrarySnippet };
 /** Read-only, scoped acquisition. Matching, filtering and ordering never belong to a host adapter. */
 export interface LibraryCorpusPort {
   read(items: readonly LibraryItem[], signal: AbortSignal, report?: (entry: LibraryCorpusEntry) => void): Promise<readonly LibraryCorpusEntry[]>;
   /** Content heads and resource availability; cheap enough for a catalog poll, without PDF extraction. */
   revision?(items: readonly LibraryItem[], signal: AbortSignal): Promise<string>;
   /** Stream results and collect the revision of those same reads in one pass. */
-  scan?(items: readonly LibraryItem[], signal: AbortSignal, report: (entry: LibraryCorpusEntry) => void): Promise<string>;
+  scan?(items: readonly LibraryItem[], signal: AbortSignal, report: (entry: LibraryCorpusEntry) => void, reuse?: ReuseResult): Promise<string>;
 }
 export type LibraryQueryState = {
   query: Readonly<LibraryQuery>; flat: boolean; loading: boolean; progress?: { done: number; total: number };
@@ -56,6 +58,8 @@ export class LibraryQuerySession {
   private generation = 0;
   private abort?: AbortController;
   private corpusRevision?: string;
+  // One query only. Never retain a second copy of the library's full text.
+  private previous?: { key: string; matches: Map<string, Match> };
   private checkAfterScan = false;
   private readonly preferences?: LibraryQueryPreferencePort;
   private readonly expectedScope?: EditScope;
@@ -95,7 +99,7 @@ export class LibraryQuerySession {
     if (canonicalJson(items) === canonicalJson(this.items)) return this.refreshCorpus();
     this.items = structuredClone(items); return this.run();
   }
-  setCorpus(corpus: LibraryCorpusPort) { if (corpus === this.corpus) return; this.corpus = corpus; void this.run(); }
+  setCorpus(corpus: LibraryCorpusPort) { if (corpus === this.corpus) return; this.previous = undefined; this.corpus = corpus; void this.run(); }
   cancel() { this.generation++; this.abort?.abort(); this.update({ loading: false }); }
   setQuery = (change: Partial<LibraryQuery>, typing = false) => {
     if (!this.active()) return Promise.resolve();
@@ -152,16 +156,46 @@ export class LibraryQuerySession {
       return (query.descending ? -order : order) || compare(a.id, b.id);
     });
     if (query.scope !== 'content' || !content) for (const item of items) if (matches(item)) matched.add(item.id);
-    const results = () => ({ ids: Object.freeze(ordered.filter(item => matched.has(item.id)).map(item => item.id)),
-      snippets: Object.freeze({ ...snippets }) });
+    const published = new Set<string>();
+    const results = (finished = false) => {
+      // Preserve row positions while the user can already open a hit. Apply the chosen sort once at completion.
+      const ids = ordered.filter(item => matched.has(item.id)).map(item => item.id);
+      if (!finished) for (const id of ids) published.add(id);
+      return { ids: Object.freeze(finished ? ids : [...published]), snippets: Object.freeze({ ...snippets }) };
+    };
     const byId = new Map<string, LibraryCorpusEntry['status']>();
     const progress = () => ({ done: byId.size, total: items.length });
     this.update({ flat, loading: content, ...results(), progress: content ? progress() : undefined,
       missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '' });
-    if (!content) return;
+    if (!content) { this.previous = undefined; return; }
     if (!alive()) { this.update({ loading: false }); return; }
     const catalog = new Map(items.map(item => [item.id, item]));
-    let error = '', last = 0;
+    const key = JSON.stringify([query.scope, tokens]);
+    const previous = this.previous?.key === key ? this.previous.matches : undefined;
+    const next = new Map<string, Match>(), revisions = new Map<string, string>();
+    const metadata = (item: LibraryItem) => query.scope === 'content' ? '' : metadataText(item);
+    let error = '', last = 0, pending: ReturnType<typeof setTimeout> | undefined;
+    const publish = () => {
+      pending = undefined;
+      if (!alive()) return;
+      last = Date.now(); this.update({ ...results(), progress: progress() });
+    };
+    const changed = () => {
+      if (pending !== undefined) return;
+      const delay = 100 - (Date.now() - last);
+      if (delay <= 0) publish();
+      else pending = setTimeout(publish, delay);
+    };
+    const reuse: ReuseResult = (id, revision) => {
+      if (!alive()) return false;
+      const prior = previous?.get(id), item = catalog.get(id);
+      revisions.set(id, revision);
+      if (!prior || !item || prior.revision !== revision || prior.metadata !== metadata(item)) return false;
+      byId.set(id, 'complete'); next.set(id, prior);
+      if (prior.found) matched.add(id);
+      if (prior.snippet) snippets[id] = prior.snippet;
+      changed(); return true;
+    };
     const report = (entry: LibraryCorpusEntry) => {
       if (!alive() || byId.has(entry.itemId)) return;
       const item = catalog.get(entry.itemId); if (!item) return;
@@ -171,7 +205,11 @@ export class LibraryQuerySession {
         const snippet = findLibrarySnippet(entry.segments, tokens);
         if (snippet) snippets[item.id] = Object.freeze(snippet);
       }
-      if (Date.now() - last >= 100) { last = Date.now(); this.update({ ...results(), progress: progress() }); }
+      const revision = revisions.get(item.id);
+      if (entry.status === 'complete' && revision) next.set(item.id, {
+        revision, metadata: metadata(item), found: matched.has(item.id), snippet: snippets[item.id],
+      });
+      changed();
     };
     try {
       if (typing) {
@@ -179,8 +217,8 @@ export class LibraryQuerySession {
         if (!alive()) return;
       }
       if (this.corpus?.scan) {
-        const revision = await this.corpus.scan(items, controller.signal, report);
-        if (alive()) this.corpusRevision = revision;
+        const revision = await this.corpus.scan(items, controller.signal, report, reuse);
+        if (alive()) { this.corpusRevision = revision; this.previous = { key, matches: next }; }
       } else {
         const revision = this.corpus?.revision ? await this.corpus.revision(items, controller.signal) : undefined;
         if (!alive()) return;
@@ -189,10 +227,11 @@ export class LibraryQuerySession {
         for (const entry of entries) report(entry);
       }
     } catch (cause) { error = String(cause); }
+    finally { clearTimeout(pending); }
     if (!alive()) return;
     const idsWith = (status: LibraryCorpusEntry['status']) => Object.freeze(content ? items.filter(item =>
       (byId.get(item.id) ?? 'missing') === status).map(item => item.id) : []);
-    this.update({ loading: false, progress: undefined, ...results(),
+    this.update({ loading: false, progress: undefined, ...results(true),
       missingIds: idsWith('missing'), partialIds: idsWith('partial'), unsupportedIds: idsWith('unsupported'), error });
     if (alive() && !error && this.checkAfterScan) {
       this.checkAfterScan = false;
