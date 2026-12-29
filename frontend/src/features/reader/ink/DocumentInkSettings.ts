@@ -52,13 +52,17 @@ export class DocumentInkSettings {
   };
   private usedColor(value: string) {
     const hex = value.toLowerCase();
-    this.uses.set(hex, 1 + (this.uses.get(hex) ?? 0));
-    const ranked = this.rankedColors();
-    if (ranked.length > COLOR_HISTORY_LIMIT) {
-      const last = ranked.length - 1;
-      this.uses.delete(ranked[last] === hex ? ranked[last - 1] : ranked[last]);
+    const count = this.uses.get(hex) ?? 0;
+    this.uses.delete(hex);
+    if (this.uses.size >= COLOR_HISTORY_LIMIT) {
+      // Map iteration is oldest first. Evict the oldest of the least used colors.
+      const least = Math.min(...this.uses.values());
+      for (const [color, uses] of this.uses) {
+        if (uses === least) { this.uses.delete(color); break; }
+      }
     }
-    return ranked.slice(0, 3);
+    this.uses.set(hex, count + 1);
+    return this.rankedColors().slice(0, 3);
   }
   getVersion = () => this.state.version;
   private lastOpenedId: string | null = null;
@@ -87,9 +91,10 @@ export class DocumentInkSettings {
       this.update({ persistenceError: null });
     } catch { this.update({ persistenceError: '書き込み設定をこの端末に保存できませんでした。現在の設定はこの画面に保持しています。' }); }
   };
-  change = (values: Partial<InkPreferenceValues>) => {
+  change = (values: Partial<InkPreferenceValues>, phase?: 'preview') => {
     const preferences = validateInkPreferences({ ...pickInkPreferences(this.state), ...values });
     if (!preferences) { this.update({ persistenceError: '書き込み設定が不正なため変更できませんでした。' }); return; }
+    if (phase === 'preview') { this.update(preferences); return; }
     const color = values.color ?? values.highColor;
     this.update(color ? { ...preferences, quickColors: this.usedColor(color) } : preferences); this.retryPersistence();
   };

@@ -22,6 +22,28 @@ test('the three most used colors survive restart in this library without restori
   assert.deepEqual(new DocumentInkSettings(other, createBrowserInkPreferences(other, storage)).getSnapshot().quickColors, []);
 });
 
+test('a preview changes the next stroke immediately but only the confirmed shade is counted', () => {
+  const settings = new DocumentInkSettings(scope);
+  for (const shade of ['#121212', '#343434', '#565656']) settings.change({ color: shade }, 'preview');
+  assert.equal(settings.getSnapshot().color, '#565656');
+  assert.deepEqual(settings.getSnapshot().quickColors, []);
+  settings.change({ color: '#565656' });
+  assert.deepEqual(settings.getSnapshot().quickColors, ['#565656']);
+});
+
+test('a full history still learns two alternating new colors and drops the oldest ties', () => {
+  const values = new Map<string, string>();
+  const port = createBrowserInkPreferences(scope, {
+    getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); },
+  });
+  const settings = new DocumentInkSettings(scope, port);
+  for (let i = 0; i < 24; i++) settings.change({ color: '#' + i.toString(16).padStart(6, '0') });
+  for (let i = 0; i < 10; i++) {
+    settings.change({ color: '#0055ff' }); settings.change({ highColor: '#ff4455' });
+  }
+  assert.deepEqual(new DocumentInkSettings(scope, port).getSnapshot().quickColors, ['#0055ff', '#ff4455', '#000002']);
+});
+
 test('browser preference adapter admits only its fixed full namespace and retains storage read/write failures', () => {
   const values = new Map<string, string>();
   const mutable = { ...scope };

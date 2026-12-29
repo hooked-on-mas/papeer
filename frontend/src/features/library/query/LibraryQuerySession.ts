@@ -56,6 +56,7 @@ export class LibraryQuerySession {
   private generation = 0;
   private abort?: AbortController;
   private corpusRevision?: string;
+  private checkAfterScan = false;
   private readonly preferences?: LibraryQueryPreferencePort;
   private readonly expectedScope?: EditScope;
   private state: LibraryQueryState = Object.freeze({ query: Object.freeze(defaults()), flat: false, loading: false,
@@ -110,7 +111,8 @@ export class LibraryQuerySession {
   private async refreshCorpus() {
     const query = this.state.query;
     if (this.state.preferenceBlocked || !query.text.trim() || query.scope === 'metadata' || !this.active()) return;
-    if (this.state.loading && this.corpus?.scan) return;
+    // A note already scanned may have changed while a later PDF is still loading.
+    if (this.state.loading && this.corpus?.scan) { this.checkAfterScan = true; return; }
     if (!this.abort || this.abort.signal.aborted || this.corpusRevision === undefined && !this.state.loading) { await this.run(); return; }
     if (!this.corpus?.revision) { if (!this.state.loading) await this.run(); return; }
     const generation = this.generation, signal = this.abort?.signal ?? new AbortController().signal;
@@ -127,6 +129,7 @@ export class LibraryQuerySession {
   }
   private async run(typing = false) {
     const generation = ++this.generation; this.abort?.abort();
+    this.checkAfterScan = false;
     if (this.state.preferenceBlocked) {
       this.update({ flat: true, loading: false, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) });
       return;
@@ -191,5 +194,9 @@ export class LibraryQuerySession {
       (byId.get(item.id) ?? 'missing') === status).map(item => item.id) : []);
     this.update({ loading: false, progress: undefined, ...results(),
       missingIds: idsWith('missing'), partialIds: idsWith('partial'), unsupportedIds: idsWith('unsupported'), error });
+    if (alive() && !error && this.checkAfterScan) {
+      this.checkAfterScan = false;
+      await this.refreshCorpus();
+    }
   }
 }

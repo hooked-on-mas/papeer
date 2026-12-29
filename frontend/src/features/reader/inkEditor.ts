@@ -10,7 +10,7 @@ export type InkPreferenceValues = {
 };
 export type InkPreferences = InkPreferenceValues & {
   quickColors?: string[]; returnAfterErase?: boolean; toggleEraseReturn?(): void;
-  change(values: Partial<InkPreferenceValues>): void; persistenceError?: string | null; retryPersistence?(): void };
+  change(values: Partial<InkPreferenceValues>, phase?: 'preview'): void; persistenceError?: string | null; retryPersistence?(): void };
 
 /** Gestures and toolbar commands retain their meaning until the document owner applies them. */
 export type InkOperationPort = {
@@ -48,7 +48,7 @@ export interface InkEditor {
   transformSelected(scale?: number, angle?: number, delta?: Point): void;
   remove(): void; copy(): void; cut(): void; paste(): void; duplicate(): void;
   hasClipboard: boolean;
-  style(values: { color?: string; width?: number }): void;
+  style(values: { color?: string; width?: number }, phase?: 'preview'): void;
   scopeRef: RefObject<HTMLDivElement | null>;
   beforeCommand: RefObject<(() => void) | null>;
   activate(event?: InkActivationEvent): void;

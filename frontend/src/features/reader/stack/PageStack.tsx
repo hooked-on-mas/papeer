@@ -3,13 +3,14 @@ import type { Page } from '../../../runtime/edits/contracts';
 import type { ReadingPlace } from '../navigation/readingPlace';
 import { READER_SCROLL_INTENT } from '../navigation/readerCommands';
 import { pageInView, pagesNear, type StackBox, type StackLayout } from './stackLayout';
-import { usePageHandoff } from './usePageHandoff';
+import { usePageHandoff, type PenSettings } from './usePageHandoff';
 
 /** The pages of the shown document one under another. Null while it is shown a page at a time. */
 export type PageStackPort = {
   /** In reading order. `id` names the page to the reader; `page` is what is shown for it (its translation, say). */
   entries: readonly { id: string; page: Page }[];
   currentId: string;
+  pen: PenSettings | null;
   landing: { id: number; still?: boolean };
   /** Makes a page the one being read, where it stands. Refused while a pointer or an input holds the present one. */
   follow(id: string, place: ReadingPlace, pointer?: { id: number; type: string }): boolean;
@@ -112,7 +113,7 @@ export function PageStack({ stack, layout, border, paneRef, ready, renderPage, c
       for (const name of ['pointerdown', 'wheel', 'keydown', READER_SCROLL_INTENT]) pane.removeEventListener(name, input, true);
     };
   }, [paneRef]);
-  usePageHandoff({ paneRef, ready, writes: stack.writes, currentId: stack.currentId,
+  usePageHandoff({ paneRef, ready, writes: stack.writes, currentId: stack.currentId, pen: stack.pen, border,
     follow: (id, pointer) => {
       const at = placeOf(id), followed = !!at && stack.follow(id, at, pointer);
       // A page that was picked stays, even if another shows more of itself, until the view moves again.
@@ -126,6 +127,6 @@ export function PageStack({ stack, layout, border, paneRef, ready, renderPage, c
       className="absolute" style={{ top: box.top, left: box.left, width: box.width, height: box.height }}>
       {renderPage(stack.entries[near.first + index].page, box, box.id === stack.currentId)}
     </div>)}
-    {active && <div key="reading" className="absolute" style={{ top: active.top, left: active.left }}>{children}</div>}
+    {active && <div key="reading" data-reading-page={active.id} className="absolute" style={{ top: active.top, left: active.left }}>{children}</div>}
   </div>;
 }

@@ -116,7 +116,7 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
   // Turning the page does not wait for the save, so what waits for it is handed over then.
   const { registerFinalizer } = source;
   useLayoutEffect(() => registerFinalizer?.(() => commitWaitingStyle.current()), [registerFinalizer]);
-  const style = (values: { color?: string; width?: number }) => {
+  const style: InkEditor['style'] = (values, phase) => {
     if (!writable) return;
     if (selected.length) {
       // A colour being dragged reports every shade on the way: during a save only the latest is kept, for one edit after it.
@@ -128,8 +128,8 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
       else replaceSelected(selected.map(stroke => ({ ...stroke, ...values })));
       return;
     }
-    if (tool === 'highlighter') preferences.change({ ...(values.color ? { highColor: values.color } : {}), ...(values.width ? { highWidth: values.width } : {}) });
-    else preferences.change(values);
+    if (tool === 'highlighter') preferences.change({ ...(values.color ? { highColor: values.color } : {}), ...(values.width ? { highWidth: values.width } : {}) }, phase);
+    else preferences.change(values, phase);
   };
   const keyDown = (event: KeyboardEvent) => {
     if ((event.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]')) return;

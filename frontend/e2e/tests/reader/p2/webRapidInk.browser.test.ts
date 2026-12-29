@@ -125,6 +125,67 @@ for (const engine of ['chromium', 'webkit'] as const) for (const kind of ['noteb
   });
 }
 
+test('two pen strokes on a loading next page retain their colors and positions after switching to eraser', { timeout: 180_000 }, async t => {
+  const { page } = await ordinaryWeb(t, 'chromium');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures/shared-coordinate-pages.pdf'));
+  await page.locator('[data-rendered="true"] .react-pdf__Page canvas').first().waitFor();
+  const documentId = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(documentId);
+  const { root } = await committed(page, documentId);
+  // Hold only the next page's dimensions. The stack and the actual pen input remain live.
+  const release = await page.evaluateHandle(() => {
+    const send = Worker.prototype.postMessage, held: (() => void)[] = [];
+    Worker.prototype.postMessage = function (message, transfer) {
+      const deliver = () => Reflect.apply(send, this, [message, transfer]);
+      if (message?.action === 'GetPage' && message.data.pageIndex === 1) held.push(deliver);
+      else deliver();
+    };
+    return () => { Worker.prototype.postMessage = send; held.forEach(deliver => deliver()); return held.length; };
+  });
+  await button('縦に続けて表示').click(); await button('書き込みツール').click();
+  const pageTwo = page.locator(`[data-stacked-page="${root.pages[1].id}"]`);
+  await pageTwo.waitFor();
+  const picker = page.getByLabel('書き込みの色', { exact: true }).filter({ visible: true }).first();
+  await picker.evaluate((el: HTMLInputElement) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const shade of ['#111111', '#222222', '#123456']) {
+      set.call(el, shade); el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await button('色: #123456').first().waitFor();
+  assert.equal(await button('色: #111111').count(), 0);
+  const pen = await tip(page, 'chromium');
+  const scroll = (dy: number) => page.locator('[data-pdf-scroller]').first().evaluate((pane, amount) => { pane.scrollTop += amount; }, dy);
+  await scroll((await pageTwo.boundingBox())!.y - 840);
+  const stroke = async (y: number) => {
+    const box = (await pageTwo.boundingBox())!;
+    await pen.move(box.x + 80, box.y + y); await pen.down();
+    await pen.move(box.x + 130, box.y + y); await pen.up();
+  };
+  await stroke(55);
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#page-input')?.value === '2');
+  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+  await picker.fill('#3344bb');
+  await stroke(110);
+  await button('消しゴム').click();
+  await scroll(30);
+  assert.equal(await page.locator('[data-ink-surface]').count(), 0);
+  assert.ok(await release.evaluate(unblock => unblock()) > 0);
+  await page.waitForFunction(() => document.querySelectorAll('[data-ink-id]').length === 2);
+  const drawn = await inks(page);
+  assert.match(drawn[0].drawing, /#123456/); assert.match(drawn[1].drawing, /#3344bb/);
+  const saved = await durable(page, documentId, drawn.map(value => value.id), 2);
+  for (const { batch } of saved.edits) {
+    assert.ok(batch.kind === 'page'); assert.equal(batch.expected.pageId, root.pages[1].id);
+  }
+  const box = (await pageTwo.boundingBox())!;
+  for (const [i, y] of [55, 110].entries()) {
+    const line = (await page.locator(`[data-ink-id="${drawn[i].id}"]`).boundingBox())!;
+    assert.ok(Math.abs(line.y + line.height / 2 - box.y - y) < 3, 'same point on the paper after scrolling');
+  }
+});
+
 test('the save status does not change with every stroke', { timeout: 120_000 }, async t => {
   const { page } = await ordinaryWeb(t, 'chromium');
   await createNotebook(page, 'Steady status');

@@ -712,6 +712,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     });
   };
   const stack: PageStackPort | null = !stackEntries ? null : { entries: stackEntries, currentId: reading.pageId, landing: reading.landing,
+    pen: ink.annotation.mode === 'ink' ? ink.editor : null,
     displayed: accepted => displayedPage(accepted, reading.activeSurface) ?? accepted,
     writes: pointerType => {
       const { mode, tool, fingerDraw } = settings.getSnapshot();

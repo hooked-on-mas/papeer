@@ -111,6 +111,35 @@ test('unchanged poll preserves a slow search and its results while new content h
   assert.deepEqual(query.getSnapshot().ids, []);
 });
 
+test('polls while scanning a PDF recheck an earlier note once and only repeat a changed search', async () => {
+  for (const changed of [true, false]) {
+    const finishPdf = deferred<void>(), items = [item('a', 'note'), item('b', 'paper', { kind: 'pdf' })];
+    let content = 'old', scans = 0, checks = 0;
+    const query = new LibraryQuerySession({
+      read: async () => { throw new Error('use scan'); },
+      revision: async () => { checks++; return content; },
+      scan: async (_, signal, report) => {
+        scans++;
+        const seen = content;
+        report({ itemId: 'a', text: seen, status: 'complete' });
+        await finishPdf.promise;
+        signal.throwIfAborted();
+        report({ itemId: 'b', text: '', status: 'complete' });
+        return seen;
+      },
+    });
+    await query.setCatalog(items);
+    const search = query.setQuery({ scope: 'content', text: 'fresh' });
+    if (changed) content = 'fresh';
+    for (let i = 0; i < 3; i++) await query.setCatalog(items);
+    assert.equal(scans, 1); assert.equal(checks, 0);
+    finishPdf.resolve(); await search;
+    assert.equal(checks, 1); assert.equal(scans, changed ? 2 : 1);
+    assert.deepEqual(query.getSnapshot().ids, changed ? ['a'] : []);
+    assert.equal(query.getSnapshot().loading, false);
+  }
+});
+
 test('same catalog restarts after suspension or failed initial revision instead of retaining an aborted or uninitialized scan', async () => {
   let failRevision = true, active = true, reads = 0;
   const query = new LibraryQuerySession({ revision: async (_, signal) => {

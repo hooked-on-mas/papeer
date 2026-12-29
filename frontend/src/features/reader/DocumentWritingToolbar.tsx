@@ -162,9 +162,21 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
       <span aria-hidden className="size-5 rounded-full bg-[conic-gradient(#ef4444,#eab308,#22c55e,#06b6d4,#6366f1,#ec4899,#ef4444)] p-1">
         <span className="block size-full rounded-full border border-white" style={{ backgroundColor: currentColor }} />
       </span>
-      <input type="color" aria-label="書き込みの色" title="ほかの色" disabled={busy} value={currentColor}
+      <input type="color" aria-label="書き込みの色" title="ほかの色" disabled={busy}
         className="absolute inset-0 size-full cursor-pointer opacity-0"
-        onChange={event => run(() => view.editor.style({ color: event.target.value }))} />
+        value={currentColor}
+        onChange={event => {
+          // WebKit can defer the native change until the first stroke takes focus.
+          if (selected || event.nativeEvent.type === 'input')
+            run(() => view.editor.style({ color: event.target.value }, selected ? undefined : 'preview'));
+        }}
+        ref={input => {
+          // Record only the final shade. A selected stroke keeps its live edits above.
+          if (!input || selected) return;
+          const commit = () => run(() => view.editor.style({ color: input.value }));
+          input.addEventListener('change', commit);
+          return () => input.removeEventListener('change', commit);
+        }} />
     </label>
   </>;
   const widths = (

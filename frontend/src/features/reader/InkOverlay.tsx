@@ -1,5 +1,5 @@
 import { InkDrawing } from "./InkDrawing";
-import { isReleasedPen } from './stack/usePageHandoff';
+import { transferredPen } from './stack/usePageHandoff';
 export { InkDrawing } from "./InkDrawing";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { Trash2 } from "lucide-react";
@@ -21,7 +21,7 @@ type Gesture = {
   stroke?: InkStroke; center: Point; anchor: Point; moved: boolean; commit: (strokes: InkStroke[]) => void;
   pointerType: string; end: Point; target?: InkStroke; hit?: ShapeHit; clickTarget?: InkStroke;
   operations?: InkEditor['operations']; operation?: CanonicalInkOperation; fragmentIdSeed: string;
-  eraser: { radius: number; partial: boolean; highlightOnly: boolean };
+  eraser: { radius: number; partial: boolean; highlightOnly: boolean }; straightHighlighter: boolean;
 };
 
 /** How an ink colour shows over the page, e.g. lightened over a page inverted for the dark theme. */
@@ -275,7 +275,10 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
     setTextDraft(null); editor.setTool("region"); editor.setSelectedIds([item.id]);
   };
   const down = (event: PointerEvent<SVGSVGElement>) => {
-    if (!interactive || active.current || event.pointerType === "touch" && (!gestureReadRef || !preferences.fingerDraw) || (event.button !== 0 && event.button !== 5)) return;
+    const held = transferredPen(event.nativeEvent);
+    const { tool, color, width, preferences: style } = held ?? editor;
+    if (held ? !editor.visible || editor.locked : !interactive) return;
+    if (active.current || event.pointerType === "touch" && (!gestureReadRef || !preferences.fingerDraw) || (event.button !== 0 && event.button !== 5)) return;
     if (event.pointerType === 'touch' && isSamePaneReadingPinchContinuation(editor.scopeRef.current, event.pointerId)) return;
     event.preventDefault(); event.stopPropagation();
     // The layer spans the whole PDF page; focusing it must not scroll the page
@@ -294,7 +297,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
       clearTimeout(waiting.timer); pending.current = null;
       const g = waiting.gesture;
       g.pointerId = event.pointerId; active.current = g;
-      if (!isReleasedPen(event.nativeEvent)) event.currentTarget.setPointerCapture(event.pointerId);
+      if (!held?.released) event.currentTarget.setPointerCapture(event.pointerId);
       move(event); return;
     }
     // A new, separate stroke must include the just-committed shape even before
@@ -346,12 +349,13 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
       }
       if (mode === "draw") setHoverCursorValue(null);
     }
-    if (!isReleasedPen(event.nativeEvent)) event.currentTarget.setPointerCapture(event.pointerId);
+    if (!held?.released) event.currentTarget.setPointerCapture(event.pointerId);
     const stroke = mode === 'draw' ? beginInkDraft(crypto.randomUUID(), tool as DrawingKind, p, color, width) : undefined;
     const gesture: Gesture = { pointerId: event.pointerId, pointerType: event.pointerType, end: p, mode, start: p, path: [p], base, result: base,
       selected: moving ? [moving] : editor.selected, center, anchor, moved: false, commit: editor.change, stroke, target, hit, clickTarget,
       operations: editor.operations, fragmentIdSeed: crypto.randomUUID(),
-      eraser: { radius: eraserRadius / rect.width, partial: preferences.partial, highlightOnly: preferences.highlightOnly } };
+      straightHighlighter: style.straight,
+      eraser: { radius: style.eraserRadius / rect.width, partial: style.partial, highlightOnly: style.highlightOnly } };
     active.current = gesture;
     if (mode === "draw") {
       live.current?.setAttribute("stroke", inkColor(color));
@@ -364,7 +368,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
       if (gesture.operations) {
         gesture.operation = { type: 'erase', path: gesture.path, ...gesture.eraser, fragmentIdSeed: gesture.fragmentIdSeed };
         gesture.result = gesture.operations.preview(gesture.operation) ?? base;
-      } else gesture.result = eraseInk(base, p, eraserRadius / rect.width, ratio, preferences.partial, preferences.highlightOnly);
+      } else gesture.result = eraseInk(base, p, gesture.eraser.radius, ratio, style.partial, style.highlightOnly);
       setPreview(gesture.result);
     }
   };
@@ -375,7 +379,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
     const p = point(event, !["move", "rotate", "resize"].includes(g.mode), rect);
     g.end = p;
     g.moved ||= Math.hypot(p[0] - g.start[0], (p[1] - g.start[1]) * ratio) > 0.003;
-    if (!g.moved && (SHAPE_KINDS.includes(tool) || ["move", "rotate", "resize", "reshape"].includes(g.mode))) return;
+    if (!g.moved && (g.stroke && SHAPE_KINDS.includes(kindOf(g.stroke)) || ["move", "rotate", "resize", "reshape"].includes(g.mode))) return;
     if (g.mode === "select" || g.mode === "capture") {
       g.path.push(p); setPath([...g.path]); return;
     }
@@ -395,7 +399,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
     } else if (g.mode === "draw") {
       const samples = event.nativeEvent.getCoalescedEvents?.() ?? [];
       g.stroke = advanceInkDraft(g.stroke!, g.start, (samples.length ? samples : [event]).map(sample => point(sample, true, rect)), ratio,
-        { straightHighlighter: preferences.straight, shift: event.shiftKey });
+        { straightHighlighter: g.straightHighlighter, shift: event.shiftKey });
       paint(g); return;
     } else if (g.mode === "reshape") {
       let end = p;
