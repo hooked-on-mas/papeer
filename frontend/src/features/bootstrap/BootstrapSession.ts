@@ -359,7 +359,7 @@ export class BootstrapSession {
     replication = await this.driver.openReplication(proof, signal);
    } else if (this.driver.providerOffline?.(proof)) replication = offlineReplication(proof.scope);
    else { replication = new EditReplication(resource.repository, localTransfer, resource.peerId); replication.suspend(); }
-   const binding = { repository: resource.repository, sessions, replication, shelf: new ReadingShelf(resource.repository.scope), readerState: resource.readerState, inkSettings: new DocumentInkSettings(resource.repository.scope, resource.inkPreferences), outputFile: resource.outputFile, workspacePreferences: resource.workspacePreferences, selectionPreferences: resource.selectionPreferences, recentItems: resource.recentItems };
+   const binding = { repository: resource.repository, sessions, replication, pdfTextStore: resource.pdfTextStore, shelf: new ReadingShelf(resource.repository.scope), readerState: resource.readerState, inkSettings: new DocumentInkSettings(resource.repository.scope, resource.inkPreferences), outputFile: resource.outputFile, workspacePreferences: resource.workspacePreferences, selectionPreferences: resource.selectionPreferences, recentItems: resource.recentItems };
    assertLibraryScopeBinding(binding);
    const navigation = new ContentNavigationSession({ repository: resource.repository, documentId: null, isActive: () => { const s = sessions.getSnapshot(); return s.ready && s.active; } });
    await sessions.initialize(); if (!alive()) return false; if (!sessions.getSnapshot().ready) throw new Error('recovery-not-ready');

@@ -1,8 +1,8 @@
-import type { EditScope } from '../../../runtime/edits/ports.ts';
-import type { PdfTextStore } from './canonicalLibraryCorpus.ts';
+import type { EditScope } from '../../runtime/edits/ports.ts';
+import type { PdfTextStore } from '../../features/library/query/canonicalLibraryCorpus.ts';
 
 /** Disposable local index. It contains PDF text only. An unavailable/full database never prevents a search. */
-export function pdfTextStore(scope: EditScope): PdfTextStore {
+export function createBrowserPdfTextStore(scope: EditScope, run: <T>(operation: () => Promise<T>) => Promise<T>): PdfTextStore {
   const key = (sha: string) => JSON.stringify([scope.accountId, scope.libraryId, scope.epoch, sha]);
   let opening: Promise<IDBDatabase> | undefined;
   const open = () => opening ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -16,7 +16,7 @@ export function pdfTextStore(scope: EditScope): PdfTextStore {
       resolve(db);
     };
   });
-  return {
+  const store: PdfTextStore = {
     async read(sha) {
       const db = await open();
       const value = await new Promise<unknown>((resolve, reject) => {
@@ -35,5 +35,9 @@ export function pdfTextStore(scope: EditScope): PdfTextStore {
         tx.objectStore('text').put(pages, key(sha));
       });
     },
+  };
+  return {
+    read: sha => run(() => store.read(sha)),
+    write: (sha, pages) => run(() => store.write(sha, pages)),
   };
 }

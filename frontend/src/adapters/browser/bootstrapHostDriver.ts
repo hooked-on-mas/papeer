@@ -17,6 +17,7 @@ import { LocalHostAuthority } from './localHostAuthority.ts';
 import { listOwnerLibraries } from './ownership/namespaceOwnerLibraries.ts';
 import { BrowserReaderStatePort } from './readerState.ts';
 import { browserOutputFile } from './outputFile.ts';
+import { createBrowserPdfTextStore } from './pdfTextStore.ts';
 import { createBrowserInkPreferences } from './inkPreferences.ts';
 
 export type BrowserScopeDraftPorts = { drafts: MarkdownDraftPort; appends: NoteAppendDraftPort; reader: ReaderStatePort<SavedReaderPreference> };
@@ -191,6 +192,7 @@ export function assembleBrowserBootstrapHostDriver(authority: LocalHostAuthority
       // The acquisition signal ends here; the gate's lifetime is the host generation and the explicit close.
       let flight: Promise<void> | null = null;
       const resources: ScopeResources = {
+        pdfTextStore: createBrowserPdfTextStore(proof.scope, operation => built.gate.run(undefined, operation)),
         repository: built.repository, markdownDrafts: built.markdown, markdownImages: built.images, appendDrafts: built.annotation, readerState: built.preferences, outputFile: browserOutputFile,
         inkPreferences: built.inkPreferences, workspacePreferences: built.workspacePreferences, selectionPreferences: built.selectionPreferences, recentItems: built.recentItems, queryPreferences: built.queryPreferences,
         peerId: authority.admittedPeerId(proof),

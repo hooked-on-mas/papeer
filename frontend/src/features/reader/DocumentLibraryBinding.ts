@@ -20,6 +20,7 @@ export type LibraryScopeBinding = {
   workspacePreferences?: WorkspacePreferencePort;
   selectionPreferences?: WorkspaceSelectionPort;
   recentItems?: RecentItemsPort;
+  pdfTextStore?: import('../library/query/canonicalLibraryCorpus').PdfTextStore;
 };
 
 export type DocumentLibraryBinding = LibraryScopeBinding & { documentId: string; catalogVersion?: string };

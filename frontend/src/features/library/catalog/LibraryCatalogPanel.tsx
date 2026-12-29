@@ -37,7 +37,6 @@ import { canDropLibraryLinks, canLinkLibraryItems } from '../canonicalLibraryOpe
 import { FileArrivalsStatus } from '../files/FileArrivalsStatus';
 import { itemFiles } from '../files/itemFiles';
 import { useArrivals } from '../files/useFileArrivals';
-import { pdfTextStore } from '../query/pdfTextStore';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
 import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
@@ -69,7 +68,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const commands = useWorkspaceCommands();
   const state = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
   const display = useSyncExternalStore(library.query.subscribe, library.query.getSnapshot, library.query.getSnapshot);
-  const corpus = useMemo(() => createCanonicalLibraryCorpus(binding.repository, readLibraryPdfText, pdfTextStore(binding.repository.scope)), [binding.repository]);
+  const corpus = useMemo(() => createCanonicalLibraryCorpus(binding.repository, readLibraryPdfText, binding.pdfTextStore), [binding.repository, binding.pdfTextStore]);
   useEffect(() => { library.query.setCorpus(corpus); }, [library, corpus]);
   // Prepare newly added files one at a time after the library has settled. Opening an existing library
   // never starts a scan of the whole collection. Foreground search takes priority.
