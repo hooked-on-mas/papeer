@@ -881,7 +881,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
           onToggle={actions.toggle}
           onContextMenu={event => openContextMenu(event, 'folder', row.id, actions.startMove)}
           onClick={() => { selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}
-          name={<button type="button" className="w-full truncate py-1.5 text-left font-medium" aria-label={`「${row.label}」を選択`} title={row.label}
+          name={<button type="button" className="w-full truncate py-1 text-left font-medium" aria-label={`「${row.label}」を選択`} title={row.label}
             onClick={event => { event.stopPropagation(); selection?.select({ folderId: row.id }); setSelectedFolderId(row.id); setSelectedOwnerId(null); setFocusedKey(canonicalFolderKey(row.id)); }}>
             {row.label}
           </button>}
@@ -958,22 +958,18 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
             </button>
           }
           detail={[pdfSummary, flatLocation].filter(Boolean).join(' · ') || undefined}
-          tags={snippet || item.tags.length > 0 ? <>
-            {snippet && <button type="button" data-library-snippet="" disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
-              aria-label={snippet.place ? `「${item.title}」の${snippetPlaceLabel(snippet)}の一致箇所を開く` : `「${item.title}」の一致箇所を開く`}
-              className="mt-1 block w-full rounded border-l-2 border-input py-0.5 pl-2 text-left text-xs leading-[1.4] text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-60"
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => { event.stopPropagation(); void open(item.id, snippet.place); }}>
-              <span className="line-clamp-2 break-words">
-                {snippet.place && <span className="mr-1 font-medium tabular-nums text-foreground/70">{snippetPlaceLabel(snippet)}</span>}
-                {snippet.before}<mark className="rounded-sm bg-warning/25 px-0.5 text-foreground">{snippet.hit}</mark>{snippet.after}
-                {snippet.more > 0 && <span className="ml-1 whitespace-nowrap">ほか{snippet.more}件</span>}
-              </span>
-            </button>}
-            {item.tags.length > 0 && <div className="mt-1 flex flex-wrap gap-1">
-              {item.tags.map(tag => <TagChip key={tag} name={tag} tabIndex={-1} onClick={() => { void library.query.setQuery({ tag }); }} />)}
-            </div>}
-          </> : undefined}
+          snippet={snippet && <button type="button" data-library-snippet="" disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
+            aria-label={snippet.place ? `「${item.title}」の${snippetPlaceLabel(snippet)}の一致箇所を開く` : `「${item.title}」の一致箇所を開く`}
+            className="mt-1 block w-full rounded border-l-2 border-input py-0.5 pl-2 text-left text-xs leading-[1.4] text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-60"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); void open(item.id, snippet.place); }}>
+            <span className="line-clamp-2 break-words">
+              {snippet.place && <span className="mr-1 font-medium tabular-nums text-foreground/70">{snippetPlaceLabel(snippet)}</span>}
+              {snippet.before}<mark className="rounded-sm bg-warning/25 px-0.5 text-foreground">{snippet.hit}</mark>{snippet.after}
+              {snippet.more > 0 && <span className="ml-1 whitespace-nowrap">ほか{snippet.more}件</span>}
+            </span>
+          </button>}
+          tags={item.tags.length > 0 && item.tags.map(tag => <TagChip key={tag} name={tag} compact tabIndex={-1} onClick={() => { void library.query.setQuery({ tag }); }} />)}
           trailing={
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`「${item.title}」の操作`}

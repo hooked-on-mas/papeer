@@ -49,6 +49,8 @@ export interface ProviderConnectionBridge {
   subscribe(listener: () => void): () => void;
   /** Restore the retained same-scope runtime when present; otherwise use normal session openLibrary. */
   openInstalled(target: ProviderInstalledLibrary, signal: AbortSignal, beforeActivate?: () => Promise<void>): Promise<boolean>;
+  /** The activation this device had open last, or null. */
+  remembered?(): string | null;
   /** Whether the connection section should open and prepare itself at startup. */
   hasSaved?(): boolean;
   /** False while the page is hidden away and its connection is kept for the return. */

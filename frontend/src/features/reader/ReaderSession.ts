@@ -29,7 +29,8 @@ export type ReaderState = Omit<SavedReaderState, 'version' | 'landing' | 'zoomCh
   activeSurface: ReaderSurface; display: ReaderDisplay; translatedOnly: boolean; surfacePageId: string | null; translationStatus: TranslationStatus;
   filterPending: boolean; filterCandidateCount: number;
   reference: ReaderReferenceState;
-  landing: Omit<ReaderLocation, 'pageId'> & { id: number }; error: string;
+  /** `still`: the view already stands there (see follow), so nothing is to be scrolled. */
+  landing: Omit<ReaderLocation, 'pageId'> & { id: number; still?: boolean }; error: string;
 };
 export type ReaderViewport = { fitWidth: number; fitPageWidth: number; drawnWidth: number };
 const HISTORY_LIMIT = 100, POSITION_LIMIT = 500;
@@ -91,6 +92,7 @@ export class ReaderSession {
   private readonly persistence: ReaderStatePort;
   private readonly canNavigate: () => boolean;
   private readonly canReposition: () => boolean;
+  private readonly canRebind: () => boolean;
   private state: ReaderState;
   private pages: string[] = [];
   private previousOrder: string[] = [];
@@ -108,13 +110,14 @@ export class ReaderSession {
   private dirty = false;
   private protectFailedRead = false;
 
-  constructor({ scope, documentId, persistence, canNavigate, canReposition }: {
-    scope: EditScope; documentId: string; persistence: ReaderStatePort; canNavigate: () => boolean; canReposition?: () => boolean;
+  /** `canNavigate`: the reader may move the view. `canRebind`: the view may take over changed pages (by default the same). */
+  constructor({ scope, documentId, persistence, canNavigate, canReposition, canRebind }: {
+    scope: EditScope; documentId: string; persistence: ReaderStatePort; canNavigate: () => boolean; canReposition?: () => boolean; canRebind?: () => boolean;
   }) {
     if (!sameScope(scope, persistence.scope)) throw new Error('reader-state-scope');
     if (!validId(documentId)) throw new Error('reader-document-id');
     this.scope = Object.freeze({ ...scope }); this.documentId = documentId;
-    this.persistence = persistence; this.canNavigate = canNavigate; this.canReposition = canReposition ?? canNavigate;
+    this.persistence = persistence; this.canNavigate = canNavigate; this.canReposition = canReposition ?? canNavigate; this.canRebind = canRebind ?? canNavigate;
     let saved: SavedReaderState | null = null, error = '';
     try { saved = readSaved(persistence.read(documentId)); }
     catch (cause) { error = String(cause); this.protectFailedRead = true; }
@@ -197,7 +200,7 @@ export class ReaderSession {
     if (!this.backgroundRevisions) return true;
     return target.backgroundRevision ? target.backgroundRevision === this.backgroundRevisions[actualId] : target.place === null;
   }
-  private land(target: ReaderLocation, fields: Partial<ReaderState> = {}, user = true) {
+  private land(target: ReaderLocation, fields: Partial<ReaderState> = {}, user = true, still = false) {
     const activeSurface = target.surface ?? 'original', surfacePageId = this.actualId(target.pageId, activeSurface);
     const viewport = surfacePageId ? this.viewports.get(surfacePageId) : undefined;
     const below = viewport && this.state.zoom.kind === 'scale' && atFloor(this.state.zoom.value, Math.min(4, viewport.fitPageWidth / viewport.fitWidth));
@@ -205,7 +208,7 @@ export class ReaderSession {
       ...(below ? { zoom: { kind: 'fit-page' } as const } : {}),
       activeSurface, surfacePageId, translationStatus: this.translations.get(target.pageId)?.status ?? 'missing',
       landing: { id: this.state.landing.id + 1, toEnd: target.toEnd, place: target.place,
-        ...this.surfaceFields(activeSurface, surfacePageId), ...this.revision(target.backgroundRevision) } }, true, user);
+        ...this.surfaceFields(activeSurface, surfacePageId), ...this.revision(target.backgroundRevision), ...(still ? { still } : {}) } }, true, user);
   }
 
   /** Keep the accepted binding intact while a held gesture/draft prevents navigation. */
@@ -221,15 +224,15 @@ export class ReaderSession {
     const translations = readerTranslationPages(document);
     const candidates = document.pages.filter(page => !!translations.get(page.id)?.page).map(page => page.id);
     const filterMove = !forced && this.state.translatedOnly && candidates.length > 0 && !candidates.includes(this.state.pageId);
-    const deferInitialFilter = !this.model && filterMove && !this.canNavigate();
-    if (filterMove && (this.pendingFilterDocument || !this.canNavigate())) {
+    const deferInitialFilter = !this.model && filterMove && !this.canRebind();
+    if (filterMove && (this.pendingFilterDocument || !this.canRebind())) {
       this.pendingFilterDocument = immutable(structuredClone(document));
       if (!this.state.filterPending || this.state.filterCandidateCount !== candidates.length)
         this.update({ filterPending: true, filterCandidateCount: candidates.length });
       if (!deferInitialFilter) return false;
     }
     const changed = !this.model || readerSurfaceSignature(document) !== readerSurfaceSignature(this.model);
-    if (changed && this.model && !this.canNavigate()) return false;
+    if (changed && this.model && !this.canRebind()) return false;
     if (!deferInitialFilter) this.pendingFilterDocument = null;
     this.model = immutable(structuredClone(document));
     this.translations = readerTranslationPages(this.model);
@@ -256,7 +259,7 @@ export class ReaderSession {
   retryFilteredNavigation = (): ReaderSurfaceResult => {
     const candidate = this.pendingFilterDocument;
     if (!candidate) return { status: 'unchanged' };
-    if (!this.canNavigate()) return { status: 'blocked', reason: 'reader-input-active' };
+    if (!this.canRebind()) return { status: 'blocked', reason: 'reader-input-active' };
     this.pendingFilterDocument = null;
     return this.reconcileDocument(candidate) ? { status: 'applied' } : { status: 'blocked', reason: 'reader-input-active' };
   };
@@ -354,6 +357,17 @@ export class ReaderSession {
     if (!this.admit(target)) return false;
     // Ordinary paging starts a new route, but does not create a history entry.
     return this.navigate(target, false);
+  }
+  /**
+   * The pages stand one under another and the view has come to another one: it becomes the page being read, at the
+   * place it is shown at. Nothing is scrolled, and unlike a jump it is no entry of the history.
+   */
+  follow(pageId: string, at: ReadingPlace): boolean {
+    if (pageId === this.state.pageId || !place(at) || this.pendingFilterDocument || !this.navigationPageIds.includes(pageId)) return false;
+    const target = this.target(pageId, this.state.activeSurface, false, { x: at.x, y: at.y }), actual = this.actualId(pageId, this.state.activeSurface);
+    if (!actual || !this.admit(target)) return false;
+    this.land(target, { positions: this.positionsWith(actual, { x: at.x, y: at.y, ...this.revision(target.backgroundRevision) }), error: '' }, true, true);
+    return true;
   }
   first(): boolean { if (this.pendingFilterDocument) return this.retryFilteredNavigation().status === 'applied';
     const pageId = this.navigationPageIds[0]; return pageId ? this.jump(pageId) : false; }
@@ -479,10 +493,12 @@ export class ReaderSession {
       || !this.matches({ pageId: this.state.pageId, toEnd: false, place: at,
         ...this.surfaceFields(surface, pageId), ...this.revision(backgroundRevision) })) return;
     const old = this.state.positions[pageId]; if (old?.x === at.x && old.y === at.y && old.backgroundRevision === backgroundRevision) return;
-    const positions = { ...this.state.positions, [pageId]: { x: at.x, y: at.y, ...this.revision(backgroundRevision) } };
-    const ids = Object.keys(positions).filter(id => id !== pageId);
+    this.update({ positions: this.positionsWith(pageId, { x: at.x, y: at.y, ...this.revision(backgroundRevision) }) }, true, true);
+  }
+  private positionsWith(pageId: string, at: ReaderPlace): Record<string, ReaderPlace> {
+    const positions = { ...this.state.positions, [pageId]: at }, ids = Object.keys(positions).filter(id => id !== pageId);
     while (Object.keys(positions).length > POSITION_LIMIT) delete positions[ids.shift()!];
-    this.update({ positions }, true, true);
+    return positions;
   }
   /** The caller must additionally enforce scope, raw-contact and append guards synchronously. */
   pinCurrentReference(expected: ReaderReferenceTarget): ReaderSurfaceResult {

@@ -118,3 +118,56 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
     physicalPoints: published.root.pages.map(value => [value.widthPt, value.heightPt]), logicalPage: batch.expected.pageId,
     durableBatch: batch.id, resourceRenderedAfterColdRestart: true }));
 });
+
+for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one under another follow the scrolling and take a stroke where the pen comes down (${engine})`, { timeout: 120_000 }, async t => {
+  const app = await ordinaryWeb(t, engine), page = app.page, title = 'shared-coordinate-pages.pdf';
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures', title));
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  const documentId = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(documentId);
+  const published = await committed(page, documentId), number = page.getByLabel('ページ番号', { exact: true });
+  const showing = (value: string) => page.waitForFunction(expected => document.querySelector<HTMLInputElement>('input[aria-label="ページ番号"]')?.value === expected, value);
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: false }).click();
+  await page.getByRole('button', { name: '書き込みツール', exact: true, pressed: false }).click();
+  const second = page.locator(`[data-stacked-page="${published.root.pages[1].id}"]`), stage = page.locator('[data-page-stack]');
+  await second.locator('canvas').waitFor();
+  // The pages differ in size and rotation, and still stand one under another without overlapping.
+  await page.waitForTimeout(500);
+  const first = (await page.locator(`[data-stacked-page="${published.root.pages[0].id}"]`).boundingBox())!;
+  let box = (await second.boundingBox())!; assert.ok(box.y >= first.y + first.height);
+  // Bring the head of the second page into view: the first is still the one being read.
+  await page.mouse.move(box.x + box.width / 2, 600);
+  await page.mouse.wheel(0, box.y - 850); await page.waitForTimeout(800);
+  assert.equal(await number.inputValue(), '1');
+  box = (await second.boundingBox())!;
+  await page.mouse.move(box.x + 80, box.y + 60); await page.mouse.down();
+  await page.mouse.move(box.x + 220, box.y + 90, { steps: 12 }); await page.mouse.up();
+  await showing('2');
+  assert.ok(Math.abs((await second.boundingBox())!.y - box.y) < 2, 'taking a page over does not move it');
+  await page.waitForFunction(() => document.querySelectorAll('[data-ink-id]').length === 1);
+  const written = await inks(page), saved = await durable(page, documentId, written.map(value => value.id), 1), batch = saved.edits[0].batch;
+  assert.ok(batch.kind === 'page'); assert.equal(batch.expected.pageId, published.root.pages[1].id);
+  for (let turn = 0; turn < 40 && await number.inputValue() !== '5'; turn++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(150); }
+  assert.equal(await number.inputValue(), '5');
+  await stage.waitFor();
+  const reopened = await app.restart(title);
+  await reopened.locator('[data-page-stack]').waitFor();
+  await reopened.getByLabel('ページ番号', { exact: true }).fill('1'); await reopened.getByLabel('ページ番号', { exact: true }).press('Enter');
+  // Seen on the second page from the first.
+  await reopened.locator(`[data-stacked-page="${published.root.pages[1].id}"] [data-ink-id="${written[0].id}"]`).waitFor({ state: 'attached' });
+  // Its words can be selected straight after the page has been put into the stack, and out of it.
+  await reopened.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures/sample.pdf'));
+  await reopened.getByRole('heading', { name: 'Adaptive Control — Sample Paper', exact: true }).waitFor();
+  const mark = reopened.getByRole('button', { name: '選択した文章をハイライト', exact: true });
+  const words = reopened.locator('.react-pdf__Page__textContent span').filter({ hasText: /\S{3}/ }).first();
+  for (const stacked of [true, false]) {
+    if (!stacked) await reopened.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: true }).click();
+    await reopened.locator('[data-page-stack]').waitFor({ state: stacked ? 'attached' : 'detached' });
+    await words.waitFor(); await reopened.waitForTimeout(1000);
+    const line = await words.boundingBox(); assert.ok(line);
+    await reopened.mouse.move(line.x + 1, line.y + line.height / 2); await reopened.mouse.down();
+    await reopened.mouse.move(line.x + line.width - 1, line.y + line.height / 2, { steps: 8 }); await reopened.mouse.up();
+    await mark.waitFor(); await reopened.keyboard.press('Escape');
+    if (await mark.isVisible()) { const page = await reopened.locator('[data-pdf-surface]').boundingBox(); assert.ok(page); await reopened.mouse.click(page.x + page.width - 5, page.y + page.height / 2); }
+    await mark.waitFor({ state: 'detached' });
+  }
+});

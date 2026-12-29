@@ -28,7 +28,7 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
     try { await context?.close(); } finally {
       try { await server.close(); } finally {
         assert.equal(path.dirname(path.resolve(scratch)), path.resolve(tmpdir()));
-        await rm(scratch, { recursive: true, force: true });
+        await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
     }
     assert.deepEqual(errors, [], 'ordinary entry has no unhandled browser errors');

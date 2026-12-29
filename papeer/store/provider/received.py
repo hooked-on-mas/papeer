@@ -17,7 +17,7 @@ COLUMNS = ('owner', 'library', 'scope', 'folder_id', 'file_id', 'kind', 'header'
 PRIMARY = ('owner', 'scope', 'folder_id', 'file_id')
 
 # applied: 0 not yet accepted by the repository, 1 accepted and nothing is owed, 2 accepted by a receive-only
-# pass (the import receipt for the peer is still owed, so a sending pass hands the file over again).
+# pass (it is still to be noted in the repository as imported here, so a sending pass hands the file over again).
 APPLIED_NO, APPLIED_YES, APPLIED_RECEIPT_OWED = 0, 1, 2
 
 CREATE = ('CREATE TABLE IF NOT EXISTS ' + TABLE + ' (owner TEXT NOT NULL, library TEXT NOT NULL, scope TEXT NOT NULL, folder_id TEXT NOT NULL, '

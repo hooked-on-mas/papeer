@@ -2,6 +2,7 @@
 
 The real fixed host, owner and SQLite; only the HTTP boundary is synthetic (see test_provider_data_plane.py).
 """
+import hashlib
 import sqlite3
 import types
 import uuid
@@ -11,6 +12,7 @@ import pytest
 from test_provider_data_plane import context, google_http, _receipt_value, _cache_http  # noqa: F401 - pytest fixtures and helpers
 from papeer.drive import request_group, transport
 from papeer.drive.edit_drive import scope_namespace
+from papeer.drive.read_ahead import AT_ONCE
 from papeer.store.provider.activation import assert_provider_schema, upgrade_provider_metadata
 
 
@@ -75,11 +77,15 @@ def test_a_pass_cut_off_midway_continues_from_the_files_it_saved(context, monkey
         if len(count) == 12: first.cancel()  # while the 12th file is on its way
     trace['after_body'] = cut
     with pytest.raises(ProviderRequestCancelled): first.pull()
-    assert [row[0] for row in _rows(owner)] == ['file-%02d' % index for index in range(11)]  # the 11 it had read are saved
+    kept = len(_rows(owner))  # the files before the cut one are saved, but for those that were read beside it
+    assert 12 - AT_ONCE <= kept <= 11 and [row[0] for row in _rows(owner)] == ['file-%02d' % index for index in range(kept)]
+    read = {name: times for name, times in trace['bodies'].items() if name.startswith('file-')}
+    assert len(read) <= kept + AT_ONCE and set(read.values()) == {1}
     trace['after_body'] = None
     second = host.edit_storage(owner); incoming = second.pull()  # a new process
     assert len(incoming['imports']) == 30 and incoming['more'] is False
-    assert [trace['bodies']['file-%02d' % index] for index in range(30)] == [1] * 11 + [2] + [1] * 18  # only the cut one is read twice
+    # Only what was under way at the cut is read twice.
+    assert [trace['bodies']['file-%02d' % index] for index in range(30)] == [2 if index >= kept and 'file-%02d' % index in read else 1 for index in range(30)]
 
 
 class Latency:
@@ -147,22 +153,61 @@ def _head(public, plan): return public.read(plan['binding']['scope']['libraryId'
 def _writes(http): return [entry for entry in http['requests'] if entry[0] in ('POST', 'PUT')]
 
 
-def test_a_receive_only_pass_sends_nothing_and_a_later_sending_pass_still_owes_the_receipts(context):  # noqa: F811 - pytest fixture
+def test_a_receive_only_pass_sends_nothing_and_a_later_sending_pass_notes_what_it_received(context):  # noqa: F811 - pytest fixture
     host, owner, plan, put, http, public, replication = _setup(context)
     mine = _chain(plan, _head(public, plan), 1)[0]; assert public.commit(mine)['status'] == 'durable'  # waiting to be sent
     theirs = _chain(plan, mine['id'], 3)
     for index, batch in enumerate(theirs): put('their-%d' % index, {'kind': 'edit-record', 'record': {'batch': batch}})
     result = replication.flush(send=False)
     assert (result['read'], result['uploaded'], result['pending'], result['more']) == (3, 0, 1, False) and result['applied'] == 3
-    assert _writes(http) == [] and http['created'] == {}  # no upload, no import receipt
+    assert _writes(http) == [] and http['created'] == {}
     assert all(public.receipt(batch['id'])['durable'] for batch in theirs) and [r['batch']['id'] for r in public.pending_records()] == [mine['id']]
-    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 2, 'their-1': 2, 'their-2': 2}  # accepted, receipts owed
+    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 2, 'their-1': 2, 'their-2': 2}  # accepted, not yet noted as imported
+    assert not any(public.receipt(batch['id'])['importedBy'] for batch in theirs)
     again = replication.flush(send=False)  # nothing is handed over a second time
     assert (again['read'], again['applied'], again['uploaded']) == (0, 0, 0) and _writes(http) == []
-    sent = replication.flush()  # the files that were accepted receive-only are handed over again, for their receipts
-    assert sent['uploaded'] == 4 and sent['pending'] == 0 and len(http['created']) == 4  # 3 import receipts and my record
-    assert all(public.receipt(batch['id'])['importedBy'] for batch in theirs) and public.pending_records() == []
-    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 1, 'their-1': 1, 'their-2': 1}
+    sent = replication.flush()  # the files that were accepted receive-only are handed over again
+    assert sent['uploaded'] == 1 and sent['pending'] == 0 and len(http['created']) == 1  # only my record: Drive hears nothing of what was received
+    assert all(public.receipt(batch['id'])['importedBy'] for batch in [*theirs, mine]) and public.pending_records() == []
+    assert {row[0]: row[2] for row in _rows(owner)} == {'their-0': 1, 'their-1': 1, 'their-2': 1, next(iter(http['created'])): 1}
+
+
+def test_an_own_edit_is_one_file_on_drive_and_is_not_read_back(context, monkeypatch):  # noqa: F811 - pytest fixture
+    _host, owner, plan, put, http, public, replication = _setup(context)
+    mine = _chain(plan, _head(public, plan), 3)
+    assert all(public.commit(batch)['status'] == 'durable' for batch in mine) and replication.flush()['uploaded'] == 3
+    files = list(http['created']); assert len(files) == 3 and [(row[0], row[2], row[3]) for row in _rows(owner)] == [(file_id, 1, 0) for file_id in sorted(files)]
+    def asked_about_them(work):
+        before = len(http['requests']); result = work()
+        return result, [path for _method, path in http['requests'][before:] if any(file_id in path for file_id in files)]
+    result, asked = asked_about_them(replication.flush)
+    assert (result['read'], result['applied'], result['uploaded']) == (0, 0, 0) and asked == [] and len(http['created']) == 3
+    # Drive raises the version some time after an upload and fills in the checksum: that of the text we sent says it all.
+    for file_id in files:
+        held = http['files'][file_id]; held['metadata'].update(version='9007199254740999', sha256Checksum=hashlib.sha256(held['bytes']).hexdigest())
+    result, asked = asked_about_them(replication.flush); assert (result['read'], asked) == (0, [])
+    result, asked = asked_about_them(replication.flush); assert (result['read'], asked) == (0, [])
+    # A newer version without a checksum says nothing, so that file is read, once, and compared.
+    http['files'][files[0]]['metadata'].update(version='9007199254741000'); del http['files'][files[0]]['metadata']['sha256Checksum']
+    result, asked = asked_about_them(replication.flush); assert result['read'] == 1 and asked and all(files[0] in path for path in asked)
+    assert asked_about_them(replication.flush)[1] == []
+
+
+def test_a_file_that_drive_says_is_another_one_is_read_and_refused(context):  # noqa: F811 - pytest fixture
+    _host, _owner, plan, _put, http, public, replication = _setup(context)
+    assert public.commit(_chain(plan, _head(public, plan), 1)[0])['status'] == 'durable' and replication.flush()['uploaded'] == 1
+    held = http['files'][next(iter(http['created']))]; held['bytes'] = held['bytes'].replace(b'"f0"', b'"f1"')
+    held['metadata'].update(version='9007199254740999', sha256Checksum=hashlib.sha256(held['bytes']).hexdigest())
+    with pytest.raises(ValueError, match='immutable-drive-file-changed'): replication.flush()
+
+
+def test_the_receipts_of_earlier_versions_are_left_alone(context):  # noqa: F811 - pytest fixture
+    _host, owner, plan, put, http, public, replication = _setup(context)
+    theirs = _chain(plan, _head(public, plan), 1)[0]; put('their-0', {'kind': 'edit-record', 'record': {'batch': theirs}})
+    for index in range(3):
+        put('receipt-%d' % index, _receipt_value()); http['files']['receipt-%d' % index]['metadata']['properties']['editKind'] = 'import-receipt'
+    before = len(http['requests']); result = replication.flush()
+    assert result['read'] == 1 and not any('receipt-' in path for _method, path in http['requests'][before:]) and [row[0] for row in _rows(owner)] == ['their-0']
 
 
 def test_sync_goes_on_while_a_pass_makes_progress_and_ends_when_it_does_not(context, monkeypatch):  # noqa: F811 - pytest fixture
@@ -176,8 +221,8 @@ def test_sync_goes_on_while_a_pass_makes_progress_and_ends_when_it_does_not(cont
     assert outcome['complete'] and not outcome['timedOut'] and outcome['read'] == 23 and outcome['passes'] == 5  # 7+7+7+2, then nothing new
     assert all(public.receipt(batch['id'])['durable'] for batch in theirs) and _writes(http) == []
     assert public.commit({**mine, 'parents': [public.read(plan['binding']['scope']['libraryId'])['heads'][0]]})['status'] == 'durable'
-    outcome = replication.sync()  # sends my record and the 23 receipts, then reads those 24 new files, then writes their receipts: until quiet
-    assert outcome['complete'] and outcome['pending'] == 0 and outcome['uploaded'] == 23 + 1 + 1 and public.pending_records() == []
+    outcome = replication.sync()  # sends my record; what was received is noted here only
+    assert outcome['complete'] and outcome['pending'] == 0 and outcome['uploaded'] == 1 and public.pending_records() == []
     assert replication.sync()['passes'] == 1 and replication.sync()['complete']
 
 
@@ -205,13 +250,15 @@ def test_a_sync_cut_off_midway_continues_in_a_new_process_and_finishes(context, 
         if len(count) == 25: replication._storage.cancel()
     trace['after_body'] = cut
     with pytest.raises(ProviderRequestCancelled): replication.sync()
-    assert len(_rows(owner)) == 24 and public.receipt(theirs[0]['id']) is None  # read and saved, not yet received by the repository
+    kept = len(_rows(owner)); read = sum(trace['bodies'].get('their-%02d' % index, 0) for index in range(40))
+    assert 25 - AT_ONCE <= kept <= 24 and public.receipt(theirs[0]['id']) is None  # read and saved, not yet received by the repository
     trace['after_body'] = None
     registry = owner._registry; admission, _ = registry.admit_provider(owner._authorization, owner._lease_id, owner, plan['binding']['scope'])
     fresh = ProviderReplicationOwner(registry, owner._authorization, owner._lease_id, admission, host)  # what a restarted sidecar builds
     outcome = fresh.sync()
     assert outcome['complete'] and all(public.receipt(batch['id'])['durable'] for batch in theirs)
-    assert sum(trace['bodies'].get('their-%02d' % index, 0) for index in range(40)) == 41  # only the file that was on its way is read twice
+    twice = sum(trace['bodies'].get('their-%02d' % index, 0) for index in range(40)) - 40
+    assert twice == read - kept <= AT_ONCE  # only the files that were on their way are read twice
 
 
 def test_a_changed_immutable_file_is_still_an_error_after_a_restart(context, monkeypatch):  # noqa: F811 - pytest fixture

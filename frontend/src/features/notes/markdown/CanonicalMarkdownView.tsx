@@ -79,7 +79,7 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
       </Button>}
       <ToolbarSlot className="flex min-w-0 flex-auto flex-wrap items-center gap-1" />
       <div className="ml-auto flex shrink-0 items-center">
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !view.state.canUndo} onClick={view.undo}>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す" disabled={blocked || !(view.state.canUndo || view.state.dirty || view.state.saving)} onClick={view.undo}>
           <Undo2 />
         </Button>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="やり直す" title="やり直す" disabled={blocked || !view.state.canRedo} onClick={view.redo}>

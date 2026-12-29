@@ -277,7 +277,7 @@ class TesseractEngine:
     def __init__(self, directory: Path, dpi: int = OCR_DPI, lock: threading.RLock | None = None):
         self.directory = directory
         self.dpi = dpi
-        # MuPDF must not run in two threads at once (papeer.pdf.pdf_engine.PDF_LOCK).
+        # MuPDF must not run in two threads at once (papeer.pdf.pdf_lock.PDF_LOCK).
         self.lock = lock or threading.RLock()
 
     def languages(self) -> set[str]:

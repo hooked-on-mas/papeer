@@ -26,7 +26,7 @@ test('another account, library or epoch cannot supply the document clipboard', (
   const repository = new DurableEditRepository(scope, new EditMemoryDatabase());
   const sessions = new DocumentEditSessions(repository);
   const unused = () => { throw new Error('no transport call is authorized by this boundary test'); };
-  const transfer: EditTransferPort = { pull: unused, upload: unused, imported: unused, uploadResource: unused, downloadResource: unused };
+  const transfer: EditTransferPort = { pull: unused, upload: unused, uploadResource: unused, downloadResource: unused };
   const replication = new EditReplication(repository, transfer, 'clipboard-peer');
   const readerState = { scope, read: () => null, write: () => {} };
   const binding = { repository, sessions, replication, documentId: fixture.document.id, inkSettings: new DocumentInkSettings(scope), readerState };

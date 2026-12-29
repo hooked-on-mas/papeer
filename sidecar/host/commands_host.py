@@ -202,7 +202,7 @@ def _borrow(authorization: str | None, scope: dict[str, Any], hub, connect) -> t
 
 
 def receive_first(replication: Any) -> None:
-    """One receive-only sync of `replication` (nothing is sent, no receipt is written); CommandError 8 when it
+    """One receive-only sync of `replication` (nothing is sent); CommandError 8 when it
     fails or does not get to the end, so that nothing is built on a list the other devices have changed."""
     try:
         outcome = replication.sync(send=False, timeout=RECEIVE_TIMEOUT)

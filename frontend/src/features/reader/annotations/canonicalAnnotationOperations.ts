@@ -55,6 +55,12 @@ export function beginCanonicalAnnotationDraft(page: Page, baseVersion: string, d
     initial, annotation: structuredClone(initial), deleted: false, dirtyFields: [] };
 }
 
+/** A highlight of selected text needs no form: it is one change to the page, like a stroke. */
+export function canonicalHighlightChange(page: Page, seed: AnnotationHighlightSeed, createIdentity: { id: string; createdAt: string }): AnnotationChange {
+  const { annotation } = beginCanonicalAnnotationDraft(page, '', '', { kind: 'create-highlight', seed: structuredClone(seed) }, createIdentity);
+  return { type: 'create', annotation };
+}
+
 /** Only these fields can change; unknown fields, createdAt, quote and identity are never accepted as form input. */
 export function updateCanonicalAnnotationDraft(draft: DocumentAnnotationDraft, patch: AnnotationDraftPatch): DocumentAnnotationDraft {
   if (Object.keys(patch).some(key => !(fields as readonly string[]).includes(key))) reject('annotation-draft-fields');

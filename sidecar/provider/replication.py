@@ -73,7 +73,7 @@ class ProviderReplicationOwner:
         self.flush()
 
     def flush(self, *, send=True, deadline=None):
-        """One pass: receive, then send. send=False only receives (no upload, no import receipt). `deadline`
+        """One pass: receive, then send. send=False only receives (no upload). `deadline`
         (time.monotonic) ends the pass at the next file once it is over. Returns what the pass did (see
         sync_once), or None when it did not run or was stopped."""
         with self._lock: generation = self._suspend_generation

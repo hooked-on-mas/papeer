@@ -177,7 +177,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       const result = object(value, 'invalid-provider-installed');
       const lease = newLease(result.leaseId), handle = Object.freeze({}) as LibraryHandle;
       handles.set(handle, { id:textProviderId(result.handleId), provider:true });
-      return { lease, handle, requestId:textProviderId(result.requestId) };
+      return { lease, handle, requestId:textProviderId(result.requestId), ...(typeof result.title === 'string' ? { title:result.title } : {}) };
     },
     admission(value, grant) { const proof = proofOf(value); if (proof.lease.id !== grant.leaseId || !proof.provider) throw new Error('provider-admission-invalid'); return proof.admission; },
     revoke(grant) {

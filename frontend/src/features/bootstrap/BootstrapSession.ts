@@ -22,7 +22,7 @@ export type BootstrapState = Readonly<{ phase: 'idle' | 'checking' | 'setup-requ
  /** Drive libraries that open from this device without a login. */
  deviceCopies: readonly Readonly<{ requestId: string; title: string }>[] }>;
 const unavailable = async (): Promise<never> => { throw new Error('remote-unconfigured'); };
-const localTransfer: EditTransferPort = { pull: unavailable, upload: unavailable, uploadResource: unavailable, downloadResource: unavailable, imported: unavailable };
+const localTransfer: EditTransferPort = { pull: unavailable, upload: unavailable, uploadResource: unavailable, downloadResource: unavailable };
 const offlineReplication = (scope: EditScope): ProviderReplication => {
  const state = Object.freeze({ running: false, suspended: true, error: '' });
  const blocked = async (): Promise<never> => { throw new Error('provider-offline'); };
@@ -103,6 +103,7 @@ export class BootstrapSession {
    retained: () => this.runtime ? { kind: this.getRuntimeStorageKind(), requestId: this.providerRequestId, locked: this.state.locked } : null,
    subscribe: listener => this.subscribe(listener),
    openInstalled: (target, signal, beforeActivate) => this.openProviderTarget(target, signal, beforeActivate),
+   remembered: () => this.driver.deviceCopyMemory?.read() ?? null,
    hasSaved: () => !!this.driver.getProvider?.()?.hasSavedConnection?.(), pageAvailable: () => this.pageAvailable,
    prepareDisconnect: () => { const offline = this.offlineConnection?.getSnapshot();
     if (offline?.busy || offline?.pendingGuard) return Promise.resolve(refused('offline-operation-pending'));

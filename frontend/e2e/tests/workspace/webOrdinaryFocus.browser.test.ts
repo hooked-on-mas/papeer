@@ -234,7 +234,11 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const pdfId = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(pdfId);
       const pdfBefore = await committed(page, pdfId);
       await focus(page, true);
-      await page.getByLabel('倍率', { exact: true }).selectOption('0');
+      // In a pane this narrow the zoom list stands in the menu, so that the bar stays one row.
+      await page.getByRole('button', { name: 'リーダーのその他', exact: true }).click();
+      await page.getByRole('menuitem', { name: '倍率', exact: true }).click();
+      await page.getByRole('menuitemradio', { name: 'ページ全体', exact: true }).click();
+      await page.getByRole('menuitemradio', { name: 'ページ全体', exact: true }).waitFor({ state: 'detached' });
       assert.equal(await pdfRoot.evaluate(element => element.isConnected && document.querySelector('[data-reader-root]') === element), true);
       assert.equal(await page.locator('[data-reader-root]').count(), 1);
       await focus(page, false);

@@ -158,7 +158,7 @@ class ProviderCreateService:
                 raise ValueError('provider-plan-not-accepted')
             handle = selected._registry.provider_handle(authorization, lease, selected, plan['intent']['scope'])
             with self._lock: self._open_tokens.add(token)
-            return {'leaseId': lease, 'handleId': handle, 'requestId': request_id}
+            return {'leaseId': lease, 'handleId': handle, 'requestId': request_id, 'title': plan['title']}
         except Exception:
             self._operations.revoke(token)
             raise

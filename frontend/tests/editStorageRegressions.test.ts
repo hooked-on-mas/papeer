@@ -107,7 +107,6 @@ test('import verifies existing matching metadata bytes before marking a dataset 
   await assert.rejects(importPublishedDataset(repository, {
     pull: async () => ({ edits: [], imports: [], resources: [], manifests: [fixture.datasetManifest], checkpoints: [fixture.checkpoint] }),
     downloadResource: async () => assert.fail('existing corrupt bytes must be detected'),
-    imported: async () => assert.fail('no acknowledgement before complete verification'),
   }, fixture.datasetManifest.id, crypto.randomUUID()), /resource-hash/);
   assert.deepEqual(await repository.installedDatasets(), []);
 });

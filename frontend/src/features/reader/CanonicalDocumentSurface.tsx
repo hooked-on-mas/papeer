@@ -10,6 +10,7 @@ import { useCanonicalAnnotationReadiness } from './annotations/useCanonicalAnnot
 import { useCanonicalPdfTextSelection } from './pdf/useCanonicalPdfTextSelection';
 import { PdfSelectionMenu } from './pdf/PdfSelectionMenu';
 import { hasPdfPointerContact } from './input/usePdfPointerInput';
+import { PdfSearchHitMarks, StackedPageAnnotations } from './stack/StackedPageAnnotations';
 import { canonicalJson } from '../../runtime/edits/editModel';
 
 /** Shared by both canonical hosts; the Frame is the only host presentation. */
@@ -58,24 +59,25 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
       retryAsset={view.retryAsset} zoom={view.zoom} paneRef={view.paneRef} scopeRef={view.editor.scopeRef}
       pointer={{ zoom: { get: () => view.zoom, set: view.changeZoom }, allowTouch: view.allowTouch,
         inkGesture: view.inkGesture, lifetimeKey: view.pointerLifetimeKey,
-        onPageSwipe: view.editor.tool === 'select' ? view.swipe : undefined, activate: view.editor.activate }}
+        onPageSwipe: !view.stack && view.editor.tool === 'select' ? view.swipe : undefined, activate: view.editor.activate }}
       textSelection={sameSurface && view.pdfSelection.managedTextSelection ? selection.pointerPort : undefined}
       textSelectionOverlay={sameSurface && view.pdfSelection.managedTextSelection ? selection.overlay : undefined}
       links={page && sameSurface ? { enabled: view.editor.tool === 'select' && view.annotation.mode === 'ink',
         admit: () => current.current.pdfLinks.admit(page), navigate: (physicalPage, y) => current.current.pdfLinks.navigate(page, physicalPage, y) } : undefined}
       onMetrics={view.reportViewport} onPdfTextSurface={receiveTextBinding} onDocumentObserved={onDocumentObserved}
-      renderOverlay={({ ratio, rasterReady }) => <CanonicalPdfAnnotations view={view} ratio={ratio} ready={rasterReady} />} />
+      stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
+        hit={view.pdfSearchHit?.pageId === other.id ? view.pdfSearchHit : null} />}
+      renderOverlay={({ ratio, rasterReady, writable }) => <CanonicalPdfAnnotations view={view} ratio={ratio} drawn={rasterReady} ready={writable} />} />
   </div>;
 }
 
-function CanonicalPdfAnnotations({ view, ratio, ready }: { view: DocumentLibraryView; ratio: number; ready: boolean }) {
+function CanonicalPdfAnnotations({ view, ratio, drawn, ready }: { view: DocumentLibraryView; ratio: number; drawn: boolean; ready: boolean }) {
   const page = view.page;
-  useCanonicalAnnotationReadiness({ page, ready, available: view.annotation.available,
+  useCanonicalAnnotationReadiness({ page, ready: drawn, available: view.annotation.available,
     generation: view.annotationRenderGeneration, report: view.reportAnnotationReady });
   if (!page) return null;
   return <>
-    {view.pdfSearchHit?.pageId === page.id && view.pdfSearchHit.backgroundRevision === page.backgroundRevision && view.pdfSearchHit.rects?.map((rect, index) =>
-      <div key={index} data-pdf-search-hit="" className="pointer-events-none absolute bg-yellow-400/40" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }} />)}
+    <PdfSearchHitMarks page={page} hit={view.pdfSearchHit} />
     {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
     {ready && view.editable && <InkOverlay key={page.id} editor={view.editor} aspectRatio={ratio} onCapture={view.capture} gestureReadRef={view.inkGestureRef} />}
     {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} reading={view.editor.tool === 'select'} />}

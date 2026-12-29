@@ -19,7 +19,7 @@ export function createProviderReplication(authority: LocalHostAuthority, lease: 
   // One look at the library file (its identity, its folder, our right to write) takes about eight requests. Around every
   // single file that is most of the traffic and nearly all of the time, so within a pass the last answer stands for a while.
   // What is known on this device (the login, the lease, an invalidation, a stop) is still checked at every step.
-  let steady: { assertCurrent(): void; asked: number } | undefined, lastAsked = -Infinity;
+  let steady: { assertCurrent(): void; asked: number; asking?: Promise<void> } | undefined, lastAsked = -Infinity;
   const ask = async (pass = steady) => {
     const asked = Date.now(); await authority.refreshProvider(proof, io.signal());
     lastAsked = asked; if (pass) pass.asked = asked;
@@ -31,17 +31,17 @@ export function createProviderReplication(authority: LocalHostAuthority, lease: 
       pass.assertCurrent();
       const age = Date.now() - pass.asked; // Counted from the question. A clock set back asks again.
       if (age >= 0 && age < VERIFY_INTERVAL) return;
+      // Several files are under way at once: one question does for all of them.
+      await (pass.asking ??= ask(pass).finally(() => { pass.asking = undefined; })); return;
     }
     await ask(pass);
   };
   const remote = async <T>(action: () => Promise<T>): Promise<T> => { await fresh(); const value = await action(); await fresh(); return value; };
   const guarded: EditTransferPort = {
     // Listing and reading can take long, and all that a pass stores and sends follows from it: always asked once after it.
-    pull: async options => { await fresh(); const value = await transfer.pull(options); await ask();
-      const { laterImports } = value; return laterImports ? { ...value, laterImports: () => remote(laterImports) } : value; },
+    pull: async options => { await fresh(); const value = await transfer.pull(options); await ask(); return value; },
     upload: record => remote(() => transfer.upload(record)),
     uploadResource: resource => remote(() => transfer.uploadResource(resource)), downloadResource: metadata => remote(() => transfer.downloadResource(metadata)),
-    imported: (batchId, peerId) => remote(() => transfer.imported(batchId, peerId)),
     ...(transfer.holdsResource ? { holdsResource: (id: string) => transfer.holdsResource!(id) } : {}),
     ...(transfer.acknowledgePull ? { acknowledgePull: (batches: string[], receipts: string[], resources: string[]) => transfer.acknowledgePull!(batches, receipts, resources) } : {}),
   };

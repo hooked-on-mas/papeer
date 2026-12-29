@@ -18,7 +18,7 @@ from papeer.infra.fileio import atomic_write_bytes, atomic_write_json
 from papeer.infra.paths import PaperFiles
 from papeer.infra.shared_json import read_shared_json, remember
 from papeer.layout.math_layout import LAYOUT_VERSION
-from papeer.pdf.pdf_engine import PDF_LOCK, extract_pdf
+from papeer.pdf.pdf_lock import PDF_LOCK
 from papeer.translation.translation_preview import read_preview, translated_page_numbers
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -93,6 +93,8 @@ class CachedPaper:
             document = read_shared_json(path)
             if document.get("layout_version") == LAYOUT_VERSION:
                 return document
+        # Here, not above: the engine is slow to load, and the app starts without needing it.
+        from papeer.pdf.pdf_engine import extract_pdf
         document = extract_pdf(self.files.original_pdf)
         document["title"] = document.get("extracted_title") or "document"
         document["layout_version"] = LAYOUT_VERSION

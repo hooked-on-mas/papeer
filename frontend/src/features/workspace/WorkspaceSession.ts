@@ -1,7 +1,9 @@
 import type { EditScope } from '../../runtime/edits/ports.ts';
 import { UI_SCALES } from '../../lib/uiScale.ts';
 
-export type WorkspacePreference = { version: 1; theme: 'system' | 'light' | 'dark'; uiScale: number; catalogOpen: boolean; editorWidth: number; catalogHeight: number; sidebarWidth: number };
+export type WorkspacePreference = { version: 1; theme: 'system' | 'light' | 'dark'; uiScale: number; catalogOpen: boolean; editorWidth: number; catalogHeight: number; sidebarWidth: number;
+  /** A document's pages one under another rather than one at a time. Absent while off. */
+  continuousPages?: true };
 export const EDITOR_WIDTHS = [30, 40, 50, 60, 70] as const;
 export const CATALOG_HEIGHTS = [25, 35, 45, 55, 65] as const;
 export const SIDEBAR_WIDTHS = [240, 280, 320, 380] as const;
@@ -18,15 +20,16 @@ export function workspacePreference(raw: unknown): WorkspacePreference {
   if (raw === null || raw === undefined) return { ...defaults };
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('workspace-preference-invalid');
   const value = raw as Record<string, unknown>;
-  const allowed = ['version', 'theme', 'uiScale', 'catalogOpen', 'editorWidth', 'catalogHeight', 'sidebarWidth'];
+  const allowed = ['version', 'theme', 'uiScale', 'catalogOpen', 'editorWidth', 'catalogHeight', 'sidebarWidth', 'continuousPages'];
   if (Object.keys(value).some(key => !allowed.includes(key)) || value.version !== 1 || typeof value.theme !== 'string' || !['system', 'light', 'dark'].includes(value.theme)
     || !UI_SCALES.some(choice => choice.value === value.uiScale) || typeof value.catalogOpen !== 'boolean'
     || value.editorWidth !== undefined && !EDITOR_WIDTHS.some(choice => choice === value.editorWidth)
     || value.catalogHeight !== undefined && !CATALOG_HEIGHTS.some(choice => choice === value.catalogHeight)
-    || value.sidebarWidth !== undefined && !validSidebarWidth(value.sidebarWidth)) throw new Error('workspace-preference-invalid');
+    || value.sidebarWidth !== undefined && !validSidebarWidth(value.sidebarWidth)
+    || value.continuousPages !== undefined && value.continuousPages !== true) throw new Error('workspace-preference-invalid');
   return { version: 1, theme: value.theme as WorkspacePreference['theme'], uiScale: value.uiScale as number, catalogOpen: value.catalogOpen,
     editorWidth: value.editorWidth as number ?? defaults.editorWidth, catalogHeight: value.catalogHeight as number ?? defaults.catalogHeight,
-    sidebarWidth: value.sidebarWidth as number ?? defaults.sidebarWidth };
+    sidebarWidth: value.sidebarWidth as number ?? defaults.sidebarWidth, ...(value.continuousPages ? { continuousPages: true } : {}) };
 }
 
 /** Disposable local display preferences. No content writer, journal, credentials or host storage. */

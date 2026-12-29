@@ -702,11 +702,48 @@ test('a change to the pages is not written on until it is saved, and none starts
   const { session, next, draw, token, pageId } = await heldSaves();
   const a = draw(), first = await next(), move = [{ type: 'move' as const, expected: pageExpectation(session.getSnapshot().document!.pages[0]), index: 1 }];
   assert.deepEqual(await session.editDocument(move), { status: 'refused', reason: 'pending-save' });
-  assert.equal(session.beginAnnotationDraft(pageId, token, { kind: 'create-sticky', anchor: { x: 10, y: 10 } }), null);
   first.settle(); await a.saved;
   const moving = session.editDocument([{ ...move[0], expected: pageExpectation(session.getSnapshot().document!.pages[0]) }]);
   const second = await next(); assert.equal(session.canEditPage(pageId, token), false);
+  assert.equal(session.beginAnnotationDraft(pageId, token, { kind: 'create-sticky', anchor: { x: 10, y: 10 } }), null);
   second.settle(); assert.equal((await moving).status, 'applied'); assert.equal(session.canEditPage(pageId, token), true);
+});
+
+test('the view may move while strokes are being saved or could not be, but not during input', async () => {
+  const { session, next, draw, token, pageId } = await heldSaves();
+  assert.equal(session.setInput(pageId, token, 'drawing'), true); assert.equal(session.canMoveView(), false);
+  session.setInput(pageId, token, 'idle');
+  const a = draw(), first = await next();
+  assert.equal(session.canMoveView(), true); assert.equal(session.canNavigate(), false);
+  first.settle({ status: 'aborted', reason: 'disk' }); await a.saved;
+  assert.equal(session.canMoveView(), true); assert.equal(session.canNavigate(), false);
+  const retry = session.retry(); (await next()).settle(); await retry; assert.equal(session.canNavigate(), true);
+});
+
+test('a stroke on the next page follows the one still being saved on the page before', async () => {
+  const { repository, session, sent, next, draw, token, pageId } = await heldSaves();
+  const a = draw(), first = await next(), other = session.getSnapshot().document!.pages[1].id, second = Symbol('next page');
+  session.releasePage(pageId, token); assert.equal(session.claimPage(other, second), true);
+  assert.equal(session.setInput(other, second, 'drawing'), true);
+  const change = stroke(), saved = session.commitPageInput(other, second, [change], session.getSnapshot().document!.version);
+  first.settle(); (await next()).settle(); assert.equal((await a.saved).status, 'applied'); assert.equal((await saved).status, 'applied');
+  assert.deepEqual(session.getSnapshot().document!.pages.slice(0, 2).map(page => page.annotations.map(value => value.id)), [[a.id], [change.annotation.id]]);
+  assert.deepEqual((await repository.read(fixture.document.id)).heads, [sent[1]]);
+});
+
+test('a note begun while a stroke is being saved is saved after it, and stays open if that save fails', async () => {
+  const { repository, session, sent, next, draw, shown, token, pageId } = await heldSaves();
+  const a = draw(), first = await next(), id = session.beginAnnotationDraft(pageId, token, { kind: 'create-sticky', anchor: { x: 10, y: 10 } })!;
+  assert.ok(id); assert.equal(session.canRepositionAnnotationDraft(pageId, token, id), true); assert.equal(session.canMoveView(), false);
+  assert.equal(session.updateAnnotationDraft(pageId, token, id, { text: 'note' }), true);
+  const refused = session.commitAnnotationDraft(pageId, token, id); first.settle({ status: 'aborted', reason: 'disk' }); await a.saved;
+  assert.deepEqual(await refused, { status: 'refused', reason: 'pending-save' });
+  assert.equal(session.getSnapshot().surfaces[pageId].annotationDraft?.annotation.text, 'note');
+  const retry = session.retry(), commit = session.commitAnnotationDraft(pageId, token, id);
+  (await next()).settle(); await retry; assert.equal(session.getSnapshot().phase, 'idle');
+  (await next()).settle(); assert.equal((await commit).status, 'applied');
+  assert.equal(session.getSnapshot().surfaces[pageId].annotationDraft, null); assert.equal(shown().length, 2);
+  assert.deepEqual((await repository.read(fixture.document.id)).heads, [sent[2]]);
 });
 
 test('strokes written while another device branches off stay together on this side of the conflict', async () => {

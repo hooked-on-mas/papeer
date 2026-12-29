@@ -82,6 +82,18 @@ class GoogleDriveProviderHost:
             if previous is None:
                 with self._io_groups_lock: self._io_groups.discard(group)
 
+    @contextmanager
+    def joined_io_scope(self, group):
+        """A helper thread of a pass takes part in the group of the pass, which is registered and ended by the
+        pass's own thread: that one outlives its helpers, so nothing is registered or dropped here."""
+        with self._io_groups_lock: registered = group in self._io_groups
+        if not registered or self._request_group() is not None: raise ValueError('provider-io-group-changed')
+        group.check(); self._io_local.group = group
+        try:
+            yield
+            group.check()
+        finally: self._io_local.group = None
+
     def _receiver(self):
         with self._lock:
             transport = self._transport

@@ -8,6 +8,7 @@ import { beginTouchPinch, moveTouchPinch, type TouchPinch, type TouchPoint } fro
 import { createTouchSwipe } from "./touchSwipe";
 import { referenceTouchAdmission } from '../reference/referenceRestoreDecision';
 import { horizontalEdges } from "../navigation/pageTurn";
+import { createGlideMeter, glideDistance, glideEnded } from "../stack/touchGlide";
 import { PDF_TEXT_HOLD_MS, decidePdfTextPending, movePdfTextPending,
   pdfContactTerminalEffect, settlePdfPointerContact, drainPdfPointerContacts, withSynchronousTerminalContinuation, isSoleTerminalSwipeContact,
   beginPdfLongPressMotion, observePdfLongPressMotion, movePdfTextPointerSelection, pdfHandleMovePoint, observePdfHandleMotion,
@@ -39,6 +40,10 @@ export const hasPdfPointerContact = (element: HTMLElement | null) => !!element
  * Toolbar/copy/quote/highlight admission must continue to require ALL contacts zero. */
 export const hasOtherPdfPointerContact = (element: HTMLElement | null, pointerId: number) => !!element
   && [...contactPanes.get(scopeOf(element))?.values() ?? []].some(contacts => [...contacts.keys()].some(id => id !== pointerId));
+/** A press may take another page over: nothing else is held, or only the hand that rests beside the pen. */
+export const mayTakeOverPage = (element: HTMLElement | null, pointer: { id: number; type: string }): boolean => !!element
+  && [...contactPanes.get(scopeOf(element))?.values() ?? []].every(contacts => [...contacts].every(([id, contact]) => id === pointer.id
+    || pointer.type === 'pen' && contact.pointerType === 'touch' && !contact.ownsInk()));
 /** Readonly guard for the existing activation/annotation/Ink admission gates. */
 export const isPdfPointerDraining = (element: HTMLElement | null) => {
   const panes = element && contactPanes.get(scopeOf(element));
@@ -64,7 +69,9 @@ function recordContact(pane: HTMLDivElement, contacts: ReadonlyMap<number, Conta
   }
 }
 
-export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, pageWidth, drawnWidth, fitWidth, fitPageWidth, onPageSwipe, zoom, allowTouch, allowContinuation, textSelection, inkGesture, lifetimeKey, inputBundle }: {
+export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, pageWidth, drawnWidth, fitWidth, fitPageWidth, onPageSwipe, zoom, allowTouch, allowContinuation, textSelection, inkGesture, lifetimeKey, inputBundle, glide = false }: {
+  /** The page moves on after a finger that threw it has lifted. */
+  glide?: boolean;
   inputBundle: CanonicalManagedInputBundle;
   pageKey: string; enabled: boolean;
   paneRef: RefObject<HTMLDivElement | null>; surfaceRef: RefObject<HTMLDivElement | null>;
@@ -94,6 +101,29 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
   const suppressClick = useRef(false);
   const lastMousePress = useRef<PdfPress | null>(null);
   const swipe = useRef(createTouchSwipe());
+  const meter = useRef(createGlideMeter()), gliding = useRef<number | null>(null);
+  const stopGlide = () => {
+    const active = gliding.current !== null;
+    if (gliding.current !== null) cancelAnimationFrame(gliding.current);
+    gliding.current = null; return active;
+  };
+  /** Outlives a change of page, which a long throw goes through several times; the next press or the wheel ends it. */
+  const startGlide = (pane: HTMLDivElement, speed: { x: number; y: number }) => {
+    stopGlide();
+    const from = { top: pane.scrollTop, left: pane.scrollLeft, time: performance.now() };
+    let at = { top: from.top, left: from.left };
+    const step = () => {
+      gliding.current = null;
+      // Something else has scrolled the pane, such as going to a page.
+      if (!pane.isConnected || Math.abs(pane.scrollTop - at.top) > 2 || Math.abs(pane.scrollLeft - at.left) > 2) return;
+      const elapsed = performance.now() - from.time;
+      pane.scrollTo(from.left - glideDistance(speed.x, elapsed), from.top - glideDistance(speed.y, elapsed));
+      const next = { top: pane.scrollTop, left: pane.scrollLeft };
+      if (glideEnded(speed, elapsed) || elapsed > 50 && next.top === at.top && next.left === at.left) return;
+      at = next; gliding.current = requestAnimationFrame(step);
+    };
+    gliding.current = requestAnimationFrame(step);
+  };
 
   const clearAnchor = () => { anchor.current = null; pendingRedraw.current = null; };
 
@@ -156,6 +186,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
       scope, targetScope: reader, containsTarget: pane.contains(target), scopeContainsTarget: scope.contains(target), physicalPane,
       ownHandle: hit === 'anchor' || hit === 'focus' });
   };
+  const stoppedGlide = useRef(false);
   const register = (event: { pointerId: number; pointerType: string; clientX: number; clientY: number; target: EventTarget | null }) => {
     const pane = paneRef.current;
     if (!pane || !ownsTarget(pane, event.target)) return null;
@@ -173,6 +204,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
       cancelReadingCandidates: () => { if (latest.current.lifetimeKey === registeredLifetime) cancelReadingCandidates(); } };
     contacts.current.set(event.pointerId, contact);
     recordContact(pane, contacts.current);
+    stoppedGlide.current = stopGlide();
     const panes = contactPanes.get(scope)!;
     const disposition = pdfPointerDownDisposition(panes, pane, event.pointerId);
     if (disposition === 'palm') contact.phase = 'palm';
@@ -205,6 +237,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
     const dx = contact.x - contact.lastX, dy = contact.y - contact.lastY;
     if (dx || dy) {
       clearAnchor(); capture(id); pane.scrollBy(-dx, -dy); suppressClick.current = true;
+      meter.current.add({ x: contact.x, y: contact.y, time: performance.now() });
       contact.lastX = contact.x; contact.lastY = contact.y;
     }
   };
@@ -298,7 +331,8 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
       pinch.current = beginTouchPinch(fingers[0][1], fingers[1][1], page.getBoundingClientRect(), pageWidth / fitWidth, fitPageWidth / fitWidth);
       suppressClick.current = true; claim(pane, true); e.preventDefault(); return;
     }
-    suppressClick.current = false; clearAnchor();
+    // A touch that stops a moving page is not a tap on what happens to be under it.
+    suppressClick.current = stoppedGlide.current; clearAnchor(); meter.current.reset();
     contact.phase = 'pan-pending';
     swipe.current.start(contact.x, contact.y, horizontalEdges(pane));
     const hit = port?.available() ? port.hit(e.target) : null;
@@ -352,6 +386,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
     if (!isPdfPointerPhysicalTerminal(event.type)) return;
     const registered = contacts.current.get(event.pointerId); if (!registered) return;
     const pane = registered.pane;
+    let throwing: { x: number; y: number } | null = null;
     const ended = settlePdfPointerContact(contacts.current, event.pointerId, contact => {
     if (paneRef.current !== pane || contact.scope !== scopeOf(pane) || contact.lifetimeKey !== latest.current.lifetimeKey) {
       stopTimer(contact); releasePdfPointerCapture(contact, event.pointerId); return;
@@ -360,6 +395,8 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
     const wasAdmittedInk = isAdmittedPdfInkContact(contact);
     if (event.type === 'pointerup' && contact.phase === 'text-pending') resolvePending(event.pointerId, contact);
     const wasPinching = contact.phase === 'pinch' && pinch.current !== null;
+    throwing = glide && contact.phase === 'pan' && event.type === 'pointerup' && !draining.current && contacts.current.size === 1
+      ? meter.current.release(performance.now()) : null;
     const effect = pdfContactTerminalEffect(contact.phase, event.type);
     if (wasPinching && event.type === 'pointerup') applyPinch();
     const turn = contact.pointerType === 'touch' && effect.maySwipe && !draining.current
@@ -408,9 +445,11 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
     }
     });
     if (!ended) return;
+    if (throwing) startGlide(pane, throwing);
     if (!contacts.current.size) { draining.current = false; recordContact(pane, contacts.current); claim(pane, false); }
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => finish(event);
+  useEffect(() => () => { stopGlide(); }, []);
   const callbacks = useRef({ register, rawMove, finish }); callbacks.current = { register, rawMove, finish };
 
   useEffect(() => {
@@ -477,7 +516,7 @@ export function usePdfPointerInput({ pageKey, enabled, paneRef, surfaceRef, page
         else { drain(); cancelReadingCandidates(); }
       });
     },
-    onWheelCapture: clearAnchor,
+    onWheelCapture: () => { stopGlide(); clearAnchor(); },
     onScrollCapture: () => {
       const pending = pendingRedraw.current, pane = paneRef.current;
       if (pending && pane && (Math.abs(pane.scrollTop - pending.top) > 1 || Math.abs(pane.scrollLeft - pending.left) > 1)) clearAnchor();

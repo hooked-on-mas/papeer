@@ -250,7 +250,7 @@ export class DocumentEditSession {
   }
   beginAnnotationDraft(pageId: string, token: symbol, input: AnnotationDraftStart): string | null {
     const page = this.ownedPage(pageId, token);
-    if (!page || this.pending || !this.canEditPage(pageId, token) || this.inputs.get(pageId)?.phase !== 'idle'
+    if (!page || !this.canEditPage(pageId, token) || this.inputs.get(pageId)?.phase !== 'idle'
       || Object.values(this.state.surfaces).some(surface => surface.textDraft || surface.annotationDraft)) return null;
     try {
       const draftId = this.makeId();
@@ -277,12 +277,14 @@ export class DocumentEditSession {
   }
   canRepositionAnnotationDraft(pageId: string, token: symbol, draftId: string): boolean {
     const draft = this.state.surfaces[pageId]?.annotationDraft;
-    return !!this.ownedPage(pageId, token) && this.state.ready && !this.pending && !!draft && draft.draftId === draftId
+    return !!this.ownedPage(pageId, token) && this.state.ready && this.canFollowPending(pageId) && !!draft && draft.draftId === draftId
       && this.inputs.get(pageId)?.phase === 'annotation'
       && [...this.inputs].every(([id, input]) => id === pageId || input.phase === 'idle')
       && Object.entries(this.state.surfaces).every(([id, surface]) => !surface.textDraft && (!surface.annotationDraft || id === pageId));
   }
   async commitAnnotationDraft(pageId: string, token: symbol, draftId: string, mayCommit?: () => boolean): Promise<DocumentCommandResult> {
+    // The form stays open until the strokes before it are saved; what was read is compared with them.
+    if (this.saving) await this.saving;
     const reason = this.refusal(pageId, token, true); if (reason) return { status: 'refused', reason };
     const draft = this.state.surfaces[pageId]?.annotationDraft, current = this.state.document!, scopeKey = canonicalJson(this.repository.scope);
     if (!draft || draft.draftId !== draftId || this.inputs.get(pageId)?.phase !== 'annotation') return { status: 'refused', reason: 'annotation-draft-owner' };
@@ -317,8 +319,12 @@ export class DocumentEditSession {
         targetId: this.documentId, parents: [draft.baseVersion], expected: structuredClone(draft.expected), changes }, undefined, undefined, accepted);
     } catch (cause) { return { status: 'refused', reason: String(cause) }; }
   }
-  canNavigate = () => !this.pending && !this.resolution && [...this.inputs.values()].every(input => input.phase === 'idle')
+  /** Nothing is being drawn or written, so the view may move to another page. What is still being saved, or could not
+   * be, stays with this session and does not depend on the page shown. */
+  canMoveView = () => [...this.inputs.values()].every(input => input.phase === 'idle')
     && Object.values(this.state.surfaces).every(surface => !surface.textDraft && !surface.annotationDraft);
+  /** Moreover everything is saved: another version may be taken in, or the document left. */
+  canNavigate = () => !this.pending && !this.resolution && this.canMoveView();
   private refusal(pageId?: string, token?: symbol, allowPageInput = false, mayFollow = false): string | undefined {
     if (!this.enabled()) return 'session-inactive';
     if (!this.state.ready || !this.state.document) return 'not-ready';

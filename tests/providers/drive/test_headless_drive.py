@@ -96,7 +96,7 @@ def test_a_headless_write_receives_first_builds_on_it_and_a_background_job_sends
     heads, folders, pending = drive.state()
     assert len(heads) == 1 and heads != [theirs["id"]] and pending == 1  # their edit came in first: one head, built on it
     jobs = drive.wait_jobs()
-    assert [job.status for job in jobs] == ["succeeded"] and jobs[0].result.complete and jobs[0].result.uploaded >= 3
+    assert [job.status for job in jobs] == ["succeeded"] and jobs[0].result.complete and jobs[0].result.uploaded == 2  # the PDF and the item
     assert drive.state()[2] == 0 and drive.reconnects == [1]
     assert any(entry[0] in ("POST", "PUT") for entry in drive.http["requests"])  # sent only after the write
 
@@ -192,7 +192,7 @@ def test_sync_sends_and_pull_only_sends_nothing(drive, monkeypatch):
     assert job.result.pending == 1 and _writes(drive.http) == [] and drive.state()[2] == 1
     drive.post("sync", library=drive.library)
     job = [job for job in drive.wait_jobs() if job.job_id != started["jobId"]][0]
-    assert job.result.complete and job.result.pending == 0 and job.result.uploaded >= 2 and drive.state()[2] == 0
+    assert job.result.complete and job.result.pending == 0 and job.result.uploaded == 1 and drive.state()[2] == 0
 
 
 def test_sync_in_a_headless_sidecar_connects_and_a_local_or_unreachable_library_is_told(drive, monkeypatch):

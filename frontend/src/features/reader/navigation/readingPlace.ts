@@ -12,7 +12,12 @@ export interface PaneView {
   clientHeight: number;
   /** The page's box, in the pane's scrolled content (as scrollTop and scrollLeft count). */
   page: { top: number; left: number; width: number; height: number };
+  /** Other pages stand above and below this one, so the view may begin above it, and the pane's top is not the page's. */
+  stacked?: boolean;
 }
+
+/** What is left free above a page that is gone to while the pages stand one under another. */
+const STACKED_MARGIN = 8;
 
 /**
  * Where the view is on the page, as fractions of the page's size: `y` for the view's top edge, `x` for
@@ -44,8 +49,8 @@ export function readingPlace(view: PaneView): ReadingPlace | null {
   const { page } = view;
   if (!(page.width > 0) || !(page.height > 0)) return null;
   return {
-    // Above the page (in the padding over it) counts as its top.
-    y: Math.max(0, (view.scrollTop - page.top) / page.height),
+    // Above the page (in the padding over it) counts as its top; in a stack it is on the page before.
+    y: view.stacked ? (view.scrollTop - page.top) / page.height : Math.max(0, (view.scrollTop - page.top) / page.height),
     x: (view.scrollLeft + view.clientWidth / 2 - page.left) / page.width,
   };
 }
@@ -60,9 +65,15 @@ export function scrollForPlace(place: ReadingPlace, view: PaneView, { sideways =
   const { page } = view;
   return {
     // At the top of the page, the view goes back to the very top, padding and all.
-    top: place.y > 0 ? Math.max(0, Math.round(page.top + place.y * page.height)) : 0,
+    top: view.stacked ? Math.max(0, Math.round(page.top + place.y * page.height)) : place.y > 0 ? Math.max(0, Math.round(page.top + place.y * page.height)) : 0,
     left: !sideways || page.width <= view.clientWidth ? 0 : Math.max(0, Math.round(page.left + place.x * page.width - view.clientWidth / 2)),
   };
+}
+
+/** Where a page is gone to without a place on it: its start, or its end. */
+export function scrollForPage(toEnd: boolean, view: PaneView, scrollHeight: number): number {
+  if (!view.stacked) return toEnd ? scrollHeight : 0;
+  return Math.max(0, Math.round(toEnd ? view.page.top + view.page.height - view.clientHeight + STACKED_MARGIN : view.page.top - STACKED_MARGIN));
 }
 
 /**

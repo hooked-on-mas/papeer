@@ -27,7 +27,7 @@ export function CanonicalPdfLinks({ document, page, enabled, navigate, admit }: 
   return <div className="pointer-events-none absolute inset-0" aria-label="PDFリンク">{links.map(link => <a key={link.id}
     className="pointer-events-auto absolute focus:outline focus:outline-2 focus:outline-blue-600" style={{ left: `${link.rect.x * 100}%`, top: `${link.rect.y * 100}%`, width: `${link.rect.width * 100}%`, height: `${link.rect.height * 100}%` }}
     href={link.url ?? '#'} target={link.url ? '_blank' : undefined} rel={link.url ? 'noopener noreferrer' : undefined} aria-label={link.url ? `外部リンク ${link.url}` : 'PDF内リンク'}
-    onPointerDown={event => event.stopPropagation()} onClick={event => {
+    onPointerDown={event => { if (event.pointerType !== 'touch') event.stopPropagation(); }} onClick={event => {
       event.stopPropagation();
       if (!admit()) { event.preventDefault(); return; }
       if (!link.url) {

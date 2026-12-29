@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPlaceKeeper, readingPlace, scrollForPlace, scrollDeltaForZoomAnchor, type PaneView } from "../../../src/features/reader/navigation/readingPlace.ts";
+import { createPlaceKeeper, readingPlace, scrollForPage, scrollForPlace, scrollDeltaForZoomAnchor, type PaneView } from "../../../src/features/reader/navigation/readingPlace.ts";
 
 test("pinch keeps the point under the fingers regardless of the pane's position on screen", () => {
   // Include the right pane, a toolbar above the page, and an already scrolled page.
@@ -97,4 +97,15 @@ test("turning the page forgets the place kept for the one before", () => {
   // Page 4 is shown, then page 3 again, its view at the same scroll position by chance.
   keeper.reset();
   assert.notDeepEqual(keeper.measure("p:3", clamped, 200), first);
+});
+
+test('in a stack a view that begins above the page keeps that place, and going to a page brings its own edge into view', () => {
+  const view: PaneView = { scrollTop: 1900, scrollLeft: 0, clientWidth: 800, clientHeight: 600, page: { top: 2000, left: 100, width: 600, height: 800 }, stacked: true };
+  const place = readingPlace(view)!;
+  assert.equal(place.y, -.125);
+  assert.equal(scrollForPlace(place, view).top, 1900);
+  assert.equal(scrollForPlace(place, { ...view, page: { top: 4000, left: 0, width: 1200, height: 1600 } }).top, 3800);
+  assert.equal(readingPlace({ ...view, stacked: false })!.y, 0);
+  assert.equal(scrollForPage(false, view, 9999), 1992); assert.equal(scrollForPage(true, view, 9999), 2208);
+  assert.equal(scrollForPage(false, { ...view, stacked: false }, 9999), 0); assert.equal(scrollForPage(true, { ...view, stacked: false }, 9999), 9999);
 });

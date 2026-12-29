@@ -1,10 +1,15 @@
 """One finite host-private replication pass using the existing SQLite repository."""
+from contextlib import nullcontext
+from papeer.drive.read_ahead import consume_in_order
 from papeer.store.edits.datasets import snapshot_resources
 from papeer.store.edits.records import assert_edit_record
 from papeer.store.edits.resources import publication_item
 from papeer.store.model import canonical_json
 import hashlib
 import time
+
+# How many uploads get their Drive ids in one request (Drive allows 100).
+IDS_AT_ONCE = 100
 
 
 def _resource_ids(record):
@@ -28,8 +33,9 @@ def _resource_ids(record):
 def sync_once(owner, repository, storage, peer_id, cancelled, transfer_ids, *, send=True, deadline=None):
     """I/O and SQLite stay host-owned; uncertain upload is never acknowledged.
 
-    send=False receives only: nothing is uploaded and no import receipt is written to Drive (the accepted
-    files are marked so that a later sending pass still owes the receipts). `deadline` (time.monotonic) stops
+    send=False receives only: nothing is uploaded, and the accepted files are marked so that a later sending
+    pass still notes them as imported here. That note stays on this device: no device asks which of the others
+    have an edit, and one more file on Drive for each would be read by all of them. `deadline` (time.monotonic) stops
     the pass at the next file once it is over: what is left is left for the next pass. Returns what it did:
     read (files read from Drive for the first time), more (it stopped before the end of the folder or of the
     pending uploads), applied (files marked accepted), uploaded (files written to Drive), pending (records
@@ -44,6 +50,29 @@ def sync_once(owner, repository, storage, peer_id, cancelled, transfer_ids, *, s
     def tick():
         progress = getattr(storage, 'progress', None)
         if progress is not None: progress()  # the pass is alive: the no-progress limit counts from here
+    def note_sent(logical_id):
+        note = getattr(storage, 'note_sent', None)
+        if note is not None: note(logical_id)
+    def send_together(envelopes, sent):
+        """Upload (logical id, envelope) pairs side by side; `sent(logical id)` follows here, one by one, once Drive has
+        been read back. An upload whose outcome is unknown is not noted, and goes to the same Drive id again next time."""
+        helper = storage.helper_scope() if hasattr(storage, 'helper_scope') else nullcontext
+        def uploads():
+            for start in range(0, len(envelopes), IDS_AT_ONCE):
+                if late(): stats['more'] = True; return
+                part = envelopes[start:start + IDS_AT_ONCE]
+                ids = transfer_ids.ensure_all('record', [(logical_id, hashlib.sha256(canonical_json(envelope).encode('utf8')).hexdigest())
+                                                     for logical_id, envelope in part])
+                for (logical_id, envelope), physical_id in zip(part, ids, strict=True):
+                    check()
+                    if late(): stats['more'] = True; return
+                    yield logical_id, envelope, physical_id[0]
+        def upload(job):
+            with helper(): storage.upload_json(job[0], job[1], provider_file_id=job[2])
+        def confirmed(job, _result):
+            owner.verify_fresh(); check(); sent(job[0]); note_sent(job[0])
+            stats['uploaded'] += 1; tick()
+        consume_in_order(uploads(), upload, confirmed)
     check(); owner.assert_admitted()
     options = {}
     if not send: options['send'] = False
@@ -70,16 +99,9 @@ def sync_once(owner, repository, storage, peer_id, cancelled, transfer_ids, *, s
     accepted_edits, accepted_imports = [], []
     for batch_id in dict.fromkeys(record['batch']['id'] for record in incoming['edits']):
         check(); receipt = repository.receipt(batch_id)
-        if send and receipt and peer_id not in receipt['importedBy']:
-            if late(): stats['more'] = True; break
-            logical_id = batch_id + '-' + peer_id
-            envelope = {'kind': 'import-receipt', 'batchId': batch_id, 'peerId': peer_id}
-            digest = hashlib.sha256(canonical_json(envelope).encode('utf8')).hexdigest()
-            physical_id = transfer_ids.ensure('receipt', logical_id, digest, 1)[0]
-            storage.upload_json(logical_id, envelope, provider_file_id=physical_id)
-            owner.verify_fresh(); check(); repository.acknowledge(batch_id, peer_id)
-            stats['uploaded'] += 1; tick()
-        if receipt and receipt.get('durable') is True: accepted_edits.append(batch_id)
+        if not receipt or receipt.get('durable') is not True: continue
+        if send and peer_id not in receipt['importedBy']: repository.acknowledge(batch_id, peer_id)
+        accepted_edits.append(batch_id)
     for receipt in incoming['imports']:
         check()
         local = repository.receipt(receipt['batchId'])
@@ -92,25 +114,33 @@ def sync_once(owner, repository, storage, peer_id, cancelled, transfer_ids, *, s
         stats['pending'] = len(repository.pending_records())
         owner.verify_fresh(); check()
         return stats
-    records = sorted(repository.pending_records(), key=lambda record: 'publication' not in record)
+    records = [(record, _resource_ids(record)) for record in repository.pending_records()]
+    # New items first, then what else names files: one after another, each behind the files it names. All the rest,
+    # such as every stroke of the pen, stands for itself. (Whoever receives an edit before its parent keeps it waiting.)
+    named = sorted((entry for entry in records if entry[1] or 'publication' in entry[0]), key=lambda entry: 'publication' not in entry[0])
     uploaded, sent = set(), 0
-    for record in records:
+    def record_sent(batch_id):
+        nonlocal sent
+        repository.acknowledge(batch_id); repository.acknowledge(batch_id, peer_id); sent += 1
+    for record, resource_ids in named:
         check()
         if late(): stats['more'] = True; break
-        for resource_id in _resource_ids(record):
+        for resource_id in resource_ids:
             if resource_id in uploaded: continue
             resource = repository.read_resource(resource_id)
             if resource is None: raise ValueError('missing-resource')
             digest = hashlib.sha256(canonical_json(resource['metadata']).encode('utf8')).hexdigest()
             blob_id, descriptor_id = transfer_ids.ensure('resource', resource_id, digest, 2)
             storage.save_resource(resource['metadata'], resource['bytes'], retained_blob_id=blob_id, retained_descriptor_id=descriptor_id)
-            owner.verify_fresh(); check(); uploaded.add(resource_id); stats['uploaded'] += 1; tick()
+            owner.verify_fresh(); check(); note_sent(resource_id); uploaded.add(resource_id); stats['uploaded'] += 1; tick()
         envelope = {'kind': 'edit-record', 'record': record}
         digest = hashlib.sha256(canonical_json(envelope).encode('utf8')).hexdigest()
         physical_id = transfer_ids.ensure('record', record['batch']['id'], digest, 1)[0]
         storage.upload_json(record['batch']['id'], envelope, provider_file_id=physical_id)
-        owner.verify_fresh(); check(); repository.acknowledge(record['batch']['id'])
-        sent += 1; stats['uploaded'] += 1; tick()
+        owner.verify_fresh(); check(); record_sent(record['batch']['id']); note_sent(record['batch']['id'])
+        stats['uploaded'] += 1; tick()
+    send_together([(record['batch']['id'], {'kind': 'edit-record', 'record': record}) for record, resource_ids in records
+                   if not resource_ids and 'publication' not in record], record_sent)
     stats['pending'] = len(records) - sent
     owner.verify_fresh(); check()
     return stats

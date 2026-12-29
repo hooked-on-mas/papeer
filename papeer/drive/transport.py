@@ -3,6 +3,7 @@
 No UI input selects the token, principal, origin, fetch client or permission evidence.
 """
 from contextlib import contextmanager, suppress, nullcontext
+from functools import cache
 import json
 import http.client
 import logging
@@ -114,9 +115,15 @@ def _make_scoped_connection(host, *, ticket, **kwargs):
     return _TrackedHTTPSConnection(host, ticket=ticket, **kwargs)
 
 
+@cache
+def _verified_tls():
+    """Reading the certificate store takes about 50 ms, far too long for every single request."""
+    return ssl.create_default_context()
+
+
 class _ScopedHTTPSHandler(HTTPSHandler):
     def __init__(self, ticket):
-        self._verified_context = ssl.create_default_context()
+        self._verified_context = _verified_tls()
         super().__init__(context=self._verified_context); self._ticket = ticket
 
     def https_open(self, req):

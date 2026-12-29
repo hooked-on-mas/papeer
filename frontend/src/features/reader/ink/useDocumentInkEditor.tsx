@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { InkObject, Page } from '../../../runtime/edits/contracts';
+import type { AnnotationChange, InkObject, Page } from '../../../runtime/edits/contracts';
 import { activeDocumentPages } from '../../../runtime/edits/documentPages';
 import { CanonicalInkDrawing } from './CanonicalInkDrawing';
 import { InkDrawing } from '../InkDrawing';
@@ -11,6 +11,7 @@ import type { InkActivationEvent, InkOperationPort, InkTextPort } from '../inkEd
 import { useInkSurfaceEditor } from '../useInkSurfaceEditor';
 import type { DocumentEditSession } from '../edit/DocumentEditSession';
 import type { DocumentInkSettings } from './DocumentInkSettings';
+import { canonicalHighlightChange } from '../annotations/canonicalAnnotationOperations';
 import type { CanonicalAnnotationFacade } from '../annotations/CanonicalAnnotationEditor';
 import { hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining, isSamePaneReadingPinchContinuation } from '../input/usePdfPointerInput';
 
@@ -29,7 +30,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   const lifetime = useRef({ active: false, generation: 0 }), annotationFlight = useRef(false);
   const returnToInk = useRef(true);
   const annotationGesture = useRef<{ id: string; generation: number; draftId: string | null } | null>(null);
-  const [annotationBusy, setAnnotationBusy] = useState(false), [savingAtOnce, setSavingAtOnce] = useState<string | null>(null);
+  const [annotationBusy, setAnnotationBusy] = useState(false);
   const page = state.document && activeDocumentPages(state.document).find(value => value.id === pageId);
   const livePage = () => {
     const document = session.getSnapshot().document;
@@ -186,7 +187,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   const liveOwner = () => lifetime.current.active && lifetime.current.generation === generation && isActive() && owned;
   const currentOwner = () => liveOwner() && enabled && isEditable() && editor.visible && !editor.locked;
   const annotationDraft = surface?.annotationDraft;
-  const available = currentOwner() && state.ready && state.phase === 'idle' && (annotationDraft
+  const available = currentOwner() && state.ready && (state.phase === 'idle' || state.phase === 'saving') && (annotationDraft
     ? session.canRepositionAnnotationDraft(pageId, token.current, annotationDraft.draftId) : session.canEditPage(pageId, token.current));
   // Finishing an annotation goes back to the tool the reader was using, unless 注釈を選択 was chosen on purpose.
   const beginAnnotationMode = () => {
@@ -194,15 +195,14 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
     settings.setAnnotationMode('annotation-select');
   };
   const endAnnotationMode = () => { settings.setAnnotationMode(returnToInk.current ? 'ink' : 'annotation-select'); };
-  // Writes the draft; `kept` runs when it is still there afterwards, `saved` when it is gone.
-  const saveDraft = (id: string, saved: () => void, kept: () => void) => {
-    if (!currentOwner() || annotationFlight.current) { kept(); return; }
+  const saveDraft = (id: string) => {
+    if (!currentOwner() || annotationFlight.current) return;
     annotationFlight.current = true; setAnnotationBusy(true); setError('');
     void session.commitAnnotationDraft(pageId, token.current, id, currentOwner).then(result => {
       if (!liveOwner()) return;
       if (result.status === 'refused') setError('注釈を保存できません。入力内容を保持しています。');
-      if (result.status !== 'refused' && !session.getSnapshot().surfaces[pageId]?.annotationDraft) saved(); else kept();
-    }).catch(() => { if (liveOwner()) { setError('注釈を保存できません。入力内容を保持しています。'); kept(); } })
+      else if (!session.getSnapshot().surfaces[pageId]?.annotationDraft) endAnnotationMode();
+    }).catch(() => { if (liveOwner()) setError('注釈を保存できません。入力内容を保持しています。'); })
       .finally(() => {
         annotationFlight.current = false;
         if (lifetime.current.active && lifetime.current.generation === generation) setAnnotationBusy(false);
@@ -210,8 +210,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   };
   const annotation: CanonicalAnnotationFacade = {
     mode: preferences.mode, available, busy: annotationBusy,
-    // A highlight being saved at once never shows the editor.
-    draft: annotationDraft && annotationDraft.draftId !== savingAtOnce ? annotationDraft : null,
+    draft: annotationDraft ?? null,
     cancelAllowed: liveOwner() && !annotationFlight.current && !!annotationDraft,
     setMode(mode) {
       if (!currentOwner() || annotationFlight.current || annotationGesture.current) return false;
@@ -222,30 +221,33 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
       settings.setAnnotationMode(mode); return true;
     },
     edit(value) {
-      if (!currentOwner() || annotationFlight.current || !session.canNavigate()) return false;
+      if (!currentOwner() || annotationFlight.current || !session.canMoveView()) return false;
       const id = session.beginAnnotationDraft(pageId, token.current, value.kind === 'highlight'
         ? { kind: 'edit-highlight', annotation: value } : { kind: 'edit-sticky', annotation: value });
       if (id) beginAnnotationMode(); return !!id;
     },
     canSelectText() {
-      return liveOwner() && !annotationFlight.current && session.canNavigate() && session.canEditPage(pageId, token.current);
+      return liveOwner() && !annotationFlight.current && session.canMoveView() && session.canEditPage(pageId, token.current);
     },
     canCreateHighlight() {
       const current = livePage(), mode = settings.getSnapshot();
       return currentOwner() && !annotationFlight.current && !annotationGesture.current && !!current?.page
         && current.page.background.kind === 'pdf' && mode.mode === 'ink' && mode.tool === 'select'
-        && session.canNavigate() && session.canEditPage(pageId, token.current);
+        && session.canMoveView() && session.canEditPage(pageId, token.current);
     },
     createHighlight(seed) {
-      const mode = settings.getSnapshot();
-      if (!currentOwner() || annotationFlight.current || annotationGesture.current || !session.canNavigate()
-        || !session.canEditPage(pageId, token.current) || livePage()?.page?.background.kind !== 'pdf'
+      const mode = settings.getSnapshot(), current = livePage();
+      if (!currentOwner() || annotationFlight.current || annotationGesture.current || !session.canMoveView()
+        || !session.canEditPage(pageId, token.current) || current?.page?.background.kind !== 'pdf'
         || mode.mode !== 'ink' || mode.tool !== 'select') return false;
-      const id = session.beginAnnotationDraft(pageId, token.current, { kind: 'create-highlight', seed });
-      if (!id) return false;
-      // Saved at once: a tap on it while reading opens colour, memo and delete. A failed save opens the editor.
-      setSavingAtOnce(id);
-      saveDraft(id, () => setSavingAtOnce(null), () => { setSavingAtOnce(null); beginAnnotationMode(); });
+      let change: AnnotationChange;
+      try { change = canonicalHighlightChange(current.page, seed, { id: crypto.randomUUID(), createdAt: new Date().toISOString() }); }
+      catch { return false; }
+      // Written like a stroke, without a form: a tap on it while reading opens colour, memo and delete.
+      setError('');
+      void session.commitPageInput(pageId, token.current, [change], current.version)
+        .then(result => { if (result.status === 'refused') setError('ハイライトを付けられませんでした。もう一度お試しください。'); })
+        .catch(cause => setError(String(cause)));
       return true;
     },
     change(id, patch) { return currentOwner() && !annotationFlight.current && session.updateAnnotationDraft(pageId, token.current, id, patch); },
@@ -254,7 +256,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
       const canceled = session.cancelAnnotationDraft(pageId, token.current, id);
       if (canceled) endAnnotationMode(); return canceled;
     },
-    commit(id) { saveDraft(id, endAnnotationMode, () => {}); },
+    commit: saveDraft,
     beginGesture() {
       if (!currentOwner() || annotationGesture.current || annotationFlight.current) return null;
       const draft = session.getSnapshot().surfaces[pageId]?.annotationDraft;
@@ -296,7 +298,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
     if (source?.type === 'pointerdown' && 'pointerId' in source && typeof source.pointerId === 'number'
       && 'pointerType' in source && source.pointerType === 'touch' && liveOwner() && enabled
       && mode.mode === 'ink' && !annotationFlight.current && !annotationGesture.current
-      && session.canNavigate() && isSamePaneReadingPinchContinuation(pane, source.pointerId)) return;
+      && session.canMoveView() && isSamePaneReadingPinchContinuation(pane, source.pointerId)) return;
     if (admitsActivation(event)) editor.activate();
   };
   const deactivate = (event?: InkActivationEvent) => { if (admitsActivation(event)) editor.deactivate(); };

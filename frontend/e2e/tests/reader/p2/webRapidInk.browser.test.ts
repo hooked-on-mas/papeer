@@ -139,3 +139,105 @@ test('the save status does not change with every stroke', { timeout: 120_000 }, 
   await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => (window as unknown as { seenStatus: string[] }).seenStatus), ['保存済み', '保存中…', '保存済み']);
 });
+
+/** From now on no save ends before the returned function is called. */
+async function holdSaves(page: Page) {
+  await page.evaluate(() => {
+    const held = window as unknown as { savesHeld: boolean }; held.savesHeld = true;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value: unknown, key?: IDBValidKey) {
+      const request = key === undefined ? put.call(this, value) : put.call(this, value, key);
+      // Reads keep the transaction open, so it commits only afterwards.
+      if (this.name === 'edits') { const hold = () => { if (held.savesHeld) this.count().onsuccess = hold; }; hold(); }
+      return request;
+    };
+  });
+  return () => page.evaluate(() => { (window as unknown as { savesHeld: boolean }).savesHeld = false; });
+}
+const savingShown = (page: Page) => page.getByRole('status').filter({ hasText: /^保存中…$/ }).waitFor();
+/** What is tried while a save is held may not wait for its end. */
+const AT_ONCE = { timeout: 3000 };
+
+for (const engine of ['chromium', 'webkit'] as const) test(`while a stroke is being saved, pages turn and writing goes on (${engine})`, { timeout: 180_000 }, async t => {
+  const { page } = await ordinaryWeb(t, engine), documentId = await createNotebook(page, 'Busy notebook');
+  const number = page.getByLabel('ページ番号', { exact: true });
+  const shown = async (value: string) => {
+    await page.waitForFunction(expected => (document.querySelector('#page-input') as HTMLInputElement | null)?.value === expected, value, AT_ONCE);
+    assert.equal(await number.isEnabled(), true);
+  };
+  await page.getByRole('button', { name: 'ページ追加', exact: true }).click();
+  await page.waitForFunction(() => (document.querySelector('#page-input') as HTMLInputElement | null)?.value === '2');
+  await page.getByRole('button', { name: '前のページ', exact: true }).click(); await shown('1');
+  await page.getByRole('button', { name: 'ペン', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  const release = await holdSaves(page);
+  await draw(page, .2); const [first] = (await inks(page)).map(value => value.id); await savingShown(page);
+  // Its colour is changed too, and that is not lost by turning the page at once.
+  await page.getByRole('button', { name: '書き込みを選ぶ', exact: true }).click(AT_ONCE);
+  const area = page.getByRole('menuitem', { name: '範囲選択', exact: true }); await area.click(AT_ONCE); await area.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+a');
+  await page.getByLabel('書き込みの色', { exact: true }).fill('#2040c0', AT_ONCE);
+  await page.getByRole('button', { name: 'ペン', exact: true }).click(AT_ONCE);
+
+  await page.getByRole('button', { name: '次のページ', exact: true }).click(AT_ONCE); await shown('2');
+  // WebKit leaves the focus on the toolbar, which keeps the key for scrolling itself.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('PageUp'); await shown('1');
+  assert.deepEqual((await inks(page)).map(value => value.id), [first]);
+  await number.fill('2', AT_ONCE); await number.press('Enter'); await shown('2');
+  const zoom = page.getByLabel('倍率', { exact: true });
+  await zoom.selectOption('1.5', AT_ONCE); assert.equal(await zoom.inputValue(), '1.5'); await zoom.selectOption('0', AT_ONCE);
+  assert.deepEqual(await inks(page), []);
+  await draw(page, .3); const [second] = (await inks(page)).map(value => value.id); assert.ok(second);
+  // A note can be placed and written meanwhile; it is saved after what came before it.
+  await page.getByRole('button', { name: '付箋を貼る', exact: true }).click(AT_ONCE);
+  const layer = page.getByLabel('注釈の配置と選択', { exact: true }), box = await layer.boundingBox(); assert.ok(box);
+  await layer.click({ position: { x: box.width * .7, y: box.height * .5 }, ...AT_ONCE });
+  await page.getByPlaceholder('メモを入力…').fill('保存中に貼った付箋', AT_ONCE);
+  await page.getByRole('button', { name: '確定', exact: true }).click(AT_ONCE);
+  await savingShown(page); await release();
+  await page.getByPlaceholder('メモを入力…').waitFor({ state: 'detached' });
+
+  const saved = await durable(page, documentId, [second], 5), byParent = new Map(saved.edits.map(edit => [edit.batch.parents[0], edit.batch]));
+  const made: string[][] = [];
+  for (let batch = byParent.get(saved.root.version); batch; batch = byParent.get(batch.id)) if (batch.kind === 'page') {
+    const change = batch.changes[0]; if (change.type !== 'create' && change.type !== 'update') break;
+    const value = change.annotation;
+    made.push([batch.expected.pageId === saved.root.pages[0].id ? '1' : '2', value.kind !== 'ink' ? value.text : change.type === 'create' ? value.id : value.style.color]);
+  }
+  assert.deepEqual(made, [['1', first], ['1', '#2040c0'], ['2', second], ['2', '保存中に貼った付箋']]);
+});
+
+for (const engine of ['chromium', 'webkit'] as const) test(`while a stroke is being saved, a paper can be read on and highlighted (${engine})`, { timeout: 180_000 }, async t => {
+  const { page } = await ordinaryWeb(t, engine);
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures/sample.pdf'));
+  await page.getByRole('heading', { name: 'Adaptive Control — Sample Paper', exact: true }).waitFor();
+  await page.locator('[data-rendered="true"] .react-pdf__Page canvas').first().waitFor();
+  await page.getByRole('button', { name: '書き込みツール', exact: true }).click(); await delay(1000);
+  await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  const release = await holdSaves(page), layer = await page.getByLabel('PDF書き込みレイヤー', { exact: true }).boundingBox(); assert.ok(layer);
+  await page.mouse.move(layer.x + layer.width * .3, layer.y + layer.height * .9); await page.mouse.down();
+  await page.mouse.move(layer.x + layer.width * .5, layer.y + layer.height * .9, { steps: 6 }); await page.mouse.up();
+  assert.equal((await inks(page)).length, 1); await savingShown(page);
+
+  await page.getByRole('button', { name: '書き込みツール', exact: true, pressed: true }).click(AT_ONCE);
+  for (const name of ['左右', '訳文', '原文']) {
+    await page.getByRole('button', { name, exact: true }).click(AT_ONCE);
+    await page.getByRole('button', { name, exact: true, pressed: true }).waitFor(AT_ONCE);
+  }
+  const words = page.locator('.react-pdf__Page__textContent span').filter({ hasText: /\S{3}/ }).first(); await words.waitFor(); await delay(1000);
+  const line = await words.boundingBox(); assert.ok(line);
+  await page.mouse.move(line.x + 1, line.y + line.height / 2); await page.mouse.down();
+  await page.mouse.move(line.x + line.width - 1, line.y + line.height / 2, { steps: 8 }); await page.mouse.up();
+  await page.getByRole('button', { name: '選択した文章をハイライト', exact: true }).click(AT_ONCE);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  // The highlight does not hold the page either.
+  await page.getByRole('button', { name: '左右', exact: true }).click(AT_ONCE); await page.getByRole('button', { name: '原文', exact: true }).click(AT_ONCE);
+  await page.getByRole('button', { name: '原文', exact: true, pressed: true }).waitFor(AT_ONCE);
+  await release();
+  await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  // One tap opens it. The page has moved: the contents, read after the save, are empty and their panel closes.
+  await page.getByText('目次を読み込み中…', { exact: true }).waitFor({ state: 'detached' });
+  await words.click();
+  await page.getByText('本文ハイライトを編集', { exact: true }).waitFor();
+});

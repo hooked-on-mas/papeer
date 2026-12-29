@@ -234,7 +234,7 @@ CLI の1コマンド＝1ルート（POST、JSON）。組み立ては `papeer/com
 | Drive 書き込み（ヘッドレス） | launcher が `cli` のときだけ | `sidecar/provider/headless.py`: `reconnect_saved` →そのスコープの active な binding の requestId で `open_installed` →`inspect_handle` →admission →`open_replication`。1 sidecar に1つ |
 
 - ウィンドウがいるときヘッドレスの接続を作らない理由: `GoogleDriveProviderHost.reconnect_saved` は既存の転送を無効にするので、ウィンドウの接続が切れる。
-- 送信: 借りた replication か自前の replication の `flush`。`sync` は「受信→送信」を未送信 0 か進まなくなるまで繰り返す。`sync_once` に「送らない」引数を足す（記録も受領通知も Drive へ書かない）。これを `--pull-only`（切り替え用）と、Drive に書くコマンドの組み立て前の受信（§4.1。借りた replication でも自前でも同じ）に使う。ヘッドレスの裏送信と `maint copy-library` はジョブ（既存のジョブの仕組み）として走らせ、自動終了の判定に数える。
+- 送信: 借りた replication か自前の replication の `flush`。`sync` は「受信→送信」を未送信 0 か進まなくなるまで繰り返す。`sync_once` に「送らない」引数を足す（Drive へ何も書かない）。これを `--pull-only`（切り替え用）と、Drive に書くコマンドの組み立て前の受信（§4.1。借りた replication でも自前でも同じ）に使う。ヘッドレスの裏送信と `maint copy-library` はジョブ（既存のジョブの仕組み）として走らせ、自動終了の判定に数える。
 - Python の組み立てと、規則の手本にする TS:
 
 | Python（papeer/commands） | TS の手本 |

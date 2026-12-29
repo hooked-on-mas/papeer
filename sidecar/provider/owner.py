@@ -1,5 +1,5 @@
 """One host-held provider operation backed by the existing SQLite authority."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 import logging
 import threading
@@ -29,6 +29,7 @@ class ProviderOperationOwner:
         self._inside = threading.local()
         self._invalid = threading.Event()
         self._proof = None  # (when Drive was asked, its answer): the last _ask_descriptor that succeeded
+        self._proof_lock = threading.Lock()  # the threads of a pass ask one after the other, so that one answer does for all
         self._group_lock = threading.Lock()
         self._groups = set()
         with verifier.guard(self._principal):
@@ -69,15 +70,25 @@ class ProviderOperationOwner:
         try: yield
         finally: self._inside.steady = False
 
+    @contextmanager
+    def helper_scope(self, host, group, steady):
+        """A helper thread of a pass: the request group of the pass, and its steadiness, hold here too."""
+        with host.joined_io_scope(group), self.steady() if steady else nullcontext(): yield
+
+    @property
+    def is_steady(self):
+        return bool(getattr(self._inside, 'steady', False))
+
     def _verify_descriptor(self):
         if self._evidence is None:
             return
-        if self._invalid.is_set(): raise AuthorityError('provider-operation-invalid')
-        proof = self._proof if getattr(self._inside, 'steady', False) else None
-        if proof is None or time.monotonic() - proof[0] >= VERIFY_INTERVAL:
-            asked = time.monotonic()  # The age counts from the question, not from the answer.
-            proof = self._proof = (asked, self._ask_descriptor())
-        return deepcopy(proof[1])
+        with self._proof_lock if self.is_steady else nullcontext():
+            if self._invalid.is_set(): raise AuthorityError('provider-operation-invalid')
+            proof = self._proof if self.is_steady else None
+            if proof is None or time.monotonic() - proof[0] >= VERIFY_INTERVAL:
+                asked = time.monotonic()  # The age counts from the question, not from the answer.
+                proof = self._proof = (asked, self._ask_descriptor())
+            return deepcopy(proof[1])
 
     def _ask_descriptor(self):
         assert self._evidence is not None

@@ -47,6 +47,7 @@ export class ProviderConnectionSession implements ProviderConnectionController {
   private wasLocked = false;
   private autoReconnectAttempted = false;
   private accountChoice = false;
+  private rememberedTried = false;
   private hadDrive = false;
   private view: View = { phase: 'idle', connected: false, choices: [], request: null, error: '' };
   private state!: ProviderConnectionState;
@@ -222,10 +223,30 @@ export class ProviderConnectionSession implements ProviderConnectionController {
       if (outcome.requestId !== this.fixed.requestId) throw new Error('provider-request-mismatch');
       if (outcome.status !== 'not-found') this.requestStatus(outcome.status);
     }
+    const reopened = await this.reopenRemembered(facade, grant, frame); if (reopened === 'open' || !frame.alive()) return;
     const choices = await facade.list(grant, frame.signal); if (!frame.alive()) return;
     this.publish({ connected: true, choices: Object.freeze(choices.map(choice => Object.freeze({ ...choice }))),
-      phase: this.bridge.retained()?.kind === 'google-drive' ? 'ready' : 'choosing', error: '' });
+      phase: this.bridge.retained()?.kind === 'google-drive' ? 'ready' : 'choosing',
+      error: reopened === 'failed' ? '前回のライブラリを開けませんでした。一覧から選んでください。' : '' });
     await this.reopenLast(facade, grant, choices, frame);
+  }
+  /**
+   * The same on a host that knows the library this device had open by its activation: straight into it, without
+   * asking Google about every other library first. Once per launch, so that one that no longer opens leads to the list.
+   */
+  private async reopenRemembered(facade: ProviderOwnerFacade, grant: ProviderGrant, frame: Frame): Promise<'open' | 'failed' | 'none'> {
+    const requestId = facade.lastLibrary || this.rememberedTried ? null : this.bridge.remembered?.() ?? null;
+    if (!requestId || this.bridge.retained() || this.backlog.length || (this.view.request && unsettled(this.view.request.status))) return 'none';
+    this.rememberedTried = true; this.publish({ phase: 'opening' });
+    try {
+      const target = await facade.openInstalled(grant, requestId, frame.signal); if (!frame.alive()) return 'failed';
+      if (target.requestId !== requestId || !await this.bridge.openInstalled(target, frame.signal)) throw new Error('provider-open-refused');
+      if (frame.alive()) this.publish({ connected: true, phase: 'ready', error: '' });
+      return 'open';
+    } catch (error) {
+      if (frame.alive() && needsReconnect(error)) throw error;
+      return 'failed';
+    }
   }
   /** Return to the library this device had open. A failure keeps the connection and the list. */
   private async reopenLast(facade: ProviderOwnerFacade, grant: ProviderGrant, choices: ProviderConnectionState['choices'], frame: Frame): Promise<void> {

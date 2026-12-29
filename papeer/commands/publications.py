@@ -16,7 +16,7 @@ from papeer.commands.changes import checked_title, library_batch, library_state,
 from papeer.commands.errors import CommandError
 from papeer.commands.library_ops import append_position, ensure_folder, owned_append_position
 from papeer.commands.markdown import clean_text, image_references, with_images
-from papeer.pdf.pdf_engine import PDF_LOCK
+from papeer.pdf.pdf_lock import PDF_LOCK
 from papeer.store.contracts import EDIT_LIMITS
 
 

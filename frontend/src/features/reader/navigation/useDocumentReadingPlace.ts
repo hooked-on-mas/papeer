@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { readingPlace, scrollForPlace, scrollDeltaForZoomAnchor, type PaneView, type ReadingPlace, type ZoomAnchor } from './readingPlace';
+import { readingPlace, scrollForPage, scrollForPlace, scrollDeltaForZoomAnchor, type PaneView, type ReadingPlace, type ZoomAnchor } from './readingPlace';
 import type { ReaderPlace, ReaderSession, ReaderState, ReaderViewport } from '../ReaderSession';
 import { READER_SCROLL_INTENT } from './readerCommands';
 
@@ -7,7 +7,7 @@ export function measureReaderPane(pane: HTMLElement): PaneView | null {
   const surface = pane.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
   if (!surface) return null;
   const frame = pane.getBoundingClientRect(), box = surface.getBoundingClientRect();
-  return { scrollTop: pane.scrollTop, scrollLeft: pane.scrollLeft, clientWidth: pane.clientWidth, clientHeight: pane.clientHeight,
+  return { ...(surface.closest('[data-page-stack]') ? { stacked: true } : {}), scrollTop: pane.scrollTop, scrollLeft: pane.scrollLeft, clientWidth: pane.clientWidth, clientHeight: pane.clientHeight,
     page: { top: box.top - frame.top - pane.clientTop + pane.scrollTop, left: box.left - frame.left - pane.clientLeft + pane.scrollLeft,
       width: box.width, height: box.height } };
 }
@@ -18,16 +18,19 @@ function stamp(place: ReadingPlace, pageId: string, surfaceKey: string): ReaderP
 }
 
 /** Owns persistence and landing; rasterization and device events remain surface responsibilities. */
-export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, placement, landing }: {
+export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, placement, landing, stacked = false }: {
   reader: ReaderSession; paneRef: RefObject<HTMLDivElement | null>; pageId: string;
   surfaceKey: string;
   placement: 'center' | 'right'; landing: ReaderState['landing'];
+  /** The pages stand one under another. Changing it lays the pane out anew, around the same place. */
+  stacked?: boolean;
 }) {
   const held = useRef<ReaderPlace | null>(null), intent = useRef(false), pending = useRef(false);
   const ready = useRef<{ pageId: string; surfaceKey: string; pane: HTMLElement; width: number; height: number; fitWidth: number; fitPageWidth: number } | null>(null);
   const frame = useRef<number | undefined>(undefined);
   const zoomAnchors = useRef<{ pane: HTMLElement; anchor: ZoomAnchor; width: number }[]>([]);
   const settledPanes = useRef(new Set<HTMLElement>());
+  const followed = useRef<number | null>(null);
   const latest = useRef({ pageId, surfaceKey, landing }); latest.current = { pageId, surfaceKey, landing };
   const restore = useCallback(() => {
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
@@ -61,7 +64,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       if (!pending.current) return;
       intent.current = false;
       const place = held.current;
-      const scroll = place ? scrollForPlace(place, view) : { top: current.landing.toEnd ? pane.scrollHeight : 0, left: 0 };
+      const scroll = place ? scrollForPlace(place, view) : { top: scrollForPage(current.landing.toEnd, view, pane.scrollHeight), left: 0 };
       pane.scrollTop = scroll.top; pane.scrollLeft = scroll.left;
       pending.current = false;
     });
@@ -113,7 +116,10 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
     const pane = paneRef.current;
     held.current = reader.getSnapshot().positions[pageId] ?? (landing.place
       ? { ...landing.place, ...(landing.backgroundRevision ? { backgroundRevision: landing.backgroundRevision } : {}) } : null);
-    intent.current = false; pending.current = true; zoomAnchors.current = [];
+    // The view came to this page by scrolling: it stands where it should, and goes on being the reader's own scrolling.
+    const still = !!landing.still && followed.current !== landing.id && !!pane && ready.current?.pane === pane;
+    followed.current = landing.id;
+    intent.current = still; pending.current = !still; zoomAnchors.current = [];
     if (!pane || !pageId) return;
     restore();
     let width = pane.clientWidth, height = pane.clientHeight;
@@ -144,6 +150,6 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', visibility);
       reader.flush();
     };
-  }, [reader, paneRef, pageId, surfaceKey, placement, landing.id, capturePlace, restore, prepareZoom]); // eslint-disable-line react-hooks/exhaustive-deps -- positions update continuously; landing is an explicit request
+  }, [reader, paneRef, pageId, surfaceKey, placement, landing.id, stacked, capturePlace, restore, prepareZoom]); // eslint-disable-line react-hooks/exhaustive-deps -- positions update continuously; landing is an explicit request
   return { capturePlace, viewportReady, prepareZoom, cancelZoom };
 }

@@ -137,23 +137,37 @@ test('opening reads the published snapshot alone; the edits since then stay for 
   assert.equal((await transfer.downloadResource(fixture.resource.metadata)).bytes.length, 1);
   // Nothing was passed over for good, and a file is still read only once.
   const steps: number[] = [];
-  const later = await transfer.pull({ progress: (done, total) => { assert.equal(total, fixture.editRecords.length + 20); steps.push(done); } });
-  assert.equal(later.edits.length, fixture.editRecords.length); assert.equal(later.imports.length, 20); assert.equal(later.resources!.length, 1);
-  assert.deepEqual(steps, Array.from({ length: fixture.editRecords.length + 21 }, (_, index) => index));
+  const later = await transfer.pull({ progress: (done, total) => { assert.equal(total, fixture.editRecords.length); steps.push(done); } });
+  assert.equal(later.edits.length, fixture.editRecords.length); assert.equal(later.resources!.length, 1);
+  assert.deepEqual(steps, Array.from({ length: fixture.editRecords.length + 1 }, (_, index) => index));
   assert.equal(new Set(reads).size, reads.length);
-
-  // The receipts of other devices, as many as all the rest, can be left until the records are stored.
-  const steady = createDriveEditTransfer(storage, own, 'folder'); reads.length = 0;
-  const first = await steady.pull({ receiptsLater: true });
-  assert.equal(first.edits.length, fixture.editRecords.length); assert.equal(first.imports.length, 0); assert.ok(!reads.some(id => id.startsWith('receipt')));
-  assert.equal(steady.holdsResource!(fixture.resource.metadata.id), true); assert.equal(steady.holdsResource!(crypto.randomUUID()), false);
-  const receipts = await first.laterImports!(); assert.equal(receipts.length, 20);
-  await steady.acknowledgePull!(first.edits.map(edit => edit.batch.id), receipts.slice(1).map(({ batchId, peerId }) => `${batchId}:${peerId}`), [fixture.resource.metadata.id]);
-  assert.deepEqual(await (await steady.pull({ receiptsLater: true })).laterImports!(), receipts.slice(0, 1), 'one whose edit is still unknown comes again');
+  assert.ok(!reads.some(id => id.startsWith('receipt')) && !later.imports.length, 'the receipts of earlier versions are left alone');
+  assert.equal(transfer.holdsResource!(fixture.resource.metadata.id), true); assert.equal(transfer.holdsResource!(crypto.randomUUID()), false);
 
   // A snapshot without resources needs no resource envelope, and a file that does not say what it is gets read.
   objects.set('manifest', { value: { kind: 'dataset-manifest', manifest: { ...manifest, resources: [] } } });
   reads.length = 0;
   assert.equal((await createDriveEditTransfer(storage, own, 'folder').pull({ dataset: true })).manifests!.length, 1);
   assert.deepEqual([...reads].sort(), ['checkpoint', 'manifest']);
+});
+
+test('an own edit is not read back; when Drive raises its version it is read once and must still be the same', async () => {
+  const record = structuredClone(fixture.editRecords[0]), own = { accountId: 'a', libraryId: record.batch.libraryId, epoch: 'e' };
+  const files = new Map<string, { version: string; value: unknown }>(), reads: string[] = [];
+  const storage: DriveEditStorage = {
+    assertCurrent() {}, async bindAccount() { return this; },
+    sharedEditFiles: async () => [...files].map(([id, { version }]) => ({ id, version, kind: 'edit-record' })),
+    annotation: async id => { reads.push(id); return structuredClone(files.get(id)!.value); },
+    saveSharedEdit: async (_namespace, _folder, id, value) => { files.set(id, { version: '3', value: JSON.parse(JSON.stringify(value)) }); return { id, version: '3' }; },
+    saveSharedResource: async () => undefined, sharedResource: async () => new Uint8Array(),
+  };
+  const transfer = createDriveEditTransfer(storage, own, 'folder'), id = record.batch.id as string;
+  await transfer.upload(record);
+  assert.deepEqual((await transfer.pull()).edits, []); assert.deepEqual(reads, []);
+  files.get(id)!.version = '4';
+  assert.equal((await transfer.pull()).edits.length, 1); assert.deepEqual(reads, [id]);
+  await transfer.acknowledgePull!([id], [], []);
+  assert.deepEqual((await transfer.pull()).edits, []); assert.deepEqual(reads, [id]);
+  (files.get(id)!.value as { record: { batch: { id: string } } }).record.batch.id = crypto.randomUUID(); files.get(id)!.version = '5';
+  await assert.rejects(transfer.pull(), /immutable-drive-file-changed/);
 });

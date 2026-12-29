@@ -16,6 +16,7 @@
 - 共通化の単位は、UI部品やhookではなく、ユーザーが操作を完遂できる機能とする。
 - PDF左右表示の書き込みツールバーは文書に1本とし、操作対象を切り替える。
 - 指スワイプで前後ページへ移動でき、前後ボタン・矢印キー・スワイプ後はページ先頭へ移動する。
+- 「縦に続けて表示」（端末ごとの設定、初めは切）では、前後のページを縦に並べて続けて送れる。書き込み・文字選択を受けるのは今読んでいるページだけで、送る・別のページに書き始めると、そのページに替わる。PDFと用紙が混ざった資料と左右表示では1ページずつ表示する。
 - PDFの縮小は、その表示領域でページ全体が収まる大きさで止める。
 - 図形を含む書き込み機能を両版で提供する。
 - 旧版との互換性は設計制約としない。理想の共通構造へ置き換える。
@@ -331,7 +332,7 @@ DocumentRepositoryがページ構成と内容のatomic commitを調停する。r
 | SQLite/API | 対象version・全changeを検証し、projection・履歴回復情報・受理記録・完全なbatch payload・送信義務を表すoutboxを同じDB transactionで保存 |
 | IndexedDB/Drive | 同じ情報をIndexedDB transactionでまとめて保存し、immutable batchを1 Drive objectとして送信 |
 
-Driveの転送単位を単strokeへ分解しない。PCもcheckpointだけでなく送信可能なbatchを残し、commit直後のprocess停止でも再送できるようにする。PC importerもbatch全体の検証後に一括適用する。snapshotはcheckpointであり、編集batchの代替にしない。Driveへのupload受理と他端末の取込確認は別のreceiptとして持つ。背景版、対象権限、変更前version、データ上限をadapter側でも検証する。
+Driveの転送単位を単strokeへ分解しない。PCもcheckpointだけでなく送信可能なbatchを残し、commit直後のprocess停止でも再送できるようにする。PC importerもbatch全体の検証後に一括適用する。snapshotはcheckpointであり、編集batchの代替にしない。Driveへのupload受理と取込の記録は別に持つ。取込の記録は各端末の中だけに置き、Driveへは送らない（以前の版が送ったものは読み飛ばす）。背景版、対象権限、変更前version、データ上限をadapter側でも検証する。
 
 **採用方針・統合検証中:** Webで最初の新規provider-linked Libraryを扱う際、既存local canonical IndexedDBに通常操作からversionchangeを送らず、host管理の固定名cloud cacheを別に用意する。cacheでも既存canonical schema・owner authority・journal／repository実装を再利用し、同じtargetに複数writerを置かない。新cache参加者のlockとscope gateは失効・drainを含めて検証し、旧tabが参加しないlockだけで旧localの停止を証明しない。Nativeは同じ安全契約を満たす既存SQLite ownerを使い、物理DB分離は必須としない。両hostの実装をrootへ統合し検証中であり、実Google接続・既存local Libraryの連結は未確認である。
 

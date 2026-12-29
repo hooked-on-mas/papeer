@@ -323,6 +323,33 @@ test('a connection reopens the remembered library once listed; explicit disconne
   await h.session.close(); assert.deepEqual(memory, ['remember', 'forget', 'forget']);
 });
 
+test('a host that knows its last activation goes straight into it, without listing first', async () => {
+  const h = harness(), requestId = crypto.randomUUID(); h.bridge.remembered = () => requestId;
+  h.facade.reconnectSaved = async () => h.grant;
+  await h.session.prepare();
+  assert.deepEqual(h.calls.opened, [requestId]); assert.equal(h.calls.list, 0);
+  const state = h.session.getSnapshot(); assert.equal(state.phase, 'ready'); assert.equal(state.connected, true); assert.equal(state.busy, false);
+  h.setRetained(null); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(h.calls.list, 1, 'going back lists the libraries'); assert.equal(h.session.getSnapshot().choices.length, 1);
+  await h.session.close();
+});
+
+test('a last activation that no longer opens leads to the list, and is tried once per launch', async () => {
+  const h = harness(); let tried = 0; h.bridge.remembered = () => 'gone';
+  h.facade.openInstalled = async () => { tried++; throw new Error('native-request-failed'); };
+  await h.session.prepare(); await h.session.connect();
+  const state = h.session.getSnapshot(); assert.equal(state.connected, true); assert.equal(state.phase, 'choosing'); assert.equal(state.choices.length, 1);
+  assert.equal(state.error, '前回のライブラリを開けませんでした。一覧から選んでください。');
+  h.loseProvider(); await h.session.connect();
+  assert.equal(tried, 1); assert.equal(h.session.getSnapshot().error, ''); await h.session.close();
+});
+
+test('an unfinished creation is settled before the last library is reopened', async () => {
+  const h = harness(), pending = crypto.randomUUID(); h.bridge.remembered = () => crypto.randomUUID();
+  h.rows.set(pending, { requestId: pending, title: 'Unfinished', action: 'create', status: 'pending' });
+  await ready(h); assert.deepEqual(h.calls.opened, []); assert.equal(h.session.getSnapshot().pendingGuard, true);
+});
+
 test('a failed automatic reopen keeps the connection and its list', async () => {
   const h = harness();
   h.facade.openSelected = async () => { throw new Error('drive-descriptor-version-changed'); };

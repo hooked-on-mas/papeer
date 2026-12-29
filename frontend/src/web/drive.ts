@@ -300,13 +300,14 @@ export class DriveSession {
     return files;
   }
 
-  async saveSharedEdit(namespace: string, folderId: string, id: string, value: unknown): Promise<void> {
+  async saveSharedEdit(namespace: string, folderId: string, id: string, value: unknown): Promise<{ id: string; version?: string } | undefined> {
     if (!/^[0-9a-f]{64}$/.test(namespace) || !/^[\w-]+$/.test(folderId) || !/^[0-9a-f-]{36,73}$/.test(id)) throw new Error('変更データの保存先が不正です。');
     const boundary = 'papeer_' + crypto.randomUUID();
     const metadata = { name: `edit-${id}.json`, parents: [folderId], mimeType: 'application/json', properties: { papeer: 'edits-v1', scope: namespace, editKind: (value as { kind?: string }).kind ?? '' } };
     const body = [`--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
       `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(value), `--${boundary}--`].join('\r\n');
-    await this.request('?uploadType=multipart&fields=id', async () => undefined, undefined,
+    // The file is made once Drive has answered. An answer that cannot be read only means that it is read back later.
+    return this.request('?uploadType=multipart&fields=id,version', response => response.json().catch(() => undefined), undefined,
       { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body }, true);
   }
 

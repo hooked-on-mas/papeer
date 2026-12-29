@@ -721,7 +721,7 @@ def test_native_owner_routes_create_and_open_with_opaque_handles(tmp_path, monke
         assert client.post('/api/edits/provider-owner/create/prepare', headers=headers, json={'requestId': request, 'title': '開発 Private'}).json()['status'] == 'pending'
         assert client.post('/api/edits/provider-owner/execute', headers=headers, json={'requestId': request}).json()['status'] == 'accepted'
         opened = client.post('/api/edits/provider-owner/open-installed', headers=headers, json={'requestId': request}).json()
-        assert set(opened) == {'leaseId', 'handleId', 'requestId'} and opened['handleId'] != 'route-descriptor'
+        assert set(opened) == {'leaseId', 'handleId', 'requestId', 'title'} and opened['handleId'] != 'route-descriptor'
         assert registry.inspect_handle(headers['Authorization'], issued['leaseId'], opened['handleId'])['scope']['libraryId']
 
 

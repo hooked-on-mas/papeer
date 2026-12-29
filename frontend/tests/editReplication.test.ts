@@ -14,17 +14,16 @@ async function repository() {
   const value = new DurableEditRepository(scope, new EditMemoryDatabase());
   await value.initialize(fixture.document); return value;
 }
-test('upload response loss retains the outbox; pull/resend is idempotent and import receipts stay separate', async () => {
+test('upload response loss retains the outbox; pull/resend is idempotent and each side notes only its own import', async () => {
   const source = await repository(), destination = await repository();
   await source.commit(batch(201));
-  const remote = new Map<string, EditRecord>(), imports: { batchId: string; peerId: string }[] = [];
+  const remote = new Map<string, EditRecord>();
   let loseReply = true;
   const transfer: EditTransferPort = {
-    pull: async () => ({ edits: [...remote.values()], imports: [...imports] }),
+    pull: async () => ({ edits: [...remote.values()], imports: [] }),
     upload: async record => { remote.set(record.batch.id, record); if (loseReply) throw new Error('upload-response-lost'); },
     uploadResource: async () => { throw new Error('unexpected resource'); },
     downloadResource: async () => { throw new Error('unexpected resource'); },
-    imported: async (batchId, peerId) => { imports.push({ batchId, peerId }); },
   };
   const sender = new EditReplication(source, transfer, 'source'), receiver = new EditReplication(destination, transfer, 'destination');
   await assert.rejects(sender.flush(), /upload-response-lost/);
@@ -32,15 +31,15 @@ test('upload response loss retains the outbox; pull/resend is idempotent and imp
   loseReply = false; await receiver.flush(); await sender.flush();
   assert.equal((await source.pending()).length, 0); assert.equal(remote.size, 1);
   assert.deepEqual((await destination.read(fixture.document.id)).heads, [batch(201).id]);
-  assert.ok((await source.receipt(batch(201).id))?.importedBy.includes('destination'));
-  const acknowledgements = imports.length; await receiver.flush(); assert.equal(imports.length, acknowledgements, 'do not create another receipt object on every poll');
+  assert.deepEqual((await destination.receipt(batch(201).id))?.importedBy, ['destination']);
+  assert.deepEqual((await source.receipt(batch(201).id))?.importedBy, ['source'], 'the reply was lost, so the edit was read back; nobody hears of the other device');
 });
 test('logout during pull suspends import/upload while retaining durable pending data', async () => {
   const value = await repository(); await value.commit(batch(201));
   let release!: (value: { edits: EditRecord[]; imports: [] }) => void, uploads = 0;
   let started!: () => void; const pulling = new Promise<void>(resolve => { started = resolve; });
   const sender = new EditReplication(value, { pull: () => new Promise(resolve => { release = resolve; started(); }),
-    upload: async () => { uploads++; }, imported: async () => undefined,
+    upload: async () => { uploads++; },
     uploadResource: async () => { throw new Error('unexpected resource'); },
     downloadResource: async () => { throw new Error('unexpected resource'); } }, 'peer');
   const first = sender.flush(), second = sender.flush(); assert.equal(first, second);
@@ -57,17 +56,16 @@ test('creation transfers verified background before its whole publication; respo
   await source.storeResource({ id: fixture.resource.metadata.id, sha256: fixture.resource.metadata.sha256, mediaType: 'application/pdf', bytes });
   const publication: ContentPublication = fixture.publications[0].value;
   assert.equal((await source.publish(publication)).status, 'durable');
-  const resources = new Map<string, StoredResource>(), publications = new Map<string, EditRecord>(), imports: { batchId: string; peerId: string }[] = [];
+  const resources = new Map<string, StoredResource>(), publications = new Map<string, EditRecord>();
   const order: string[] = []; let loseReply = true, downloads = 0;
   const transfer: EditTransferPort = {
-    pull: async () => ({ edits: [...publications.values()], imports: [...imports], resources: [...resources.values()].map(resource => resource.metadata) }),
+    pull: async () => ({ edits: [...publications.values()], imports: [], resources: [...resources.values()].map(resource => resource.metadata) }),
     uploadResource: async resource => { order.push('resource'); resources.set(resource.metadata.id, structuredClone(resource)); },
     upload: async value => {
       assert.deepEqual(value.publication, publication, 'creation must include its complete content bundle');
       order.push('publication'); publications.set(value.batch.id, structuredClone(value)); if (loseReply) throw new Error('response lost');
     },
     downloadResource: async metadata => { downloads++; return structuredClone(resources.get(metadata.id)!); },
-    imported: async (batchId, peerId) => { imports.push({ batchId, peerId }); },
   };
   const sender = new EditReplication(source, transfer, 'source'), receiver = new EditReplication(target, transfer, 'target');
   await assert.rejects(sender.flush(), /response lost/);
@@ -80,7 +78,7 @@ test('creation transfers verified background before its whole publication; respo
   loseReply = false; await sender.flush(); await receiver.flush();
   assert.deepEqual(await source.pendingPublications(), []);
   assert.equal(downloads, 1, 'polls must not download and parse a durable PDF again');
-  assert.ok((await source.receipt(publication.libraryBatch.id))?.importedBy.includes('target'));
+  assert.deepEqual((await target.receipt(publication.libraryBatch.id))?.importedBy, ['target']);
 });
 
 test('failed/corrupt background import exposes no new item and can retry without a partial publication', async () => {
@@ -92,7 +90,7 @@ test('failed/corrupt background import exposes no new item and can retry without
   const receiver = new EditReplication(target, {
     pull: async () => ({ edits: [{ batch: publication.libraryBatch, publication }], imports: [], resources: [fixture.resource.metadata] }),
     downloadResource: async () => ({ metadata: fixture.resource.metadata, bytes: corrupt ? Uint8Array.of(1) : bytes }),
-    imported: async () => undefined, upload: async () => undefined, uploadResource: async () => undefined,
+    upload: async () => undefined, uploadResource: async () => undefined,
   }, 'target');
   await assert.rejects(receiver.flush(), /resource-hash/);
   await assert.rejects(target.read(publication.content!.id), /missing-target/);
@@ -117,7 +115,7 @@ test('cold duplicate import receipts and uncertain outcomes use durable state', 
         { batchId: batch(202).id, peerId: 'missing' },
       ] }),
       acknowledgePull: async (_batches, receipts) => { acknowledgements.push(receipts); },
-      upload: async () => undefined, imported: async () => undefined,
+      upload: async () => undefined,
       uploadResource: async () => { throw new Error('unexpected resource'); },
       downloadResource: async () => { throw new Error('unexpected resource'); },
     };
@@ -136,22 +134,23 @@ test('cold duplicate import receipts and uncertain outcomes use durable state', 
   }
 });
 
-test('received records can be shown before their receipts are sent, and a waiting screen hears how far the pass is', async () => {
+test('received records can be shown before the pass goes on, and a waiting screen hears how far it is', async () => {
   const value = await repository(), metadata = Array.from({ length: 3 }, () => ({ id: crypto.randomUUID(), sha256: '', mediaType: 'image/png', byteLength: 1 }));
   const bytes = new Uint8Array([1]), { resourceHash } = await import('../src/runtime/edits/contentPublication.ts');
   for (const item of metadata) item.sha256 = await resourceHash(bytes);
-  const seen: string[] = []; let atReceipt: ReturnType<EditReplication['getSnapshot']> | undefined, headsAtReceipt: string[] = [];
+  const seen: string[] = []; let atNote: ReturnType<EditReplication['getSnapshot']> | undefined, headsAtNote: string[] = [];
+  const note = value.acknowledgeImport;
+  value.acknowledgeImport = async (id, peer) => { atNote = receiver.getSnapshot(); headsAtNote = (await value.read(fixture.document.id)).heads; await note(id, peer); };
   const receiver: EditReplication = new EditReplication(value, {
     pull: async options => { options!.progress!(0, 4); options!.progress!(4, 4); return { edits: [{ batch: batch(201) }], imports: [], resources: metadata }; },
     downloadResource: async item => ({ metadata: item, bytes }),
-    imported: async () => { atReceipt = receiver.getSnapshot(); headsAtReceipt = (await value.read(fixture.document.id)).heads; },
     upload: async () => undefined, uploadResource: async () => undefined,
   }, 'peer');
   receiver.subscribe(() => { const { receiving } = receiver.getSnapshot(); if (receiving) seen.push(`${receiving.done}/${receiving.total}`); });
   await receiver.flush();
   assert.deepEqual([...new Set(seen)], ['0/4', '4/4']);
-  assert.equal(atReceipt!.running, true); assert.equal(atReceipt!.received, 1); assert.equal(atReceipt!.receiving, null);
-  assert.deepEqual(headsAtReceipt, [batch(201).id]);
+  assert.equal(atNote!.running, true); assert.equal(atNote!.received, 1); assert.equal(atNote!.receiving, null);
+  assert.deepEqual(headsAtNote, [batch(201).id]);
   assert.deepEqual(receiver.getSnapshot(), { running: false, suspended: false, error: '', receiving: null, received: 1 });
 });
 
@@ -162,14 +161,13 @@ test('records are stored before the files they name, and an edit of such a paper
   const bytes = Uint8Array.from(readFileSync(new URL(`../../tests/fixtures/${fixture.resource.file}`, import.meta.url)));
   const publication: ContentPublication = fixture.publications[0].value, events: string[] = []; let onDrive = true;
   const receiver = new EditReplication(target, {
-    pull: async () => ({ edits: [{ batch: publication.libraryBatch, publication }], imports: [], resources: [metadata],
-      laterImports: async () => { events.push('receipts'); return [{ batchId: publication.libraryBatch.id, peerId: 'other' }]; } }),
+    pull: async () => ({ edits: [{ batch: publication.libraryBatch, publication }], imports: [], resources: [metadata] }),
     upload: async record => { events.push(`upload ${record.batch.id === publication.libraryBatch.id}`); }, uploadResource: async () => { events.push('send file'); },
-    downloadResource: async () => { throw new Error('not in the pass'); }, imported: async () => { events.push('confirm'); }, holdsResource: () => onDrive,
+    downloadResource: async () => { throw new Error('not in the pass'); }, holdsResource: () => onDrive,
   }, 'peer', { look: async () => { events.push('look'); }, open: () => { events.push('open'); } });
   await receiver.flush();
-  assert.deepEqual(events, ['look', 'open', 'confirm', 'receipts']);
-  assert.ok((await target.receipt(publication.libraryBatch.id))?.importedBy.includes('other'));
+  assert.deepEqual(events, ['look', 'open'], 'receiving sends nothing');
+  assert.deepEqual((await target.receipt(publication.libraryBatch.id))?.importedBy, ['peer']);
   assert.deepEqual(await target.resourceMetadata(metadata.id), metadata);
   await assert.rejects(target.readResource(metadata.id), /^EditRejected|resource-bytes-missing/);
   await target.storeResource({ id: metadata.id, sha256: metadata.sha256, mediaType: metadata.mediaType, bytes, expected: metadata });
@@ -180,7 +178,7 @@ test('records are stored before the files they name, and an edit of such a paper
   const maker = new DurableEditRepository(scope, new EditMemoryDatabase(), inspect);
   for (const key of ['document', 'markdown', 'library']) await maker.initialize(fixture[key]);
   await maker.expectResources([metadata]); assert.equal((await maker.publish(publication)).status, 'durable');
-  const transfer = { pull: async () => ({ edits: [], imports: [] }), downloadResource: async () => { throw new Error('unexpected'); }, imported: async () => undefined,
+  const transfer = { pull: async () => ({ edits: [], imports: [] }), downloadResource: async () => { throw new Error('unexpected'); },
     uploadResource: async () => { events.push('send file'); }, upload: async () => { events.push('upload'); }, holdsResource: () => onDrive };
   events.length = 0; onDrive = false; await assert.rejects(new EditReplication(maker, transfer, 'peer').flush(), /resource-bytes-missing/);
   assert.deepEqual(events, []);
@@ -194,4 +192,34 @@ test('many receipts are noted together, once each, and one of an unknown edit is
   for (const { batchId, peerId } of receipts) await one.acknowledgeImport(batchId, peerId);
   await many.acknowledgeImports([...receipts, { batchId: crypto.randomUUID(), peerId: 'x' }]);
   for (const number of [201, 202, 203]) assert.deepEqual(await many.receipt(batch(number).id), await one.receipt(batch(number).id));
+});
+
+test('waiting edits are sent six at once; a failed one or a stop leaves the rest waiting, and none that went out is sent again', async () => {
+  const value = new DurableEditRepository(scope, new EditMemoryDatabase());
+  for (const key of ['document', 'markdown', 'library']) await value.initialize(fixture[key]);
+  let [parent] = (await value.read(scope.libraryId)).heads;
+  for (let position = 0; position < 20; position++) {
+    const id = crypto.randomUUID();
+    assert.equal((await value.commit({ kind: 'library', id, libraryId: scope.libraryId, targetId: scope.libraryId, parents: [parent],
+      changes: [{ type: 'put-folder', folder: { id: crypto.randomUUID(), title: `f${position}`, parentId: null, position } }] } as EditBatch)).status, 'durable');
+    parent = id;
+  }
+  const order = (await value.pendingRecords()).map(record => record.batch.id), sent: string[] = [];
+  let now = 0, most = 0, at: (id: string) => void = () => undefined;
+  const sender: EditReplication = new EditReplication(value, { pull: async () => ({ edits: [], imports: [] }),
+    uploadResource: async () => { throw new Error('unexpected resource'); }, downloadResource: async () => { throw new Error('unexpected resource'); },
+    upload: async record => {
+      most = Math.max(most, ++now); await new Promise(resolve => { setTimeout(resolve, 2); }); now--; sent.push(record.batch.id); at(record.batch.id);
+    } }, 'peer');
+  const waiting = async () => (await value.pendingRecords()).map(record => record.batch.id);
+  at = id => { if (id === order[4]) throw new Error('reply lost'); };
+  await assert.rejects(sender.flush(), /reply lost/);
+  assert.equal(now, 0); assert.deepEqual([...sent].sort(), order.slice(0, 10).sort());
+  assert.deepEqual(await waiting(), [order[4], ...order.slice(10)], 'the five that went out beside it are noted');
+  at = id => { if (id === order[12]) sender.suspend(); };
+  await sender.flush(); const left = await waiting();
+  assert.equal(now, 0); assert.ok(left.length > 0 && left.length < 8); assert.deepEqual(left, order.slice(-left.length));
+  at = () => undefined; await sender.resume();
+  assert.deepEqual(await waiting(), []); assert.equal(most, 6);
+  assert.deepEqual([...sent].sort(), [...order, order[4]].sort(), 'each once, and the failed one again');
 });

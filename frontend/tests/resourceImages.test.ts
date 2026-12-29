@@ -64,7 +64,7 @@ test('ordinary replication uploads image bytes before the referring Markdown ope
   await source.storeResource({ ...metadata, bytes }); await source.commit(images.batch);
   const events: string[] = [];
   const replication = new EditReplication(source, {
-    pull: async () => ({ edits: [], imports: [] }), imported: async () => {},
+    pull: async () => ({ edits: [], imports: [] }),
     uploadResource: async resource => { events.push('resource'); await target.storeResource({ ...resource.metadata, bytes: resource.bytes }); },
     upload: async record => { events.push('edit'); await target.receiveRecords([record]); },
     downloadResource: async () => { throw new Error('unexpected download'); },

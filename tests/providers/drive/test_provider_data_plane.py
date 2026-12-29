@@ -46,7 +46,9 @@ def context(google_http, monkeypatch, tmp_path):  # noqa: F811 - imported pytest
         assert activate_prepared(owner, plan['requestId'])['status'] == 'accepted'
     def put(file_id, value):
         raw = canonical_json(value).encode('utf8')
-        http['files'][file_id] = {'metadata': http['metadata'](file_id, parents=[folder], size=str(len(raw)), properties={'papeer': 'edits-v1', 'scope': scope_namespace(descriptor['scope']), 'editKind': value['kind']}), 'bytes': raw}
+        # A receipt that says what it is would be left alone. Here it is the smallest envelope there is, read like any file that does not.
+        labelled = {} if value['kind'] == 'import-receipt' else {'editKind': value['kind']}
+        http['files'][file_id] = {'metadata': http['metadata'](file_id, parents=[folder], size=str(len(raw)), properties={'papeer': 'edits-v1', 'scope': scope_namespace(descriptor['scope']), **labelled}), 'bytes': raw}
     try: yield host, owner, plan, admit, put, http
     finally: host.close()
 
@@ -55,7 +57,7 @@ def test_join_dataset_reads_actual_scoped_envelopes_before_admission_but_cannot_
     host, owner, plan, _admit, put, _http = context
     storage = host.dataset_storage(owner)
     with pytest.raises(ValueError, match='provider-read-only'):
-        storage.imported(str(uuid.uuid4()), str(uuid.uuid4()))
+        storage.upload_json(*_envelope_to_send())
     with pytest.raises(AuthorityError, match='provider-binding-missing'): host.edit_storage(owner)  # real inactive SQLite binding, not a supplied boolean
     put('manifest', {'kind': 'dataset-manifest', 'manifest': plan['publication']['manifest']})
     put('checkpoint', {'kind': 'repository-checkpoint', 'checkpoint': plan['publication']['checkpoint']})
@@ -72,7 +74,8 @@ def test_admitted_same_id_accepted_post_lost_then_409_replay_and_immutable_recei
     with pytest.raises(ValueError, match='network'): storage.upload_json(logical, value, 'retained-receipt')
     assert storage.upload_json(logical, value, 'retained-receipt') is None
     assert http['created']['retained-receipt'] == 1
-    assert storage.pull()['imports'] == [{'batchId': batch, 'peerId': peer}]
+    assert storage.read_json('retained-receipt') == value
+    before = len(http['requests']); assert storage.pull()['imports'] == [] and not any('retained-receipt' in path for _method, path in http['requests'][before:])
     cold_storage = host.edit_storage(owner)
     assert cold_storage.upload_json(logical, value, 'retained-receipt') is None
     altered = {**value, 'peerId': str(uuid.uuid4())}
@@ -80,7 +83,7 @@ def test_admitted_same_id_accepted_post_lost_then_409_replay_and_immutable_recei
     http['files']['retained-receipt']['bytes'] = b'{}'
     # Real Drive increments version on every server-side content change.
     http['files']['retained-receipt']['metadata']['version'] = '9007199254740994'
-    with pytest.raises(ValueError): storage.pull()
+    with pytest.raises(ValueError): storage.read_json('retained-receipt')
 
 
 def test_binary_resumable_chunking_hash_and_cold_retained_ids(context):
@@ -156,7 +159,7 @@ def test_active_owner_invalidation_stops_data_plane_without_followup_http(contex
     host, owner, _plan, admit, _put, http = context; admit(); storage = host.edit_storage(owner)
     owner.invalidate(); before = len(http['requests'])
     with pytest.raises(AuthorityError, match='provider-operation-invalid'): storage.pull()
-    with pytest.raises(AuthorityError, match='provider-operation-invalid'): storage.imported(str(uuid.uuid4()), str(uuid.uuid4()))
+    with pytest.raises(AuthorityError, match='provider-operation-invalid'): storage.upload_json(*_envelope_to_send())
     assert len(http['requests']) == before
 
 
@@ -227,6 +230,10 @@ def _cache_http(monkeypatch):
         return response
     monkeypatch.setattr(transport, '_open', observed)
     return trace
+
+
+def _envelope_to_send():
+    value = _receipt_value(); return value['batchId'] + '-' + value['peerId'], value
 
 
 def _receipt_value():

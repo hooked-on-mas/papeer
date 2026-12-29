@@ -20,6 +20,7 @@ import type { SurfaceActivationOrigin } from './input/surfaceGestureGate';
 import type { CanonicalManagedInputBundle } from './input/canonicalManagedInput';
 import type { ContentRepository } from '../../runtime/edits/ports';
 import type { PdfSearchHit } from './pdf/pdfTextSearch';
+import type { PageStackPort } from './stack/PageStack';
 
 /** Ephemeral read-only controller registration, never an editing or position authority. */
 export type DocumentPdfSelectionController = {
@@ -39,7 +40,7 @@ export type DocumentPdfSelectionSurface = {
 };
 
 export type DocumentSurfaceView = Pick<DocumentLibraryView,
-  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
+  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'stack' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
   surface: 'original' | 'translated'; active: boolean; status: 'ready' | 'missing' | 'ambiguous';
 };
 
@@ -70,6 +71,10 @@ export type DocumentLibraryView = {
   /** `top` is the newest history entry itself: a new object after every jump, so a jump at the full history cap is noticed too. */
   back: { pageNumber: number; depth: number; top: object } | null; goBack(): void;
   zoom: number; editor: InkEditor; state: DocumentEditState; editable: boolean;
+  /** The document's pages one under another; null while they are shown one at a time. */
+  stack: PageStackPort | null;
+  /** 縦に続けて表示: this device's choice. Absent where it cannot be kept; `possible` is false for a document that has to be shown a page at a time. */
+  continuous?: { on: boolean; possible: boolean; change(on: boolean): void };
   annotation: CanonicalAnnotationFacade;
   pdfSelection: DocumentPdfSelectionSurface;
   inkGesture: PdfInkGestureReadPort;

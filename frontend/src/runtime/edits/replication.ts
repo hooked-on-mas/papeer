@@ -11,14 +11,12 @@ const SUSPENDED = new Error('replication-suspended');
 
 export interface EditTransferPort {
   /** With `dataset`, the published snapshots and what they name; the edits since then only as far as they came along.
-   * `progress` hears how many of the files this pull has to read have been read. With `receiptsLater` the receipts of
-   * other devices are left to `laterImports`: there are as many of them as of all the rest, and no screen waits for them. */
-  pull(options?: { dataset?: boolean; receiptsLater?: boolean; progress?: (done: number, total: number) => void }): Promise<{ edits: EditRecord[]; imports: { batchId: string; peerId: string }[]; laterImports?(): Promise<{ batchId: string; peerId: string }[]>; resources?: ResourceMetadata[]; checkpoints?: RepositoryCheckpoint[]; manifests?: DatasetManifest[] }>;
+   * `progress` hears how many of the files this pull has to read have been read. */
+  pull(options?: { dataset?: boolean; progress?: (done: number, total: number) => void }): Promise<{ edits: EditRecord[]; imports: { batchId: string; peerId: string }[]; resources?: ResourceMetadata[]; checkpoints?: RepositoryCheckpoint[]; manifests?: DatasetManifest[] }>;
   acknowledgePull?(batchIds: string[], receipts: string[], resourceIds: string[]): Promise<void>;
   upload(record: EditRecord): Promise<void>;
   uploadResource(resource: StoredResource): Promise<void>;
   downloadResource(metadata: ResourceMetadata): Promise<StoredResource>;
-  imported(batchId: string, peerId: string): Promise<void>;
   /** This file has been seen there, so it need not be sent. */
   holdsResource?(id: string): boolean;
 }
@@ -34,8 +32,11 @@ export type ReplicationState = { running: boolean; suspended: boolean; error: st
 const PROGRESS_INTERVAL = 200;
 /** One transaction each. */
 const EXPECTED_AT_ONCE = 100;
-/** Receipts are small and independent of each other; a first receive sends hundreds, and notes them here in groups. */
-const RECEIPTS_AT_ONCE = 6, RECEIPT_GROUP = 50;
+/** A first receive notes hundreds of edits as imported here, in groups. */
+const IMPORT_GROUP = 50;
+/** Records that name no file, such as every stroke of the pen, stand for themselves: whoever receives one before its parent keeps it waiting. */
+const RECORDS_AT_ONCE = 6;
+const namedResources = (record: EditRecord) => record.publication ? publicationResourceIds(record.publication) : batchResourceIds(record.batch);
 
 /** A scope's sender outlives its views. Suspend on logout; resume only with that scope's credentials. */
 export class EditReplication {
@@ -75,7 +76,7 @@ export class EditReplication {
         const control = await this.repository.datasetControl();
         if (control) assertDatasetAccess(datasetAccess(control), this.repository.scope, 'edit');
         if (this.state.suspended) return;
-        const incoming = await this.transfer.pull({ receiptsLater: true, progress: (done, total) => this.progress(done, total) });
+        const incoming = await this.transfer.pull({ progress: (done, total) => this.progress(done, total) });
         if (this.state.suspended) return;
         incoming.edits.forEach(assertEditRecord);
         // Initial content is imported explicitly through its completed dataset manifest.
@@ -113,7 +114,7 @@ export class EditReplication {
         } catch (error) { if (error === SUSPENDED) return; throw error; }
         if (this.state.suspended) return;
         await this.repository.receiveRecords(incoming.edits);
-        // The receipts below take a request each. A screen can show what has arrived without waiting for them.
+        // A screen can show what has arrived without waiting for the rest of the pass.
         if (incoming.edits.length) this.update({ receiving: null, received: (this.state.received ?? 0) + 1 });
         this.files?.open();
         const unconfirmed: string[] = [];
@@ -121,18 +122,15 @@ export class EditReplication {
           if (this.state.suspended) return;
           if (!(await this.repository.receipt(id))?.importedBy.includes(this.peerId)) unconfirmed.push(id);
         }
-        // This says durable import, including parent-waiting data. It does not claim adoption/conflict resolution.
-        for (let index = 0; index < unconfirmed.length; index += RECEIPT_GROUP) {
-          const group = unconfirmed.slice(index, index + RECEIPT_GROUP), sent: { batchId: string; peerId: string }[] = [];
-          try {
-            await consumeInOrder(group, async id => { if (this.state.suspended) throw SUSPENDED; await this.transfer.imported(id, this.peerId); },
-              id => { sent.push({ batchId: id, peerId: this.peerId }); }, { ahead: RECEIPTS_AT_ONCE });
-          } catch (error) { if (error === SUSPENDED) return; throw error; }
-          finally { if (sent.length && !this.state.suspended) await this.acknowledgeImports(sent); }
+        // This says durable import, including parent-waiting data. It does not claim adoption/conflict resolution. It stays on
+        // this device: none asks which of the others have an edit, and one more file on Drive for each would be read by them all.
+        for (let index = 0; index < unconfirmed.length; index += IMPORT_GROUP) {
+          if (this.state.suspended) return;
+          await this.acknowledgeImports(unconfirmed.slice(index, index + IMPORT_GROUP).map(batchId => ({ batchId, peerId: this.peerId })));
         }
         if (this.state.suspended) return;
         const receivedReceipts: string[] = [], unrecorded: { batchId: string; peerId: string }[] = [];
-        for (const receipt of [...incoming.imports, ...await incoming.laterImports?.() ?? []]) {
+        for (const receipt of incoming.imports) {
           const local = await this.repository.receipt(receipt.batchId);
           if (local) {
             if (!local.importedBy.includes(receipt.peerId)) unrecorded.push(receipt);
@@ -160,14 +158,25 @@ export class EditReplication {
           }
         };
         const records = (await this.repository.pendingRecords()).sort((a, b) => Number(!!b.publication) - Number(!!a.publication));
+        const alone: EditRecord[] = [];
+        // New items first, then what else names files: one after another, each behind the files it names.
         for (const record of records) {
           assertEditRecord(record);
           if (record.publication) publicationItem(record.publication);
-          await uploadResources(record.publication ? publicationResourceIds(record.publication) : batchResourceIds(record.batch));
+          const resources = namedResources(record);
+          if (!record.publication && !resources.length) { alone.push(record); continue; }
+          await uploadResources(resources);
           if (this.state.suspended) return;
           await this.transfer.upload(record);
           await this.repository.acknowledgeUpload(record.batch.id);
         }
+        const sent = new Set<string>(), note = async (id: string) => { await this.repository.acknowledgeUpload(id); sent.delete(id); };
+        try {
+          await consumeInOrder(alone, async record => { if (this.state.suspended) throw SUSPENDED; await this.transfer.upload(record); sent.add(record.batch.id); },
+            record => note(record.batch.id), { ahead: RECORDS_AT_ONCE });
+        } catch (error) { if (error === SUSPENDED) return; throw error; }
+        // What went out beside a failed one is noted too: sent again, it would be one more file on Drive every time.
+        finally { for (const id of [...sent]) await note(id).catch(() => undefined); }
       } catch (error) { this.update({ error: String(error) }); throw error; }
       finally { this.update({ running: false, ...(this.state.receiving ? { receiving: null } : {}) }); this.flight = undefined; }
     });

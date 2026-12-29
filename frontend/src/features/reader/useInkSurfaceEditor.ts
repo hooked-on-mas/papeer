@@ -100,14 +100,21 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
   };
   const hasClipboard = source.operations ? source.operations.hasClipboard : !!clipboard?.strokes.length;
   const waitingStyle = useRef<{ ids: string[]; color?: string; width?: number } | null>(null);
+  const commitWaitingStyle = useRef(() => {});
   useLayoutEffect(() => {
-    const waiting = waitingStyle.current;
-    if (!waiting || !writable || source.saving || source.inputActive) return;
-    waitingStyle.current = null;
-    const ids = waiting.ids.filter(id => strokes.some(stroke => stroke.id === id));
-    // After an Undo the change it followed is gone, so it goes too.
-    if (ids.length && !source.canRedo) source.operations?.commit({ ...waiting, type: 'style', ids });
+    commitWaitingStyle.current = () => {
+      const waiting = waitingStyle.current;
+      if (!waiting || !writable || source.inputActive) return;
+      waitingStyle.current = null;
+      const ids = waiting.ids.filter(id => strokes.some(stroke => stroke.id === id));
+      // After an Undo the change it followed is gone, so it goes too.
+      if (ids.length && !source.canRedo) source.operations?.commit({ ...waiting, type: 'style', ids });
+    };
+    if (!source.saving) commitWaitingStyle.current();
   });
+  // Turning the page does not wait for the save, so what waits for it is handed over then.
+  const { registerFinalizer } = source;
+  useLayoutEffect(() => registerFinalizer?.(() => commitWaitingStyle.current()), [registerFinalizer]);
   const style = (values: { color?: string; width?: number }) => {
     if (!writable) return;
     if (selected.length) {

@@ -14,7 +14,8 @@ export interface DriveEditStorage {
   assertCurrent(): void | Promise<void>;
   sharedEditFiles(namespace: string): Promise<{ id: string; version?: string | null; kind?: string | null }[]>;
   annotation(id: string): Promise<unknown>;
-  saveSharedEdit(namespace: string, folderId: string, id: string, value: unknown): Promise<void>;
+  /** Resolves with the file it made, where the storage knows it. */
+  saveSharedEdit(namespace: string, folderId: string, id: string, value: unknown): Promise<{ id: string; version?: string } | void>;
   sharedResource(namespace: string, metadata: ResourceMetadata, blobId: string): Promise<Uint8Array>;
   saveSharedResource(namespace: string, folderId: string, resource: StoredResource): Promise<void>;
 }
@@ -78,6 +79,13 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
   const seen = new Map<string, { version?: string | null; digest: string; kind: string }>();
   const pending = new Map<string, Record<string, unknown>>();
   const references = new Map<string, { metadata: ResourceMetadata; blobIds: string[] }>();
+  /** An own file need not be read back: its edit is stored here already. (Read again if Drive raises its version, and compared then.) */
+  const noteSent = async (file: { id: string; version?: string } | void, envelope: { kind: string }) => {
+    if (typeof file?.id !== 'string' || typeof file.version !== 'string') return;
+    // As it would be read back, so that a later reading of the same file compares equal.
+    const asRead: unknown = JSON.parse(JSON.stringify(envelope));
+    seen.set(file.id, { version: file.version, digest: await resourceHash(new TextEncoder().encode(canonicalJson(asRead))), kind: envelope.kind });
+  };
   return {
     async pull(options) {
       const session = await boundSession();
@@ -85,8 +93,9 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       const checkpoints: RepositoryCheckpoint[] = [];
       const manifests: DatasetManifest[] = [];
       const resources = new Map<string, ResourceMetadata>();
-      const listed = await session.sharedEditFiles(await namespace);
-      const take = async (files: typeof listed, watched = true) => {
+      // Earlier versions sent a receipt for every edit they received. Nothing uses them, and there are as many as of all the rest.
+      const listed = (await session.sharedEditFiles(await namespace)).filter(file => file.kind !== 'import-receipt');
+      const take = async (files: typeof listed) => {
         // A first pull reads every envelope, and each read costs a network round trip. Fetch the bodies a few at a time,
         // then validate and record them one by one in listing order exactly as before.
         const bodies = await fetchBodies(files.filter(file => {
@@ -94,7 +103,7 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
           const datasetObject = kind === 'dataset-manifest' || kind === 'repository-checkpoint';
           if (datasetObject && !options?.dataset) return false;
           return !(previous && previous.version === file.version && !datasetObject);
-        }).map(file => file.id), id => session.annotation(id), watched ? options?.progress : undefined);
+        }).map(file => file.id), id => session.annotation(id), options?.progress);
         for (const file of files) {
           const previous = seen.get(file.id);
           const kind = file.kind ?? previous?.kind;
@@ -148,22 +157,12 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       };
       if (options?.dataset) {
         // Opening a library uses its published snapshot only, two files however long the library has been in use. The edits
-        // and receipts since then are left, unseen, for the first ordinary pull; the resource envelopes are read when the
+        // since then are left, unseen, for the first ordinary pull; the resource envelopes are read when the
         // snapshot names resources, to find their bytes. A file that does not say what it is gets read.
-        const later = ['edit-record', 'import-receipt', 'resource'];
+        const later = ['edit-record', 'resource'];
         await take(listed.filter(file => !later.includes(file.kind ?? seen.get(file.id)?.kind ?? '')));
         if (manifests.some(manifest => manifest.resources.length)) await take(listed.filter(file => (file.kind ?? seen.get(file.id)?.kind) === 'resource'));
-      } else {
-        const receipts = listed.filter(file => options?.receiptsLater && (file.kind ?? seen.get(file.id)?.kind) === 'import-receipt');
-        const later = new Set(receipts); await take(listed.filter(file => !later.has(file)));
-        if (receipts.length) {
-          await session.assertCurrent();
-          return { ...structuredClone({ edits, imports, resources: [...resources.values()], checkpoints, manifests }), laterImports: async () => {
-            const known = imports.length; await take(receipts, false);
-            await session.assertCurrent(); return structuredClone(imports.slice(known));
-          } };
-        }
-      }
+      } else await take(listed);
       await session.assertCurrent();
       return structuredClone({ edits, imports, resources: [...resources.values()], checkpoints, manifests });
     },
@@ -196,8 +195,10 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       const stable = structuredClone(record);
       const session = await boundSession();
       assertEditRecord(stable); if (stable.batch.libraryId !== scope.libraryId) throw new Error('batch-scope');
-      await session.saveSharedEdit(await namespace, folderId, stable.batch.id, { kind: 'edit-record', record: stable });
+      const envelope = { kind: 'edit-record', record: stable };
+      const made = await session.saveSharedEdit(await namespace, folderId, stable.batch.id, envelope);
       await session.assertCurrent();
+      await noteSent(made, envelope);
     },
     uploadResource: async resource => {
       resource = structuredClone(resource);
@@ -222,11 +223,6 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
         catch (error) { failure = error; }
       }
       throw failure;
-    },
-    imported: async (batchId, peerId) => {
-      const session = await boundSession();
-      await session.saveSharedEdit(await namespace, folderId, `${batchId}-${peerId}`, { kind: 'import-receipt', batchId, peerId });
-      await session.assertCurrent();
     },
   };
 }

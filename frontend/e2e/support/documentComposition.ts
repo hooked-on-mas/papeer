@@ -573,27 +573,6 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
     assert.equal(read.status,200);assert.equal(Buffer.from(read.bodyBase64,'base64').toString('utf8'),raw);
     return {status:uploaded.status};
   };
-  // Readonly provider evidence for a real private replica's acknowledgement.
-  const hasRemoteImportReceipt=(batchId:string,peerId:string)=>{
-    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    assert.match(batchId,uuid);assert.match(peerId,uuid);let found=false;
-    for(const file of drive.files.values()){
-      if(file.properties?.papeer!=='edits-v1'||file.properties.editKind!=='import-receipt')continue;
-      assert.equal(file.properties.scope,namespace);assert.deepEqual(file.parents,[parentId]);assert.equal(file.mimeType,'application/json');
-      assert.match(file.id,/^[A-Za-z0-9_-]+$/);assert.match(file.version,/^[1-9][0-9]*$/);
-      assert.equal(file.ownedByMe,true);assert.equal(file.trashed,false);assert.equal(file.capabilities.canEdit,true);assert.equal(file.capabilities.canDownload,true);
-      assert.equal(file.size,String(file.bytes.byteLength));assert.ok(Buffer.from(file.body,'utf8').equals(file.bytes),'provider receipt body equals actual bytes');
-      const value=JSON.parse(file.body) as {kind:string;batchId:string;peerId:string};
-      assert.deepEqual(Object.keys(value).sort(),['batchId','kind','peerId']);assert.equal(value.kind,'import-receipt');
-      assert.match(value.batchId,uuid);assert.match(value.peerId,uuid);
-      const logicalId=value.batchId+'-'+value.peerId;assert.equal(file.name,'edit-'+logicalId+'.json');
-      if(file.properties.objectId!==undefined)assert.equal(file.properties.objectId,logicalId);
-      // Native writes sorted canonical JSON; the current Web writer preserves this explicit insertion order.
-      assert.ok(file.body===canonicalJson(value)||file.body===JSON.stringify({kind:'import-receipt',batchId:value.batchId,peerId:value.peerId}),'exact supported provider receipt encoding');
-      if(value.batchId===batchId&&value.peerId===peerId)found=true;
-    }
-    return found;
-  };
   const setIncomingEditListMode=(page:Page,mode:IncomingEditListMode)=>{
     const client=page===native?'native':page===web?'web':null;
     if(!client)throw new Error('genuine-composition-page-required');
@@ -701,7 +680,7 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
     assert.deepEqual(Object.keys(drive.calls).filter(key=>key.startsWith('legacy-web:')),[]);
     const observations={forbidden,errors,unhandled,navigationDiagnostics};t.diagnostic(`Composition browser observations: ${JSON.stringify(observations)}`);
     assert.equal(fs.readFileSync(database,'utf8'),sentinel);assert.deepEqual(fs.readdirSync(legacy),['library.sqlite3']);assert.ok(fs.statSync(path.join(selected,'library.sqlite3')).size>0);
-    assert.ok(records().every(record=>record.batch&&!('checkpoint'in record)),'ordinary transfer never copies checkpoints');if(!options.emptyScope)assert.ok(imports().length>0);
+    assert.ok(records().every(record=>record.batch&&!('checkpoint'in record)),'ordinary transfer never copies checkpoints');assert.deepEqual(imports(),[],'what a peer received stays its own note');
     const storedResources=resources();let expectedResources=options.emptyScope?[]:resourceIds;
     if(!options.emptyScope&&(options.allowImageResources||options.allowAttachmentResources||additional)){
       const checkpoints=await Promise.all(publications.map(async value=>(await repository.read(value.content!.id)).checkpoint));const catalog=options.allowAttachmentResources?await repository.read(scope.libraryId):undefined;
@@ -717,7 +696,6 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
       const peer=await page.evaluate(()=>(window as unknown as {compositionAdmittedPeer():string}).compositionAdmittedPeer());
       const receipt=await page.evaluate(id=>(window as unknown as {compositionRepository(method:string,args:unknown[]):Promise<{durable:boolean;importedBy:string[]}>}).compositionRepository('receipt',[id]),publication.libraryBatch.id);
       assert.equal(receipt.durable,true);assert.ok(receipt.importedBy.includes(peer));
-      assert.ok(imports().some(value=>value.batchId===publication.libraryBatch.id&&value.peerId===peer),'actual private replica acknowledged exact publication for actual admitted peer');
     }
     assert.ok(apiCalls.length>0);assert.ok(apiCalls.every(endpoint=>endpoint.startsWith('/api/edits/')));assertCompositionBrowserObservations(observations);
     const auth=await nativeAuthEvidence();
@@ -729,7 +707,7 @@ export async function openComposition(t: TestContext, engine: 'chromium' | 'webk
   };
   const holdNextCommitReply=()=>{assert.equal(heldReply,undefined);let received!:(id:string)=>void,release!:()=>void;const receivedPromise=new Promise<string>(resolve=>{received=resolve;}),wait=new Promise<void>(resolve=>{release=resolve;});heldReply={received,release,wait};replyReleases.add(release);return{received:receivedPromise,release};};
   const beginContentNavigation=()=>{assert.ok(additional);assert.deepEqual(forbidden,[]);documentModulesAllowed=true;};
-  return{native,web,pages,repository,restartNative,nativeNetworkEvidence:authNetworkEvidence,nativeAuthEvidence,setNativeDriveOffline:(value:boolean)=>{nativeDriveOffline=value;},nativeRestartWitnesses:()=>nativeRestartWitnesses.map(value=>({...value})),documentId,publication,publications,publishThirdPeerRecord,hasRemoteImportReceipt,setIncomingEditListMode,beginContentNavigation,reload,reloadContent,reloadUnavailableContent,committed,committedPayloads,finish,holdNextCommitReply,
+  return{native,web,pages,repository,restartNative,nativeNetworkEvidence:authNetworkEvidence,nativeAuthEvidence,setNativeDriveOffline:(value:boolean)=>{nativeDriveOffline=value;},nativeRestartWitnesses:()=>nativeRestartWitnesses.map(value=>({...value})),documentId,publication,publications,publishThirdPeerRecord,setIncomingEditListMode,beginContentNavigation,reload,reloadContent,reloadUnavailableContent,committed,committedPayloads,finish,holdNextCommitReply,
     browserObservations:()=>({forbidden:[...forbidden],errors:[...errors],unhandled:[...unhandled],navigationDiagnostics:[...navigationDiagnostics]}),published,publishedPayloads,
     /** Read-only copy of every edit record that actually reached the mock Drive (B11: counts of resolution/branch records, not client-side flags). */
     driveRecords:()=>records().map(record=>structuredClone(record)),

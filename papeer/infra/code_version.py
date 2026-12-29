@@ -33,6 +33,7 @@ RENDER_EXCLUDED = {
     "layout/page_selection.py": "入力されたページ範囲の解釈",
     "pdf/__init__.py": "パッケージ定義のみ",
     "pdf/bibliography.py": "書誌情報の読み取り（描画には使わない）",
+    "pdf/pdf_lock.py": "MuPDF を同時に呼ばないための鍵だけ",
     "pdf/pdf_outline.py": "目次の読み取り（描画には使わない）",
     "pdf/pdf_viewer.py": "ビューアーのページ画像",
     "translation/__init__.py": "パッケージ定義のみ",

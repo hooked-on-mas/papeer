@@ -21,6 +21,9 @@ import { useReaderInput } from './input/useReaderInput';
 import type { CanonicalManagedInputBundle } from './input/canonicalManagedInput';
 import { useWorkspaceEditor, useWorkspaceFocusGuard } from '../workspace/WorkspaceCommandContext';
 import { useLocalOnlyLibrary } from '../workspace/LocalOnlyLibrary';
+import { useWorkspacePreferences } from '../workspace/WorkspacePreferences';
+import { SHAPE_KINDS } from '../ink/inkGeometry';
+import type { PageStackPort } from './stack/PageStack';
 import { appendAllowsFocusChange } from '../notes/append/appendAllowsFocusChange';
 import type { NoteAppendInput } from '../notes/append/NoteAppendSession';
 import { useContentNavigation } from './navigation/ContentNavigationContext';
@@ -29,7 +32,7 @@ import { resolveAnnotationLocation } from './navigation/annotationLocation';
 import { selectCanonicalPdfText } from './pdf/canonicalPdfSelection';
 import { captureCanonicalPdfHighlight, canonicalPdfHighlightCaptureProblem } from './pdf/canonicalPdfHighlight';
 import { canonicalPdfResourceBinding } from './pdf/canonicalPdfResource';
-import { hasPdfPointerContact, hasOtherPdfPointerContact, getPdfPointerOwner, isPdfPointerDraining, consumeTerminalSwipe } from './input/usePdfPointerInput';
+import { hasPdfPointerContact, hasOtherPdfPointerContact, getPdfPointerOwner, isPdfPointerDraining, consumeTerminalSwipe, mayTakeOverPage } from './input/usePdfPointerInput';
 import type { PdfInkGestureReadPort } from './pdf/pdfTextGesture';
 import { captureCanonicalPdf } from './pdf/canonicalPdfCapture';
 import { useDocumentOutput } from './output/useDocumentOutput';
@@ -51,6 +54,7 @@ export function DocumentLibraryConnection({ binding, render }: { binding: Docume
   return <DocumentLibraryState key={JSON.stringify([scope.accountId, scope.libraryId, scope.epoch, binding.documentId])} binding={binding} render={render} />;
 }
 
+const noSubscription = () => () => {};
 function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBinding; render(view: DocumentLibraryView): ReactNode }) {
   const nativeGestureActive = useRef(false);
   const inputBundle = useMemo<CanonicalManagedInputBundle>(() => Object.freeze({ kind: 'canonical-managed' }), []);
@@ -69,7 +73,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const settings = binding.inkSettings;
   const reposition = useRef<() => boolean>(() => false);
   const reader = useMemo(() => new ReaderSession({ scope: binding.repository.scope, documentId: binding.documentId,
-    persistence: binding.readerState, canNavigate: () => session.canNavigate() && notebookImportGuard.current(), canReposition: () => notebookImportGuard.current() && (session.canNavigate() || reposition.current()) }), [binding, session]);
+    persistence: binding.readerState, canNavigate: () => session.canMoveView() && notebookImportGuard.current(), canRebind: () => session.canNavigate() && notebookImportGuard.current(),
+    canReposition: () => notebookImportGuard.current() && (session.canMoveView() || reposition.current()) }), [binding, session]);
   const reading = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot);
   const zoom = reader.numericZoom, placement = reading.placement, landing = reading.landing;
   const [title, setTitle] = useState('文書'), [loadError, setLoadError] = useState('');
@@ -169,11 +174,24 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     active: () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active && binding.sessions.getSnapshot().ready,
     inputBlocked: () => nativeGestureActive.current || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current) || !append.canLeave() || !translationCanLeave() });
   notebookImportGuard.current = notebookImport.canLeave;
+  const preferences = useWorkspacePreferences();
+  const continuous = useSyncExternalStore(preferences?.subscribe ?? noSubscription, () => preferences?.getSnapshot().value.continuousPages === true);
+  const documentModel = reader.documentModel, stackSurface = reading.activeSurface, stackFilter = reading.translatedOnly;
+  /** The pages that can stand one under another: all of one PDF, or all paper. */
+  const stackable = useMemo(() => {
+    if (!documentModel) return null;
+    const entries = reader.navigationPageIds.flatMap(id => { const page = reader.resolvePage(stackSurface, id); return page ? [{ id, page }] : []; });
+    const first = entries[0]?.page.background;
+    return first && entries.every(({ page: { background } }) => background.kind === 'paper' ? first.kind === 'paper'
+      : first.kind === 'pdf' && background.resourceId === first.resourceId && background.sourceRevision === first.sourceRevision) ? entries : null;
+  }, [reader, documentModel, stackSurface, stackFilter]); // eslint-disable-line react-hooks/exhaustive-deps -- the filter decides reader.navigationPageIds
+  const stackEntries = continuous && reading.display !== 'split' && stackable && stackable.length > 1
+    && stackable.some(entry => entry.id === reading.pageId) ? stackable : null;
   const primaryPlace = useDocumentReadingPlace({ reader, paneRef, pageId: page?.id ?? '',
-    surfaceKey: `${page?.id}:${page?.backgroundRevision}`, placement, landing });
+    surfaceKey: `${page?.id}:${page?.backgroundRevision}`, placement, landing, stacked: !!stackEntries });
   const referencePlace = useDocumentReferencePlace(reader, referencePaneRef, referenceLease,
     () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
-      && binding.sessions.getSnapshot().ready && session.canNavigate() && append.canLeave() && !isPdfPointerDraining(rootRef.current));
+      && binding.sessions.getSnapshot().ready && session.canMoveView() && append.canLeave() && !isPdfPointerDraining(rootRef.current));
   const companionPage = reading.activeSurface === 'translated' ? originalPage : translatedPage;
   const companionPlace = useDocumentCompanionPlace({ reader, reading, page: companionPage, activePage: page,
     activePaneRef: paneRef,
@@ -264,7 +282,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   }, [navigation, binding.documentId, reader, session, translationCanLeave, notebookCanLeave]);
   useLayoutEffect(() => {
     if (!navigation || !citation || citation.annotation || !initialized || !state.ready || !state.document) return;
-    if (!session.canNavigate()) { navigation.completeCitation(citation.id, 'current-blocked'); return; }
+    if (!session.canMoveView()) { navigation.completeCitation(citation.id, 'current-blocked'); return; }
     const resolved = resolveCitationLocation(citation.target, { libraryId: binding.repository.scope.libraryId, document: state.document });
     if (resolved.status === 'unresolved') { navigation.completeCitation(citation.id, resolved.reason); return; }
     capturePlace();
@@ -281,6 +299,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     void (async () => {
       try {
         if (!alive()) return;
+        // The version asked for is read anew, which has to wait for a save in progress.
+        if (session.getSnapshot().phase === 'saving') { await session.retry(); if (!alive()) return; }
         if (!session.canNavigate()) { navigation.completeCitation(id, 'current-blocked'); return; }
         capturePlace();
         // Same-document requests may name a newly arrived head missing from the retained controller.
@@ -423,12 +443,12 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (pending?.annotation) navigation?.completeCitation(pending.id);
   };
   const changeZoom = (value: number, keepPlace = false) => {
-    if (session.canNavigate()) cancelAnnotationLanding();
+    if (session.canMoveView()) cancelAnnotationLanding();
     if (keepPlace) prepareZoom();
     if (!reader.setZoom(value === 0 ? { kind: 'fit-page' } : { kind: 'scale', value }) && keepPlace) cancelZoom();
   };
   const changeReaderSurface = (change: () => { status: string; reason?: string }, admittedPointer = false) => {
-    if (!initialized || !lifetime.current.active || !session.canNavigate() || isPdfPointerDraining(rootRef.current)
+    if (!initialized || !lifetime.current.active || !session.canMoveView() || isPdfPointerDraining(rootRef.current)
       || !admittedPointer && hasPdfPointerContact(rootRef.current)) return false;
     cancelAnnotationLanding();
     capturePlace();
@@ -437,10 +457,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     setCommandError(''); return true;
   };
   const commands: ReaderCommandPort = {
-    getSnapshot: () => ({ active: session.getSnapshot().ready, blocked: !session.canNavigate(), zoom: reader.numericZoom,
+    getSnapshot: () => ({ active: session.getSnapshot().ready, blocked: !session.canMoveView(), zoom: reader.numericZoom,
       actualZoom: reader.actualZoom, minimumZoom: reader.minimumZoom }),
     dispatch(command) {
-      if (!session.canNavigate() || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current)) return { status: 'blocked' };
+      if (!session.canMoveView() || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current)) return { status: 'blocked' };
       cancelAnnotationLanding();
       let changed = false;
       if (command.type === 'zoom' || command.type === 'zoom-step' || command.type === 'zoom-reset') prepareZoom(command.type === 'zoom' ? command.anchor : undefined);
@@ -461,7 +481,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       return { status: changed ? 'applied' : 'unchanged' };
     },
   };
-  useReaderInput({ inputBundle, rootRef, panes: [paneRef, referencePaneRef], wheelTurns: () => settings.getSnapshot().tool === 'select', resetKey: binding.documentId, commands,
+  useReaderInput({ inputBundle, rootRef, panes: [paneRef, referencePaneRef], wheelTurns: () => !stackEntries && settings.getSnapshot().tool === 'select', resetKey: binding.documentId, commands,
     referenceInput: { paneRef: referencePaneRef, resolve: referencePlace.resolvePort }, nativeGestureActive: active => { nativeGestureActive.current = active; },
     pointerContacts: { hasContact: () => hasPdfPointerContact(rootRef.current) },
     selectionKeyPort: { handleKey: event => pdfSelections.current.get(reader.getSnapshot().activeSurface)?.controller.selectionKeyPort.handleKey(event) ?? 'pass' } });
@@ -506,14 +526,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       setCommandError(''); return reader.setPlacement(target);
     }
     ink.finalize();
-    await session.retry();
+    // Strokes being saved stay with the session, which outlives the pane; a failed save is tried again first.
+    if (session.getSnapshot().phase !== 'saving') await session.retry();
     if (!stillCurrent() || !initializedRef.current || !lifetime.current.active || lifetime.current.generation !== generation
       || !binding.sessions.getSnapshot().active || !binding.sessions.isScopeWritable() || deletedRef.current) return false;
     if (!session.getSnapshot().ready && session.canNavigate()) await session.refresh();
     if (!initializedRef.current || !lifetime.current.active || lifetime.current.generation !== generation
       || !binding.sessions.getSnapshot().active || !binding.sessions.isScopeWritable() || !stillCurrent() || deletedRef.current || nativeGestureActive.current
       || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current) || !append.canLeave()) return false;
-    if (!session.getSnapshot().ready || !session.canNavigate()) {
+    if (!session.getSnapshot().ready || !session.canMoveView() || !['idle', 'saving'].includes(session.getSnapshot().phase)) {
       setCommandError('入力を確定またはキャンセルし、保存を確認してから表示位置を変更してください。'); return false;
     }
     if (!stillCurrent() || !binding.sessions.isScopeWritable()) return false;
@@ -532,7 +553,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     return installHighlightDiagnostic(pane, getter);
   });
   const sourcePage = () => {
-    if (!initializedRef.current || !lifetime.current.active || !binding.sessions.getSnapshot().active || !session.canNavigate()) return null;
+    if (!initializedRef.current || !lifetime.current.active || !binding.sessions.getSnapshot().active || !session.canMoveView()) return null;
     const document = session.getSnapshot().document;
     const active = reader.getSnapshot();
     const collection = active.activeSurface === 'translated' ? document?.translation?.pages : document?.pages;
@@ -655,6 +676,24 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         } });
     });
   };
+  const stack: PageStackPort | null = !stackEntries ? null : { entries: stackEntries, currentId: reading.pageId, landing: reading.landing,
+    displayed: accepted => displayedPage(accepted, reading.activeSurface) ?? accepted,
+    writes: pointerType => {
+      const { mode, tool, fingerDraw } = settings.getSnapshot();
+      if (mode !== 'ink') return true;
+      if (tool === 'select' || pointerType === 'touch' && !fingerDraw) return false;
+      return tool === 'capture' || ink.editor.visible && !ink.editor.locked && (['pen', 'highlighter', 'eraser', 'region', 'lasso', 'text'].includes(tool) || SHAPE_KINDS.includes(tool));
+    },
+    follow: (id, place, pointer) => {
+      const root = rootRef.current, current = reader.getSnapshot();
+      if (!root || !initializedRef.current || !lifetime.current.active || !binding.sessions.getSnapshot().active || !session.canMoveView()
+        || nativeGestureActive.current || isPdfPointerDraining(root) || (pointer ? !mayTakeOverPage(root, pointer) : hasPdfPointerContact(root))) return false;
+      // Text that has been selected is kept while it is only scrolled past.
+      if (!pointer && pdfSelections.current.get(current.activeSurface)?.controller.readSelection()) return false;
+      if (!reader.follow(id, place)) return false;
+      if (candidateRef.current) setAnnotationCandidate(null);
+      return true;
+    } };
   const surfaceView = (surface: 'original' | 'translated'): DocumentSurfaceView => {
     const active = reading.activeSurface === surface;
     const targetPage = surface === 'original' ? originalPage : translatedPage;
@@ -667,7 +706,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
       inkGesture: surface === 'original' ? originalInkGesture : translatedInkGesture,
       inkGestureRef: surface === 'original' ? originalInkGestureRef : translatedInkGestureRef,
-      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime,
+      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null,
       editable: active && targetInk.ready && !deleted, reportViewport: metrics => {
         if (active) reportViewport(metrics);
         else if (targetPage) companionPlace.viewportReady(`${targetPage.id}:${targetPage.backgroundRevision}`, metrics);
@@ -677,7 +716,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         const pane = (surface === 'original' ? originalPaneRef : translatedPaneRef).current;
         consumeTerminalSwipe(proof, rootRef.current, pane, stillValid => {
           if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !binding.sessions.getSnapshot().active
-            || nativeGestureActive.current || !append.canLeave() || !session.canNavigate()
+            || nativeGestureActive.current || !append.canLeave() || !session.canMoveView()
             || reader.getSnapshot().activeSurface !== surface || reader.getSnapshot().surfacePageId !== targetPage?.id) return false;
           cancelAnnotationLanding(); capturePlace();
           return stillValid() && reader.step(amount);
@@ -687,7 +726,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       capture: bounds => { if (active && !deleted) capture(bounds); } };
   };
   const referenceCommandAllowed = () => initializedRef.current && lifetime.current.active && !deletedRef.current
-    && binding.sessions.getSnapshot().active && session.canNavigate() && append.canLeave()
+    && binding.sessions.getSnapshot().active && session.canMoveView() && append.canLeave()
     && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current) && !isPdfPointerDraining(rootRef.current);
   const referenceControls = {
     pinned: reading.reference.mode === 'pinned',
@@ -721,7 +760,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     pointerLease: referenceLease, zoom: reading.reference.zoom.kind === 'fit-page' ? 0 : reading.reference.zoom.value,
     setZoom: referencePlace.setGestureZoom, allowContinuation: referencePlace.continuationAllowed,
     allowTouch: () => { const port = referencePlace.resolvePort(); const proof = port?.getSnapshot(); return !!proof?.active && !proof.blocked && initializedRef.current && lifetime.current.active && !deletedRef.current
-      && binding.sessions.getSnapshot().active && session.canNavigate() && append.canLeave() && !isPdfPointerDraining(rootRef.current); },
+      && binding.sessions.getSnapshot().active && session.canMoveView() && append.canLeave() && !isPdfPointerDraining(rootRef.current); },
     reportMeasurement: referencePlace.reportMeasurement,
   } } : { status: 'unavailable', reason: deleted ? 'この文書は削除されています。' : '固定されたページを表示できません。' };
   const backLocation = reading.back[reading.back.length - 1], backIndex = backLocation ? pages.findIndex(value => value.id === backLocation.pageId) : -1;
@@ -742,7 +781,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     inkGestureRef: reading.activeSurface === 'original' ? originalInkGestureRef : translatedInkGestureRef,
     pointerLifetimeKey: reading.activeSurface === 'original' ? originalPointerLifetime : translatedPointerLifetime,
     pdfTextCommands: { canBegin: page?.background.kind === 'pdf' && initialized && registry.active && settings.getSnapshot().mode === 'ink'
-      && settings.getSnapshot().tool === 'select' && session.canNavigate(), copy: copyPdfSelection, highlight: createPdfHighlight },
+      && settings.getSnapshot().tool === 'select' && session.canMoveView(), copy: copyPdfSelection, highlight: createPdfHighlight },
     annotationRenderGeneration: surfaceGeneration,
     annotationCandidate: !annotationCandidate ? null : {
       cancel: () => setAnnotationCandidate(null),
@@ -773,7 +812,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     pdfSearchHit,
     pdfLinks: {
       admit: source => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
-        && session.canNavigate() && append.canLeave() && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current)
+        && session.canMoveView() && append.canLeave() && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current)
         && !isPdfPointerDraining(rootRef.current) && reader.getSnapshot().surfacePageId === source.id
         && reader.resolvePage(reader.getSnapshot().activeSurface)?.backgroundRevision === source.backgroundRevision
         && ink.editor.tool === 'select' && ink.annotation.mode === 'ink',
@@ -791,7 +830,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       },
     },
     pdfSearch: { pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null), navigate: hit => {
-      if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canNavigate() || !append.canLeave()) return false;
+      if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canMoveView() || !append.canLeave()) return false;
       const surface = reading.activeSurface;
       const current = surface === 'translated' ? session.getSnapshot().document?.translation?.pages : session.getSnapshot().document?.pages;
       if (!current?.some(value => value.id === hit.pageId && value.backgroundRevision === hit.backgroundRevision)) return false;
@@ -841,7 +880,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       : reading.error ? '表示位置を保存できません。再試行してください。' : '') || (state.error ? '書き込みを保存できません。内容を保持しています。再試行してください。' : ''), status,
     errorDismissOnly: !loadError && !assetError && !!commandError,
     page, asset: asset.asset, assetError: asset.error, assetWaiting: asset.waiting, retryAsset,
-    pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, back: backTarget, goBack: () => { commands.dispatch({ type: 'history', direction: 'back' }); }, zoom, editor: ink.editor, state,
+    pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, stack,
+    continuous: preferences ? { on: continuous, possible: reading.display !== 'split' && !!stackable,
+      change: on => { if (session.canMoveView()) { capturePlace(); preferences.set({ continuousPages: on ? true : undefined }); } } } : undefined,
+    back: backTarget, goBack: () => { commands.dispatch({ type: 'history', direction: 'back' }); }, zoom, editor: ink.editor, state,
     editable: ink.ready && !deleted && binding.sessions.isScopeWritable(), translationImport, rootRef, paneRef, referencePaneRef, landing, reportViewport, changeZoom,
     swipe: () => {},
     move: amount => { commands.dispatch({ type: 'step', amount }); }, jump: value => { commands.dispatch({ type: 'jump', page: value }); },
@@ -850,7 +892,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     retry, syncDisabled: replication.suspended, sync: () => { if (!binding.replication.getSnapshot().suspended) void synchronize(); }, checkout: version => { session.checkout(version); },
     allowTouch: () => settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive, capture: bounds => { if (!deleted) capture(bounds); }, output,
     noteAppend: page?.background.kind !== 'pdf' && !appendState.request ? null : {
-      state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canNavigate() && append.canLeave(), includeInk,
+      state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canMoveView() && append.canLeave(), includeInk,
       changeIncludeInk: setIncludeInk, quoteSelection, startCapture,
       submit: id => { void append.submit(id); }, retry: () => { void append.retry(); },
       // The new note belongs to this document, so it appears under it and in its 付属 panel.

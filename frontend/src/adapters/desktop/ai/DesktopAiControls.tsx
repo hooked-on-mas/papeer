@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui/tabs';
+import { cn } from '../../../lib/utils';
 import { sourceStatus, startSummary, startTranslate, type AiSourceStatus } from './aiApi.ts';
 import { ensureUploaded, registerTranslation, saveSummary, sourceResourceId, translationRegistered, type AiSource } from './aiDocument.ts';
 import { aiJobs, type AiJobState } from './aiJobs.ts';
@@ -130,9 +131,9 @@ function AiControls({ view, binding }: { view: DocumentLibraryView; binding: Doc
 
   return <>
     <Button type="button" variant="ghost" size="sm" disabled={!source} title={running ? label : 'AIで翻訳・要約を作る'} aria-label={label}
-      className={running ? 'shrink-0 bg-accent text-primary' : 'shrink-0 text-foreground/75'}
+      className={cn('shrink-0 group-data-writing/bar:@min-[30rem]/ink:@max-[34rem]/ink:hidden', running ? 'bg-accent text-primary' : 'text-foreground/75')}
       onClick={() => setOpen(true)}>
-      <Languages className={running ? 'motion-safe:animate-pulse' : undefined} /><span className="hidden whitespace-nowrap @min-[48rem]/ink:inline">{label}</span>
+      <Languages className={running ? 'motion-safe:animate-pulse' : undefined} /><span className="hidden whitespace-nowrap @min-[52rem]/ink:inline group-data-writing/bar:@max-[60rem]/ink:hidden">{label}</span>
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">

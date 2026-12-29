@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
@@ -16,12 +16,14 @@ from fastapi.responses import FileResponse
 
 from papeer.ai.ai_work import CachedPaper
 from papeer.infra.errors import Invalid, NotFound
-from papeer.ai.service import PaperService
 from papeer.ai.summary.scope import validate_summary_pages
 from papeer.layout.page_selection import parse_page_selection
 from sidecar import deps
 from sidecar.lifecycle.job_types import JobKind, JobStarted
 from sidecar.schemas.ai_jobs import AiSourceStatus, AiSummary, ArticleRequest, TranslateRequest
+
+if TYPE_CHECKING:
+    from papeer.ai.service import PaperService
 
 router = APIRouter(dependencies=[Depends(deps.verify_token)])
 
@@ -31,6 +33,12 @@ _IMAGE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.png")
 
 def _paper(sha256: str) -> CachedPaper:
     return CachedPaper(deps.get_ai_work_dir(), sha256)
+
+
+def _service(paper: CachedPaper, provider: Any, cancel: threading.Event, progress: Any) -> PaperService:
+    # Loaded by the first job, not when the app starts: it brings in the whole PDF engine.
+    from papeer.ai.service import PaperService
+    return PaperService(paper, provider, cancel, progress=progress)
 
 
 @router.get("/api/ai/sources/{sha256}", response_model=AiSourceStatus)
@@ -57,7 +65,7 @@ def translate_source(sha256: str, body: TranslateRequest) -> JobStarted:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()
-        service = PaperService(paper, provider, cancel, progress=progress)
+        service = _service(paper, provider, cancel, progress)
         return service.translate(paper.paper_id, pages=selected)
 
     return deps.submit_job(JobKind.TRANSLATE, action, paper.paper_id)
@@ -92,7 +100,7 @@ def summarize_source(sha256: str, body: ArticleRequest) -> JobStarted:
         provider = deps.provider_for(settings, cancel)
         progress("本文を解析しています…")
         paper.document()
-        service = PaperService(paper, provider, cancel, progress=progress)
+        service = _service(paper, provider, cancel, progress)
         content = service.article(paper.paper_id, pages=selected)
         return {"content": content, "usage": service.usage()}
 

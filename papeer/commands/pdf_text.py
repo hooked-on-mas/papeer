@@ -7,7 +7,7 @@ from pathlib import Path
 import pymupdf
 
 from papeer.infra.fileio import atomic_write_json
-from papeer.pdf.pdf_engine import PDF_LOCK
+from papeer.pdf.pdf_lock import PDF_LOCK
 
 # Raise it when the extraction changes, so that older cache files are made again.
 CACHE_VERSION = 1

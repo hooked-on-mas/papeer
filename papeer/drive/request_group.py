@@ -1,6 +1,6 @@
 """Host-private bounded HTTP cancellation. No credential or authority mutation.
 
-One timer per active pass, no worker pool. Socket shutdown interrupts active
+One timer per active pass, which its helper threads (read_ahead.py) share. Socket shutdown interrupts active
 headers/body reads. OS DNS resolution itself is not synchronously cancellable;
 registration and post-connect checks reject a late connection after cancellation.
 

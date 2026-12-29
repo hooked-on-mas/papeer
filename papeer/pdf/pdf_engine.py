@@ -5,7 +5,6 @@ from dataclasses import dataclass, field, replace
 import logging
 from pathlib import Path
 import re
-import threading
 from io import BytesIO
 from typing import Callable
 
@@ -16,6 +15,7 @@ from papeer.pdf.bibliography import extract_bibliography
 from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap_math, trailing_bitmap_mark
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
+from papeer.pdf.pdf_lock import PDF_LOCK
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_math_labels import draw_math_labels
@@ -39,9 +39,6 @@ from papeer.pdf.pdf_typography import (FONT_CSS, LIGHT_TEXT_COLOR, TEXT_COLOR, T
 
 
 logger = logging.getLogger(__name__)
-
-# MuPDF must not be called concurrently from the UI and background jobs.
-PDF_LOCK = threading.RLock()
 
 
 @dataclass

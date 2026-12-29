@@ -77,3 +77,14 @@ test('a persisted JSON null query is corruption, distinct from an absent prefere
   assert.throws(() => query.read(), /library-query-preference-invalid/);
   assert.equal(raw, 'null', 'a failed read never rewrites the malformed cache');
 });
+
+test('showing the pages one under another is kept only while it is on', () => {
+  const writes: WorkspacePreference[] = [];
+  const session = new WorkspaceSession({ scope, read: () => dark, write: value => writes.push(value) }, () => true);
+  assert.equal(session.getSnapshot().value.continuousPages, undefined);
+  assert.equal(session.set({ continuousPages: true }), true); assert.deepEqual(writes[writes.length - 1], { ...dark, continuousPages: true });
+  assert.deepEqual(workspacePreference(writes[writes.length - 1]), { ...dark, continuousPages: true });
+  assert.equal(session.set({ continuousPages: undefined }), true); assert.deepEqual(writes[writes.length - 1], dark);
+  assert.equal('continuousPages' in writes[writes.length - 1], false);
+  assert.throws(() => workspacePreference({ ...dark, continuousPages: false }), /workspace-preference-invalid/);
+});

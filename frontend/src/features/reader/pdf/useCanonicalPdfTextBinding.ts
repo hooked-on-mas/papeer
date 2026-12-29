@@ -26,6 +26,7 @@ type Drawing = {
   drawnWidth: number;
   pixelRatio: number;
   rotation: number | undefined;
+  stacked: boolean;
   mount: HTMLElement | null;
   canvasReady: boolean;
   textReady: boolean;
@@ -99,12 +100,14 @@ function sourcePageProblem(source: Source): CanonicalPdfHighlightRefusal | null 
  * resource page change may supply numPages, while old Page/text/draw callbacks
  * and previous-resource/retry-URL/unmounted Document callbacks must be ignored.
  */
-export function useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, rotation, pageRef, settled,
+export function useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, rotation, stacked = false, pageRef, settled,
   onPdfTextSurface, refitAfterFonts }: {
   asset: CanonicalPdfAsset | null;
   drawnWidth: number;
   pixelRatio: number;
   rotation?: number;
+  /** Changing it puts the page into other surroundings, where it is drawn from the start. */
+  stacked?: boolean;
   pageRef: RefObject<HTMLElement | null>;
   settled: boolean;
   onPdfTextSurface?: (binding: CanonicalPdfTextBinding | null) => void;
@@ -117,9 +120,9 @@ export function useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, rota
   }, [resourceIdentity]);
   const source = useMemo<Source | null>(() => asset && resource ? { asset: fixedAsset(asset), resource,
     page: null, textContent: null, error: null, refresh: null } : null, [asset, resource]);
-  const drawing = useMemo<Drawing>(() => ({ source, drawnWidth, pixelRatio, rotation,
+  const drawing = useMemo<Drawing>(() => ({ source, drawnWidth, pixelRatio, rotation, stacked,
     mount: null, canvasReady: false, textReady: false, epoch: 0, binding: null, fonts: null }),
-  [source, drawnWidth, pixelRatio, rotation]);
+  [source, drawnWidth, pixelRatio, rotation, stacked]);
   const active = useRef<Drawing | null>(null);
   const isSettled = useRef(false);
   const [publication, setPublication] = useState<Publication | null>(null);

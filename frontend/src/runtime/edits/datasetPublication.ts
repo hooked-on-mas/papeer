@@ -65,7 +65,7 @@ export async function readPublishedDataset(scope: EditScope, transfer: Pick<Edit
 }
 
 export async function importPublishedDataset(repository: ContentRepository,
-  transfer: Pick<EditTransferPort, 'pull' | 'downloadResource' | 'imported'>, manifestId: string, peerId: string, signal?: AbortSignal): Promise<DatasetManifest> {
+  transfer: Pick<EditTransferPort, 'pull' | 'downloadResource'>, manifestId: string, peerId: string, signal?: AbortSignal): Promise<DatasetManifest> {
   const { manifest, checkpoint } = await readPublishedDataset(repository.scope, transfer, manifestId, signal);
   const missing: ResourceMetadata[] = [];
   for (const expected of manifest.resources) {
@@ -88,10 +88,7 @@ export async function importPublishedDataset(repository: ContentRepository,
   signal?.throwIfAborted(); await repository.installDataset(manifest, checkpoint);
   for (const { batch } of checkpoint.edits) {
     signal?.throwIfAborted();
-    if (!(await repository.receipt(batch.id))?.importedBy.includes(peerId)) {
-      await transfer.imported(batch.id, peerId);
-      await repository.acknowledgeImport(batch.id, peerId);
-    }
+    if (!(await repository.receipt(batch.id))?.importedBy.includes(peerId)) await repository.acknowledgeImport(batch.id, peerId);
   }
   return manifest;
 }

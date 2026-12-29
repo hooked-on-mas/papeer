@@ -87,6 +87,16 @@ test('mapping replacement is guarded as a whole; annotation-only read model upda
   reader.flush();
 });
 
+test('while a save goes on the reader moves among the pages it knows, and takes over changed pages afterwards', () => {
+  const h = harness(), document = translatedDocument(); delete document.translation; let saving = false;
+  const reader = new ReaderSession({ scope, documentId, persistence: h.port, canNavigate: () => true, canRebind: () => !saving });
+  assert.equal(reader.reconcileDocument(document), true); saving = true;
+  const shorter = { ...document, pages: document.pages.slice(0, 1) };
+  assert.equal(reader.reconcileDocument(shorter), false); assert.equal(reader.step(1), true);
+  assert.equal(reader.getSnapshot().pageId, document.pages[1].id);
+  saving = false; assert.equal(reader.reconcileDocument(shorter), true); assert.equal(reader.getSnapshot().pageId, document.pages[0].id);
+});
+
 test('ambiguous, stale and orphan translation mappings never fabricate routes; empty filter preserves original', () => {
   const doc = translatedDocument(), h = harness(), reader = h.open();
   doc.translation!.bindings[1].candidates = structuredClone(doc.translation!.bindings[0].candidates);
@@ -492,4 +502,19 @@ test('a page that already fits the pane has no fit-width default, and an old sav
   assert.equal(session.applyDefaultZoom(true), false); assert.deepEqual(session.getSnapshot().zoom, { kind: 'fit-page' });
   const old: SavedReaderState = { version: 1, pageId: b, zoom: { kind: 'scale', value: 1.5 }, placement: 'center', positions: {}, back: [], forward: [] };
   const restored = harness(old).open(); assert.equal(restored.getSnapshot().zoomChosen, true);
+});
+
+test('following the view to another page keeps its place, scrolls nothing and is no entry of the history', () => {
+  const h = harness(), reader = h.open(); reader.reconcileDocument(translatedDocument());
+  reader.jump(b); const history = reader.getSnapshot().back.length, landing = reader.getSnapshot().landing.id;
+  assert.equal(reader.follow(c, { x: .5, y: -.25 }), true);
+  const now = reader.getSnapshot();
+  assert.equal(now.pageId, c); assert.equal(now.landing.still, true); assert.notEqual(now.landing.id, landing); assert.equal(now.back.length, history);
+  assert.equal(now.positions[c].y, -.25);
+  assert.equal(reader.follow(c, { x: .5, y: 0 }), false); assert.equal(reader.follow(id(99), { x: .5, y: 0 }), false);
+  assert.equal(reader.follow(b, { x: NaN, y: 0 }), false);
+  h.block(true); assert.equal(reader.follow(b, { x: .5, y: 0 }), false); h.block(false);
+  // Going to a page afterwards scrolls again.
+  assert.equal(reader.jump(a), true); assert.ok(!reader.getSnapshot().landing.still); reader.flush();
+  assert.equal(h.open().getSnapshot().positions[c].y, -.25);
 });

@@ -73,7 +73,7 @@ test('a newer stop supersedes an older resume waiting for an existing sync fligh
   } as unknown as LocalHostAuthority;
   const unexpected = async (): Promise<never> => { throw new Error('network-or-import-after-stop'); };
   const replication = createProviderReplication(authority,{} as HostLease,{scope} as ActiveLibraryProof,
-    {pull:unexpected,upload:unexpected,uploadResource:unexpected,downloadResource:unexpected,imported:unexpected},
+    {pull:unexpected,upload:unexpected,uploadResource:unexpected,downloadResource:unexpected},
     {signal:()=>group.signal,cancel:()=>group.abort(),renew:()=>{renewals++;if(group.signal.aborted)group=new AbortController();}});
   const original = replication.resume(); await entered;
   const olderResume = replication.resume(), stopped = replication.suspendAndWait();
@@ -108,7 +108,7 @@ function providerTimerFixture(beforeAcquire: (call: number, signal: AbortSignal)
   } as unknown as LocalHostAuthority;
   const unexpected = async (): Promise<never> => { assert.fail('no transfer after denied repository capture'); };
   const replication = createProviderReplication(authority, {} as HostLease, { scope } as ActiveLibraryProof,
-    { pull: unexpected, upload: unexpected, uploadResource: unexpected, downloadResource: unexpected, imported: unexpected },
+    { pull: unexpected, upload: unexpected, uploadResource: unexpected, downloadResource: unexpected },
     { signal: () => group.signal, cancel: () => group.abort(), renew: () => { renewals++; if (group.signal.aborted) group = new AbortController(); } });
   return { replication, denied, counts: () => ({ acquisitions, captures, renewals, releases }) };
 }
@@ -181,7 +181,7 @@ function providerVerifyFixture(files: number, onDownload: (index: number) => voi
   const unexpected = async (): Promise<never> => { assert.fail('nothing to send'); };
   const metadata = Array.from({ length: files }, (_, index) => ({ id: crypto.randomUUID(), sha256: String(index).padStart(64, '0'), mediaType: 'image/png', byteLength: 1 }));
   const replication = createProviderReplication(authority, {} as HostLease, { scope } as ActiveLibraryProof, {
-    pull: async () => ({ edits: [], imports: [], resources: metadata }), upload: unexpected, uploadResource: unexpected, imported: unexpected,
+    pull: async () => ({ edits: [], imports: [], resources: metadata }), upload: unexpected, uploadResource: unexpected,
     downloadResource: async item => { onDownload(downloads++); return { metadata: item, bytes: new Uint8Array([1]) }; },
   }, { signal: () => group.signal, cancel: () => group.abort(), renew: () => { if (group.signal.aborted) group = new AbortController(); } }, undefined, async () => metadata);
   const arrivals = scopeArrivals(authority, scope);
@@ -205,6 +205,23 @@ test('Google is asked about the library file every ten seconds, not around every
   const back = providerVerifyFixture(3, index => { if (index === 1) t.mock.timers.setTime(Date.now() - 60_000); });
   await back.receive(); await back.replication.suspendAndWait();
   assert.ok(back.counts().refreshes >= 2, 'a clock set back does not stretch an old answer');
+});
+
+test('edits sent side by side share one question to Google when its answer has grown old', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const scope = { accountId: crypto.randomUUID(), libraryId: crypto.randomUUID(), epoch: crypto.randomUUID() }, group = new AbortController();
+  const records = Array.from({ length: 6 }, (_, position) => ({ batch: { kind: 'library', id: crypto.randomUUID(), libraryId: scope.libraryId, targetId: scope.libraryId,
+    parents: [crypto.randomUUID()], changes: [{ type: 'put-folder', folder: { id: crypto.randomUUID(), title: 'f', parentId: null, position } }] } }));
+  let steps = 0, refreshes = 0; const sent: string[] = [];
+  const authority = { admittedPeerId: () => crypto.randomUUID(), beginProviderSync: async () => ({ assertCurrent() {}, release() {} }), captureProviderReplication: () => ({}),
+    withOperationDatabase: async () => steps++ ? records : undefined, refreshProvider: async () => { refreshes++; await settleProviderTimers(); } } as unknown as LocalHostAuthority;
+  const unexpected = async (): Promise<never> => { assert.fail('only edits to send'); };
+  const replication = createProviderReplication(authority, {} as HostLease, { scope } as ActiveLibraryProof, {
+    pull: async () => ({ edits: [], imports: [] }), uploadResource: unexpected, downloadResource: unexpected,
+    upload: async record => { if (!sent.length) t.mock.timers.setTime(Date.now() + VERIFY_INTERVAL); sent.push(record.batch.id); await settleProviderTimers(); },
+  }, { signal: () => group.signal, cancel: () => group.abort(), renew() {} }, undefined, async () => []);
+  await replication.resume(); await replication.suspendAndWait();
+  assert.deepEqual(sent, records.map(record => record.batch.id)); assert.equal(refreshes, 2, 'once after the pull, once for all six');
 });
 
 test('a login lost while files arrive stops them without asking Google, and stores none after it', { timeout: 5000 }, async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentLibraryView } from './DocumentLibraryConnection';
 import { CanonicalPaperBackground } from '../notebooks/CanonicalPaperBackground';
 import { CanonicalPageAnnotations } from './annotations/CanonicalPageAnnotations';
@@ -7,6 +7,9 @@ import { useCanonicalAnnotationReadiness } from './annotations/useCanonicalAnnot
 import { InkOverlay } from './InkOverlay';
 import { usePdfPointerInput } from './input/usePdfPointerInput';
 import { fitWidthFor, pageWidthFor, ZOOM_FIT_PAGE } from './zoomLevels';
+import { stackLayout } from './stack/stackLayout';
+import { PageStack } from './stack/PageStack';
+import { StackedPageAnnotations } from './stack/StackedPageAnnotations';
 
 /** Space kept around the page, as in the PDF reader, so that a whole page is not cut off at the pane's edge. */
 const PAPER_PADDING = 16;
@@ -18,8 +21,12 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const page = view.page, key = page?.id ?? '', ratio = page ? page.heightPt / page.widthPt : 1;
-  const fitWidth = fitWidthFor(room.width - PAPER_PADDING * 2), fitPageWidth = pageWidthFor(ZOOM_FIT_PAGE, fitWidth, room.height - PAPER_PADDING * 2, ratio);
-  const drawnWidth = pageWidthFor(view.zoom, fitWidth, room.height - PAPER_PADDING * 2, ratio);
+  const fitWidth = fitWidthFor(room.width - PAPER_PADDING * 2), fitHeight = room.height - PAPER_PADDING * 2;
+  const stack = view.stack, entries = stack?.entries;
+  const stacked = useMemo(() => entries ? stackLayout(entries.map(({ id, page }) => ({ id, widthPt: page.widthPt, heightPt: page.heightPt })),
+    { zoom: view.zoom, fitWidth, fitHeight, border: 0 }) : null, [entries, view.zoom, fitWidth, fitHeight]);
+  const fitPageWidth = stacked ? stacked.fitPageWidth : pageWidthFor(ZOOM_FIT_PAGE, fitWidth, fitHeight, ratio);
+  const drawnWidth = pageWidthFor(view.zoom, fitWidth, fitHeight, ratio);
   const ready = room.width > 0 && room.height > 0;
   useCanonicalAnnotationReadiness({ page, ready, available: view.annotation.available, generation: view.annotationRenderGeneration, report: view.reportAnnotationReady });
   const layout = useRef({ key, width: drawnWidth, room }); layout.current = { key, width: drawnWidth, room };
@@ -40,21 +47,27 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
   const { suppressClick, ...pointerHandlers } = usePdfPointerInput({ inputBundle: view.inputBundle, pageKey: key, enabled: ready && !!page,
     inkGesture: view.inkGesture, lifetimeKey: view.pointerLifetimeKey,
     paneRef: view.paneRef, surfaceRef, pageWidth: drawnWidth, drawnWidth, fitWidth, fitPageWidth,
-    zoom: { get: () => view.zoom, set: view.changeZoom }, allowTouch: view.allowTouch,
-    onPageSwipe: view.editor.tool === 'select' ? view.swipe : undefined });
+    zoom: { get: () => view.zoom, set: view.changeZoom }, allowTouch: view.allowTouch, glide: !!stack,
+    onPageSwipe: !stack && view.editor.tool === 'select' ? view.swipe : undefined });
   useLayoutEffect(() => { if (ready) onMetrics?.({ fitWidth, fitPageWidth, drawnWidth, ratio }); },
     [ready, onMetrics, key, page?.backgroundRevision, fitWidth, fitPageWidth, drawnWidth, ratio]);
+  const paper = page?.background.kind === 'paper' && <div ref={surfaceRef} className="ink-page relative shadow-paper" data-paper-page={page.id}
+    style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto', flexShrink: 0 }}>
+    <CanonicalPaperBackground page={page} />
+    {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
+    {ready && view.editable && <InkOverlay key={page.id} editor={view.editor} aspectRatio={ratio} surfaceName="ノート" onCapture={() => {}} gestureReadRef={view.inkGestureRef} />}
+    {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} />}
+  </div>;
   return <div ref={attachPane} className="document-paper-pane bg-reader-bg" data-canonical-input={view.inputBundle.kind} aria-label="用紙" {...pointerHandlers}
     style={{ width: '100%', height: '100%', minHeight: 0, minWidth: 0, padding: PAPER_PADDING, overflow: 'auto', position: 'relative', overscrollBehavior: 'contain', touchAction: 'none' }}
     onPointerDownCapture={view.editor.activate} onFocusCapture={view.editor.activate}
     onClickCapture={event => { if (event.detail !== 0 && suppressClick()) { event.preventDefault(); event.stopPropagation(); } }}>
-    {page?.background.kind === 'paper' ? <div ref={surfaceRef} className="ink-page relative shadow-paper" data-paper-page={page.id}
-      style={{ width: drawnWidth, height: drawnWidth * ratio, marginInline: 'auto', flexShrink: 0 }}>
-      <CanonicalPaperBackground page={page} />
-      {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
-      {ready && view.editable && <InkOverlay key={page.id} editor={view.editor} aspectRatio={ratio} surfaceName="ノート" onCapture={() => {}} gestureReadRef={view.inkGestureRef} />}
-      {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} />}
-    </div> : <p role="status">用紙がありません。</p>}
+    {!paper ? <p role="status">用紙がありません。</p> : !stack || !stacked ? paper
+      : <PageStack stack={stack} layout={stacked} border={0} paneRef={view.paneRef} ready={{ write: ready, read: () => ready }}
+        renderPage={(other, _box, current) => !current && <div className="relative h-full w-full shadow-paper">
+          <CanonicalPaperBackground page={other} />
+          <StackedPageAnnotations page={stack.displayed(other)} visible={view.editor.visible} hit={null} />
+        </div>}>{paper}</PageStack>}
   </div>;
 }
 

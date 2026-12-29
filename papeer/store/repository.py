@@ -920,7 +920,7 @@ class SqliteEditRepository:
     def acknowledge(self, batch_id, peer_id=None):
         with self._transaction('acknowledge-upload') as db:
             self._access(db, "stage" if peer_id is not None else "edit")
-            edit = next((edit for edit in self._edits(db) if edit["batch"]["id"] == batch_id), None)
+            edit = next(iter(self._edits(db, batch_id=batch_id)), None)
             if not edit:
                 reject("unknown-receipt")
             if peer_id is None:
