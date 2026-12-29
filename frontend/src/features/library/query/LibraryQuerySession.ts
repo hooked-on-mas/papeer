@@ -17,12 +17,12 @@ export type LibraryCorpusSegment = { text: string; kind: 'body' | 'annotation' |
 export type LibraryCorpusEntry = { itemId: string; text: string; segments?: readonly LibraryCorpusSegment[]; status: 'complete' | 'partial' | 'missing' | 'unsupported' };
 /** Read-only, scoped acquisition. Matching, filtering and ordering never belong to a host adapter. */
 export interface LibraryCorpusPort {
-  read(items: readonly LibraryItem[], signal: AbortSignal): Promise<readonly LibraryCorpusEntry[]>;
+  read(items: readonly LibraryItem[], signal: AbortSignal, report?: (entry: LibraryCorpusEntry) => void): Promise<readonly LibraryCorpusEntry[]>;
   /** Content heads and resource availability; cheap enough for a catalog poll, without PDF extraction. */
   revision?(items: readonly LibraryItem[], signal: AbortSignal): Promise<string>;
 }
 export type LibraryQueryState = {
-  query: Readonly<LibraryQuery>; flat: boolean; loading: boolean;
+  query: Readonly<LibraryQuery>; flat: boolean; loading: boolean; progress?: { done: number; total: number };
   ids: readonly string[]; snippets: Readonly<Record<string, LibrarySnippet>>; missingIds: readonly string[]; partialIds: readonly string[]; unsupportedIds: readonly string[]; error: string;
   preferenceError: string; preferenceBlocked: boolean; preferencePending: boolean;
 };
@@ -134,39 +134,50 @@ export class LibraryQuerySession {
     const items = this.filteredItems(query);
     const content = tokens.length > 0 && query.scope !== 'metadata';
     const flat = tokens.length > 0 || !!query.tag || query.read !== 'all' || query.sort !== 'position' || query.descending;
-    // Remove old results immediately, including when an old port ignores cancellation.
-    this.update({ flat, loading: content, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '' });
-    let entries: readonly LibraryCorpusEntry[] = [], error = '';
-    if (content) {
-      if (!this.active()) { this.update({ loading: false }); return; }
-      try {
-        const revision = this.corpus?.revision ? await this.corpus.revision(items, controller.signal) : undefined;
-        if (generation !== this.generation || controller.signal.aborted || !this.active()) return;
-        this.corpusRevision = revision;
-        entries = await this.corpus?.read(structuredClone(items), controller.signal) ?? [];
-      }
-      catch (cause) { error = String(cause); }
-    }
-    if (generation !== this.generation || controller.signal.aborted || content && !this.active()) return;
-    const byId = new Map(entries.map(entry => [entry.itemId, entry]));
-    const matches = items.filter(item => {
-      const haystack = normalizeLibraryText([
-        query.scope !== 'content' ? metadataText(item) : '', query.scope !== 'metadata' ? byId.get(item.id)?.text ?? '' : '',
-      ].join('\n'));
+    const alive = () => generation === this.generation && !controller.signal.aborted && (!content || this.active());
+    const matched = new Set<string>(), snippets: Record<string, LibrarySnippet> = {};
+    const matches = (item: LibraryItem, body = '') => {
+      const haystack = normalizeLibraryText([query.scope === 'content' ? '' : metadataText(item), body].join('\n'));
       return tokens.every(token => haystack.includes(token));
-    });
-    matches.sort((a, b) => {
+    };
+    const ordered = [...items].sort((a, b) => {
       const order = query.sort === 'title' ? compare(normalizeLibraryText(a.title), normalizeLibraryText(b.title))
         : query.sort === 'year' || query.sort === 'author' ? compare(normalizeLibraryText(a.metadata[query.sort] ?? ''), normalizeLibraryText(b.metadata[query.sort] ?? '')) : a.position - b.position;
       return (query.descending ? -order : order) || compare(a.id, b.id);
     });
+    if (query.scope !== 'content' || !content) for (const item of items) if (matches(item)) matched.add(item.id);
+    const results = () => ({ ids: Object.freeze(ordered.filter(item => matched.has(item.id)).map(item => item.id)),
+      snippets: Object.freeze({ ...snippets }) });
+    const byId = new Map<string, LibraryCorpusEntry['status']>();
+    const progress = () => ({ done: byId.size, total: items.length });
+    this.update({ flat, loading: content, ...results(), progress: content ? progress() : undefined,
+      missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]), error: '' });
+    if (!content) return;
+    if (!alive()) { this.update({ loading: false }); return; }
+    const catalog = new Map(items.map(item => [item.id, item]));
+    let error = '', last = 0;
+    const report = (entry: LibraryCorpusEntry) => {
+      if (!alive() || byId.has(entry.itemId)) return;
+      const item = catalog.get(entry.itemId); if (!item) return;
+      byId.set(item.id, entry.status);
+      if (matches(item, entry.text)) {
+        matched.add(item.id);
+        const snippet = findLibrarySnippet(entry.segments, tokens);
+        if (snippet) snippets[item.id] = Object.freeze(snippet);
+      }
+      if (Date.now() - last >= 100) { last = Date.now(); this.update({ ...results(), progress: progress() }); }
+    };
+    try {
+      const revision = this.corpus?.revision ? await this.corpus.revision(items, controller.signal) : undefined;
+      if (!alive()) return;
+      this.corpusRevision = revision;
+      const entries = await this.corpus?.read(structuredClone(items), controller.signal, report) ?? [];
+      for (const entry of entries) report(entry);
+    } catch (cause) { error = String(cause); }
+    if (!alive()) return;
     const idsWith = (status: LibraryCorpusEntry['status']) => Object.freeze(content ? items.filter(item =>
-      (byId.get(item.id)?.status ?? 'missing') === status).map(item => item.id) : []);
-    const snippets: Record<string, LibrarySnippet> = {};
-    if (content) for (const item of matches) {
-      const snippet = findLibrarySnippet(byId.get(item.id)?.segments, tokens); if (snippet) snippets[item.id] = Object.freeze(snippet);
-    }
-    this.update({ loading: false, ids: Object.freeze(matches.map(item => item.id)), snippets: Object.freeze(snippets),
+      (byId.get(item.id) ?? 'missing') === status).map(item => item.id) : []);
+    this.update({ loading: false, progress: undefined, ...results(),
       missingIds: idsWith('missing'), partialIds: idsWith('partial'), unsupportedIds: idsWith('unsupported'), error });
   }
 }

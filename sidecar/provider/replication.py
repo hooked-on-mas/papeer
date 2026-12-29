@@ -72,6 +72,19 @@ class ProviderReplicationOwner:
                 self._stopped.clear(); self._state['suspended'] = False
         self.flush()
 
+    def exchange_reading(self, device, payload):
+        with self._flight:
+            with self._lock:
+                if self._stopped.is_set(): raise AuthorityError('provider-suspended')
+                self._idle.clear()
+            try:
+                with self._storage.pass_scope(), self._owner.steady():
+                    self._owner.verify_fresh()
+                    self._repository.authority.assert_current()
+                    return self._storage.exchange_reading(device, payload)
+            finally:
+                self._idle.set()
+
     def flush(self, *, send=True, deadline=None):
         """One pass: receive, then send. send=False only receives (no upload). `deadline`
         (time.monotonic) ends the pass at the next file once it is over. Returns what the pass did (see

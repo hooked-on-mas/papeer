@@ -20,7 +20,7 @@ export type DocumentEditState = {
   surfaces: Record<string, DocumentSurfaceState>;
 };
 type InputState = { token: symbol; phase: 'idle' | 'drawing' | 'text' | 'annotation' };
-type Pending = { command: HistoryCommand; before: DocumentSnapshot; after: DocumentSnapshot; lifecycle: BatchCommitSession; undoRequested?: boolean };
+type Pending = { command: HistoryCommand; before: DocumentSnapshot; after: DocumentSnapshot; lifecycle: BatchCommitSession; undoRequested?: boolean; reversal?: { command: HistoryCommand; after: DocumentSnapshot } };
 function immutableView<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutableView(child);
@@ -189,7 +189,7 @@ export class DocumentEditSession {
   private canFollowPending(pageId: string): boolean {
     const latest = this.latest;
     if (!latest) return true;
-    if (latest.command.batch.kind !== 'page' || latest.undoRequested || latest.lifecycle.getSnapshot().undoRequested) return false;
+    if (latest.command.batch.kind !== 'page' || (!latest.reversal && (latest.undoRequested || latest.lifecycle.getSnapshot().undoRequested))) return false;
     return this.state.phase === 'saving' || (this.inputs.get(pageId)?.phase ?? 'idle') !== 'idle';
   }
   canEditPage(pageId: string, token: symbol): boolean {
@@ -421,12 +421,18 @@ export class DocumentEditSession {
   }
   private createPending(command: HistoryCommand, before: DocumentSnapshot, after: DocumentSnapshot, intent?: EditIntent): Pending {
     const { batch, history } = command;
-    const lifecycle = new BatchCommitSession(this.repository, { batch, history }, () => {
+    const makeInverse = () => {
       const id = this.makeId(), inverse = inverseDocumentEdit(this.versions(), batch.id, after, id);
       return { batch: inverse, history: { operationId: id, beforeVersion: after.version, afterVersion: id,
-        undoRequested: false, action: { kind: 'undo', operationId: batch.id } } };
-    }, intent?.dispatched ? 'unknown' : 'new', { journal: this.journal, ...(intent ? { intent } : {}) });
-    return { command, before, after, lifecycle };
+        undoRequested: false, action: { kind: 'undo' as const, operationId: batch.id } } };
+    };
+    const lifecycle = new BatchCommitSession(this.repository, { batch, history }, () => {
+      const command = entry.reversal?.command;
+      return command ? { batch: command.batch, history: command.history } : makeInverse();
+    },
+      intent?.dispatched ? 'unknown' : 'new', { journal: this.journal, ...(intent ? { intent } : {}) });
+    const entry: Pending = { command, before, after, lifecycle };
+    return entry;
   }
   async retry(): Promise<void> {
     if (!this.enabled()) return;
@@ -458,6 +464,10 @@ export class DocumentEditSession {
         const result = pending.lifecycle.getSnapshot();
         if (!pending.lifecycle.canLeave()) { failed = result; break; }
         // Only writing on a page goes on at once. After a change to the pages the view first moves to the page it concerns.
+        // A new stroke may have begun on the projected inverse. Its parent must enter the graph first.
+        if (result.phase === 'undone' && pending.reversal && (this.queued.length || this.state.inputActive)) {
+          this.recordSaved(pending.command); this.adopt(pending.reversal); continue;
+        }
         if (result.phase === 'durable' && pending.command.batch.kind === 'page') { this.adopt(pending); continue; }
         // Polling may start synchronously when pending is released. Preserve the
         // chosen outcome until a read adopts it, even if that read is superseded.
@@ -469,9 +479,12 @@ export class DocumentEditSession {
     else await this.refresh();
   }
   /** What was written joins the versions held here, so the next input need not wait for the read that follows. */
-  private adopt({ command, after }: Pending) {
+  private recordSaved(command: HistoryCommand) {
     this.graph!.receive([command.batch]); this.batches.set(command.batch.id, command.batch);
     this.records = [...this.records, command.history];
+  }
+  private adopt({ command, after }: Pick<Pending, 'command' | 'after'>) {
+    this.recordSaved(command);
     this.preferredVersion = undefined; // It is a head now, and stays the selected version among several.
     this.pending = this.queued.shift();
     const heads = this.graph!.getView().heads;
@@ -484,6 +497,22 @@ export class DocumentEditSession {
       if (latest.command.history.action) return { status: 'refused', reason: 'pending-history-save' };
       if (this.state.inputActive) return { status: 'refused', reason: 'input-active' };
       const operationId = latest.command.batch.id;
+      if (latest.undoRequested || latest.lifecycle.getSnapshot().undoRequested) return { status: 'unchanged' };
+      // Use the same inverse for the immediate display and the journal. Following strokes can refer to its version
+      // even while the original is being written. A failed or uncertain write still follows the normal retry path.
+      if (this.state.phase === 'saving' && latest.command.batch.kind === 'page') {
+        const id = this.makeId(), batch = inverseDocumentEdit(this.versions(latest), operationId, latest.after, id);
+        const history: HistoryRecord = { operationId: id, beforeVersion: latest.after.version, afterVersion: id,
+          undoRequested: false, action: { kind: 'undo', operationId } };
+        latest.reversal = { command: { batch, history, affectedPages: latest.command.affectedPages },
+          after: applyBatch(latest.after, batch) as DocumentSnapshot };
+        latest.undoRequested = true;
+        if (latest === this.pending) latest.lifecycle.requestUndo();
+        this.readGeneration++;
+        this.update({ document: latest.reversal.after, selectedVersion: id, canUndo: false, canRedo: false,
+          affectedPages: latest.command.affectedPages });
+        await this.retry(); return { status: 'applied', operationId };
+      }
       if (latest === this.pending) latest.lifecycle.requestUndo();
       else if (this.state.phase === 'saving') latest.undoRequested = true;
       else {

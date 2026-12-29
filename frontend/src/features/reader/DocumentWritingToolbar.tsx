@@ -51,7 +51,7 @@ const DIVIDER = 'mx-1.5 h-5 w-px shrink-0 bg-foreground/15';
 const FITS = {
   settings: { bar: 'hidden @min-[42rem]/ink:inline-flex touch:@max-[48rem]/ink:hidden', button: 'inline-flex @min-[42rem]/ink:hidden touch:@max-[48rem]/ink:inline-flex' },
   beside: { bar: 'hidden @min-[58rem]/ink:inline-flex touch:@max-[66rem]/ink:hidden', button: 'inline-flex @min-[58rem]/ink:hidden touch:@max-[66rem]/ink:inline-flex' },
-  eraser: { bar: 'hidden @min-[46rem]/ink:inline-flex touch:@max-[48rem]/ink:hidden', button: 'inline-flex @min-[46rem]/ink:hidden touch:@max-[48rem]/ink:inline-flex' },
+  eraser: { bar: 'hidden @min-[53rem]/ink:inline-flex touch:@max-[56rem]/ink:hidden', button: 'inline-flex @min-[53rem]/ink:hidden touch:@max-[56rem]/ink:inline-flex' },
 } as const;
 
 /** `aiControls`: the host's translation and summary entry (PC only), placed beside the display switch. */
@@ -117,9 +117,9 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
     || (view.state.inputActive && !view.annotation.canReposition());
   // The tools stay first, so they do not move when the settings after them change.
   const toolButton = (tool: InkTool, label: string, Icon: LucideIcon) => (
-    <button key={tool} type="button" aria-pressed={inkTool(tool)} aria-label={label} title={label} disabled={busy}
+    <button key={tool} type="button" aria-pressed={inkTool(tool)} aria-label={label} title={tool === 'eraser' && inkTool(tool) ? 'もう一度押すと直前のペンに戻ります' : label} disabled={busy}
       className={cn(TOOL, inkTool(tool) && TOOL_ON)}
-      onClick={() => run(() => view.editor.setTool(tool))}>
+      onClick={() => run(() => view.editor.setTool(tool === 'eraser' && inkTool(tool) ? view.editor.lastPen : tool))}>
       <Icon /><span className="hidden @min-[92rem]/ink:inline">{label}</span>
     </button>
   );
@@ -146,15 +146,18 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
     <button type="button" aria-label={label} title={label} disabled={busy} className={cn(TOOL, danger && 'text-destructive hover:text-destructive')}
       onClick={() => run(action)}><Icon /></button>
   );
-  const colors = <>
-    {INK_COLORS.map(([hex, name]) => {
+  const palette = [...new Set([...(view.editor.preferences.quickColors ?? []), ...INK_COLORS.map(([hex]) => hex)])];
+  const swatches = (values: string[]) => values.map(hex => {
+      const name = INK_COLORS.find(([code]) => code === hex)?.[1] ?? hex;
       const chosen = currentColor.toLowerCase() === hex;
       return <button key={hex} type="button" disabled={busy} aria-label={`色: ${name}`} title={name} aria-pressed={chosen}
         className="inline-flex size-8 shrink-0 items-center justify-center rounded-full disabled:opacity-45 touch:h-10 touch:w-9"
         onClick={() => run(() => view.editor.style({ color: hex }))}>
         <span style={{ backgroundColor: hex }} className={cn('size-5 rounded-full ring-offset-background', chosen ? 'ring-2 ring-foreground/70 ring-offset-2' : 'ring-1 ring-foreground/15')} />
       </button>;
-    })}
+    });
+  const colors = <>
+    {swatches(palette.slice(0, 5))}
     <label className="relative mx-0.5 inline-flex size-8 shrink-0 items-center justify-center touch:h-10 touch:w-9" title="ほかの色">
       <span aria-hidden className="size-5 rounded-full bg-[conic-gradient(#ef4444,#eab308,#22c55e,#06b6d4,#6366f1,#ec4899,#ef4444)] p-1">
         <span className="block size-full rounded-full border border-white" style={{ backgroundColor: currentColor }} />
@@ -179,6 +182,8 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
   </>;
   const ROW = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm touch:min-h-11';
   const eraserSettings = (className: string) => <>
+    <label className={className} title="ひと筆消したら直前のペンに戻ります"><input type="checkbox" className="size-4" disabled={busy}
+      checked={!!view.editor.preferences.returnAfterErase} onChange={view.editor.preferences.toggleEraseReturn} />1回で戻る</label>
     <label className={className}>大きさ
       <NativeSelect aria-label="消しゴムの大きさ" className="h-8 w-16 text-xs touch:h-10" disabled={busy} value={view.editor.preferences.eraserRadius}
         onChange={event => view.editor.preferences.change({ eraserRadius: Number(event.target.value) })}>
@@ -401,6 +406,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
                   <DropdownMenuContent align="end" className="w-max min-w-52">
                     <DropdownMenuCheckboxItem checked={view.editor.preferences.fingerDraw ?? false} disabled={busy} className="touch:hidden"
                       onCheckedChange={checked => view.editor.preferences.change({ fingerDraw: !!checked })}>指で描く</DropdownMenuCheckboxItem>
+                    {palette.length > 5 && <div className="flex items-center px-1">{swatches(palette.slice(5))}</div>}
                     <DropdownMenuSeparator className="touch:hidden" />
                     <DropdownMenuItem disabled={busy || favoritesFull} onClick={addFavorite}>現在のペンをお気に入りに追加</DropdownMenuItem>
                     {view.editor.preferences.presets.map((preset, index) => (
@@ -412,12 +418,15 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
             )}
             {showStyleRow && (
               <Popover>
+                {!showSelectionRow && <div className="hidden @min-[34rem]/ink:@max-[42rem]/ink:flex touch:@min-[36rem]/ink:@max-[48rem]/ink:flex touch:@max-[36rem]/ink:hidden" aria-label="よく使う色">
+                  {swatches(palette.slice(0, 3))}
+                </div>}
                 <PopoverTrigger aria-label="色と太さ" title="色・太さ・ペンの設定" className={cn(TOOL, 'gap-1 pr-1.5', styleFit.button)}>
                   <span aria-hidden className="size-5 rounded-full ring-1 ring-foreground/20" style={{ backgroundColor: currentColor }} />
                   <ChevronDown className="size-3! opacity-60" />
                 </PopoverTrigger>
                 <PopoverContent aria-label="色と太さ">
-                  <div className="flex items-center gap-0.5">{colors}</div>
+                  <div className="flex max-w-64 flex-wrap items-center gap-0.5">{colors}{swatches(palette.slice(5))}</div>
                   <label className={cn(ROW, 'justify-between')}>線の太さ{widths}</label>
                   <label className={ROW}><input type="checkbox" className="size-4" disabled={busy} checked={view.editor.preferences.fingerDraw ?? false}
                     onChange={event => view.editor.preferences.change({ fingerDraw: event.target.checked })} />指で描く</label>

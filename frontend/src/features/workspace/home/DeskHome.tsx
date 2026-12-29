@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { FilePlus2, Loader2, NotebookPen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import type { ReadingMark } from '../../reader/navigation/readingShelf';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { RECEIVE_INTERRUPTED } from '../../library/firstReceive';
@@ -9,11 +10,21 @@ import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../WorkspaceComman
 import { deskItems, deskRunningHead, type DeskItem } from './deskItems';
 import { readRecent } from './recentItems';
 
+function lastRead(time: number) {
+  const day = new Date(time), today = new Date();
+  if (day.toDateString() === today.toDateString()) return '今日';
+  today.setDate(today.getDate() - 1);
+  if (day.toDateString() === today.toDateString()) return '昨日';
+  return (day.getMonth() + 1) + '/' + day.getDate();
+}
+
 /** The paper itself: titled the way a first page is, so a paper is recognised by its look and not only by its file name. */
-function Sheet({ item, disabled, onOpen }: { item: DeskItem; disabled: boolean; onOpen(): void }) {
+function Sheet({ item, disabled, onOpen, mark }: { mark?: ReadingMark; item: DeskItem; disabled: boolean; onOpen(): void }) {
   const head = deskRunningHead(item), author = item.metadata.author, title = item.title.replace(/\.pdf$/i, '');
   const unread = item.kind === 'pdf' && !item.read;
-  return <button type="button" disabled={disabled} onClick={onOpen} title={item.title} aria-label={`${item.title}を開く${unread ? '（未読）' : ''}`}
+  const progress = mark && [lastRead(mark.time), mark.number + ' / ' + mark.total + ' ページ',
+    item.kind === 'pdf' ? mark.surface === 'translated' ? '訳文' : '原文' : ''].filter(Boolean).join('・');
+  return <button type="button" disabled={disabled} onClick={onOpen} title={progress ? item.title + '　' + progress : item.title} aria-label={`${item.title}を開く${unread ? '（未読）' : ''}${progress ? '　' + progress : ''}`}
     className={cn('group/sheet relative flex aspect-[5/6] min-h-[12.5rem] w-full flex-col overflow-hidden rounded-[2px] bg-white px-4 pt-3.5 pb-3 text-[oklch(0.24_0.012_170)] shadow-paper transition-transform duration-150 ease-out',
       'hover:-translate-y-1 focus-visible:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:opacity-60 motion-reduce:hover:translate-y-0',
       item.kind === 'notebook' && 'bg-[linear-gradient(oklch(0.9_0.02_220)_1px,transparent_1px)] bg-[size:100%_1.375rem] bg-[position:0_2.5rem]')}>
@@ -22,22 +33,29 @@ function Sheet({ item, disabled, onOpen }: { item: DeskItem; disabled: boolean; 
       {unread && <span className="shrink-0 text-[oklch(0.5_0.16_35)]">未読</span>}
     </span>
     {item.kind === 'pdf'
-      ? <span className="flex min-h-0 flex-1 flex-col items-center gap-2 pt-4 text-center font-paper">
-        <span className="line-clamp-4 shrink-0 text-[1.0625rem] leading-[1.28] font-semibold text-balance [overflow-wrap:anywhere]">{title}</span>
+      ? <span className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden pt-4 text-center font-paper">
+        <span className="line-clamp-4 text-[1.0625rem] leading-[1.28] font-semibold text-balance [overflow-wrap:anywhere]">{title}</span>
         {author && <span className="line-clamp-1 shrink-0 text-[0.8125rem] leading-snug text-[oklch(0.4_0.012_170)] italic">{author}</span>}
       </span>
-      : <span className="flex min-h-0 flex-1 flex-col pt-3 text-left">
-        <span className="line-clamp-5 shrink-0 text-[0.9375rem] leading-[1.375rem] font-semibold [overflow-wrap:anywhere]">{title}</span>
+      : <span className="flex min-h-0 flex-1 flex-col overflow-hidden pt-3 text-left">
+        <span className="line-clamp-5 text-[0.9375rem] leading-[1.375rem] font-semibold [overflow-wrap:anywhere]">{title}</span>
       </span>}
+    {mark && <span className="my-1.5 flex w-full shrink-0 flex-col gap-1.5 text-left text-xs tabular-nums text-[oklch(0.4_0.08_170)]">
+      <span className="flex flex-wrap justify-between gap-x-1">
+        <span>{mark.number} / {mark.total} ページ{item.kind === 'pdf' && (mark.surface === 'translated' ? '・訳文' : '・原文')}</span>
+        <span className="text-muted-foreground">{lastRead(mark.time)}</span>
+      </span>
+      <span className="h-1 overflow-hidden rounded-full bg-black/10"><span className="block h-full rounded-full bg-current" style={{ width: (100 * mark.number / mark.total) + '%' }} /></span>
+    </span>}
     {item.tags.length > 0 && <span className="w-full truncate border-t border-[oklch(0.9_0.005_170)] pt-2 text-left text-[0.75rem] leading-4 text-[oklch(0.48_0.012_170)]">{item.tags.join('・')}</span>}
   </button>;
 }
 
-function Sheets({ label, items, disabled, onOpen }: { label: string; items: readonly DeskItem[]; disabled: boolean; onOpen(item: DeskItem): void }) {
+function Sheets({ label, items, disabled, onOpen, shelf }: { shelf?: LibraryScopeBinding['shelf']; label: string; items: readonly DeskItem[]; disabled: boolean; onOpen(item: DeskItem): void }) {
   return <section aria-label={label} className="space-y-4">
     <h2 className="text-[0.9375rem] font-semibold">{label}</h2>
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(10.5rem,calc(50%-0.5rem)),1fr))] gap-x-4 sm:gap-x-5 gap-y-6">
-      {items.map(item => <li key={item.id} className="max-w-[13.5rem]"><Sheet item={item} disabled={disabled} onOpen={() => onOpen(item)} /></li>)}
+      {items.map(item => <li key={item.id} className="max-w-[13.5rem]"><Sheet item={item} mark={shelf?.here(item.id)} disabled={disabled} onOpen={() => onOpen(item)} /></li>)}
     </ul>
   </section>;
 }
@@ -62,6 +80,7 @@ export function DeskHome({ binding, navigation, receiving, documentOpen, showAct
   const commands = useWorkspaceCommands(), library = binding.sessions.getLibrary();
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
+  useSyncExternalStore(binding.shelf?.subscribe ?? (() => () => {}), binding.shelf?.getSnapshot ?? (() => 0));
   const [recentIds] = useState(() => readRecent(binding.recentItems));
   const recent = useMemo(() => deskItems(catalog.items, recentIds), [catalog.items, recentIds]);
   const [refused, setRefused] = useState(false);
@@ -95,7 +114,7 @@ export function DeskHome({ binding, navigation, receiving, documentOpen, showAct
         <p className="font-paper text-xl font-semibold">最初の論文を追加</p>
         <p className="text-[0.8125rem] leading-relaxed text-[oklch(0.45_0.012_170)]">PDFファイルをこの画面にドロップするか、「PDFを追加」から選びます。</p>
       </div>}
-      {recent.length > 0 && <Sheets label="続きを読む" items={recent} disabled={selected.busy} onOpen={item => { void open(item); }} />}
+      {recent.length > 0 && <Sheets shelf={binding.shelf} label="続きを読む" items={recent} disabled={selected.busy} onOpen={item => { void open(item); }} />}
     </div>
   </div>;
 }

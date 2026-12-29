@@ -5,6 +5,10 @@ import { resourceHash } from '../../../runtime/edits/contentPublication.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
 import type { LibraryCorpusEntry, LibraryCorpusPlace, LibraryCorpusPort, LibraryCorpusSegment } from './LibraryQuerySession.ts';
 
+export interface PdfTextStore {
+  read(sha: string): Promise<ReadonlyMap<number, string> | undefined>;
+  write(sha: string, pages: ReadonlyMap<number, string>): Promise<void>;
+}
 export type LibraryPdfTextExtractor = (resource: StoredResource, pages: readonly number[], signal: AbortSignal) => Promise<ReadonlyMap<number, string>>;
 const annotationText = (page: Page) => page.annotations.map(annotation => annotation.kind === 'ink'
   ? annotation.geometry.kind === 'text' ? annotation.geometry.text : ''
@@ -21,7 +25,7 @@ const pdfFiles = (read: DocumentHeads): [string, string][] => {
 
 /** Saved, locally available content only. No Drive, network index, editor acquisition or invented OCR. */
 export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository, 'scope' | 'read'> & Partial<Pick<ContentRepository, 'readResource' | 'resourceMetadata' | 'arrivals' | 'contentStamps'>>,
-  extractPdf?: LibraryPdfTextExtractor): LibraryCorpusPort {
+  extractPdf?: LibraryPdfTextExtractor, store?: PdfTextStore): LibraryCorpusPort {
   // The description of a stored file never changes. One that was not there is asked for again.
   const described = new Map<string, unknown>(), files = new WeakMap<DocumentHeads, [string, string][]>();
   return { async revision(items, signal) {
@@ -43,15 +47,16 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
       } catch { signal.throwIfAborted(); revisions.push([item.id, 'missing']); }
     }
     return canonicalJson(revisions);
-  }, async read(items, signal) {
+  }, async read(items, signal, report) {
     const result: LibraryCorpusEntry[] = [];
+    const emit = (entry: LibraryCorpusEntry) => { if (report) report(entry); else result.push(entry); };
     // Resources are shared only within this generation, never across scope or source revision changes.
     const pdfText = new Map<string, Promise<ReadonlyMap<number, string>>>(), open = await openDocumentHeads(repository);
     let taken = pdfTexts.get(repository); if (!taken) pdfTexts.set(repository, taken = new Map());
     const texts = taken;
     for (const item of items) {
       signal.throwIfAborted();
-      if (item.kind === 'attachment') { result.push({ itemId: item.id, text: '', status: 'unsupported' }); continue; }
+      if (item.kind === 'attachment') { emit({ itemId: item.id, text: '', status: 'unsupported' }); continue; }
       const text: string[] = [], segments: LibraryCorpusSegment[] = []; let complete = true, available = false;
       // The text keeps the match semantics; the segments only remember where each piece came from, for excerpts.
       const add = (value: string, kind: LibraryCorpusSegment['kind'], place?: LibraryCorpusPlace) => {
@@ -77,6 +82,14 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
             if (!pending) {
               pending = (async () => {
                 const before = texts.get(key); if (before) return before;
+                if (store && !repository.arrivals?.getSnapshot().missing.has(background.resourceId)) {
+                  const metadata = described.get(background.resourceId) ?? await repository.resourceMetadata?.(background.resourceId);
+                  if (metadata && typeof metadata === 'object' && 'sha256' in metadata && metadata.sha256 === background.sourceRevision) {
+                    const saved = await store.read(background.sourceRevision).catch(() => undefined);
+                    signal.throwIfAborted();
+                    if (saved) return saved;
+                  }
+                }
                 const resource = await repository.readResource?.(background.resourceId, { wait: false }); signal.throwIfAborted();
                 if (!resource || resource.metadata.id !== background.resourceId || resource.metadata.sha256 !== background.sourceRevision
                   || resource.metadata.mediaType !== 'application/pdf' || resource.metadata.byteLength !== resource.bytes.length
@@ -84,7 +97,11 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
                 // Extract each physical page once so another logical page/head can safely reuse this resource.
                 if (!extractPdf) throw new Error('library-corpus-pdf-extractor-unavailable');
                 const text = await extractPdf(resource, (resource.metadata.pdfPages ?? []).map((_, index) => index + 1), signal);
-                texts.set(key, text); return text;
+                signal.throwIfAborted();
+                if (store) await store.write(background.sourceRevision, text).catch(() => undefined);
+                texts.set(key, text);
+                if (texts.size > 24) texts.delete(texts.keys().next().value!);
+                return text;
               })();
               pdfText.set(key, pending);
             }
@@ -95,7 +112,8 @@ export function createCanonicalLibraryCorpus(repository: Pick<ContentRepository,
           }
         }
       } catch { signal.throwIfAborted(); complete = false; }
-      result.push({ itemId: item.id, text: text.join('\n'), segments, status: !available ? 'missing' : complete ? 'complete' : 'partial' });
+      if (store) pdfText.clear(); // Do not retain a second copy of an entire library in a streaming search.
+      emit({ itemId: item.id, text: text.join('\n'), segments, status: !available ? 'missing' : complete ? 'complete' : 'partial' });
     }
     return result;
   } };

@@ -12,6 +12,7 @@ import { assertDatasetManifest } from '../../runtime/edits/datasetManifest.ts';
 export interface DriveEditStorage {
   bindAccount(accountId: string): Promise<DriveEditStorage>;
   assertCurrent(): void | Promise<void>;
+  exchangeReading?(namespace: string, folderId: string, device: string, payload: string | null): Promise<string[]>;
   sharedEditFiles(namespace: string): Promise<{ id: string; version?: string | null; kind?: string | null }[]>;
   annotation(id: string): Promise<unknown>;
   /** Resolves with the file it made, where the storage knows it. */
@@ -87,6 +88,11 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
     seen.set(file.id, { version: file.version, digest: await resourceHash(new TextEncoder().encode(canonicalJson(asRead))), kind: envelope.kind });
   };
   return {
+    async exchangeReading(device, payload) {
+      const session = await boundSession();
+      if (!session.exchangeReading) throw new Error('reading-unavailable');
+      return session.exchangeReading(await namespace, folderId, device, payload);
+    },
     async pull(options) {
       const session = await boundSession();
       const edits: EditRecord[] = [], imports: { batchId: string; peerId: string }[] = [];

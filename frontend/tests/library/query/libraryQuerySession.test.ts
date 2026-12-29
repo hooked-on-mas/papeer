@@ -162,3 +162,20 @@ test('content matches carry a one-line excerpt with its page; name-only matches 
   assert.equal(state.snippets.c, undefined);
   await query.setQuery({ scope: 'metadata' }); assert.deepEqual(query.getSnapshot().snippets, {});
 });
+
+test('widening keeps titles available while body results come in, and ignores a cancelled scan', async () => {
+  const gate = deferred<readonly LibraryCorpusEntry[]>();
+  let deliver!: (entry: LibraryCorpusEntry) => void;
+  const search = new LibraryQuerySession({ read: async (_, _signal, report) => { deliver = report!; return gate.promise; } });
+  await search.setCatalog([item('a', 'Alpha'), item('b', 'Beta')]);
+  await search.setQuery({ text: 'Alpha' });
+  const scan = search.setQuery({ scope: 'all' });
+  assert.deepEqual(search.getSnapshot().ids, ['a']);
+  deliver({ itemId: 'b', text: 'Alpha', status: 'complete' });
+  assert.deepEqual(search.getSnapshot().ids, ['a', 'b']);
+  assert.deepEqual(search.getSnapshot().progress, { done: 1, total: 2 });
+  await search.setQuery({ text: 'Beta', scope: 'metadata' });
+  deliver({ itemId: 'a', text: 'Alpha', status: 'complete' });
+  gate.resolve([]); await scan;
+  assert.deepEqual(search.getSnapshot().ids, ['b']);
+});

@@ -650,19 +650,30 @@ for (const failure of ['aborted', 'unknown'] as const) test(`a failed save (${fa
   assert.deepEqual((await repository.read(fixture.document.id)).heads, [sent[3]]);
 });
 
-test('Undo during saves takes back the newest stroke only, can be redone, and holds the pen until it is settled', async () => {
+test('Undo during saves takes back the newest stroke only, can be redone, and shows the reversal before the first write returns', async () => {
   const { session, next, draw, shown, token, pageId } = await heldSaves();
   const a = draw(), first = await next(), b = draw();
   assert.equal(session.setInput(pageId, token, 'drawing'), true);
   assert.deepEqual(await session.undo(), { status: 'refused', reason: 'input-active' });
   session.setInput(pageId, token, 'idle');
   const undoing = session.undo();
-  assert.equal(session.canEditPage(pageId, token), false);
+  assert.deepEqual(shown(), [a.id]);
+  assert.equal(session.canEditPage(pageId, token), true);
   first.settle(); (await next()).settle(); (await next()).settle(); // a, b, and b taken back
   await undoing; assert.deepEqual(shown(), [a.id]); await b.saved;
   assert.equal(session.getSnapshot().canRedo, true); assert.equal(session.canEditPage(pageId, token), true);
   const redoing = session.redo(); (await next()).settle(); await redoing;
   assert.deepEqual(shown(), [a.id, b.id]);
+});
+
+test('a stroke can start on the inverse before the first write returns', async () => {
+  const { session, next, draw, shown } = await heldSaves();
+  const a = draw(), first = await next(), undoing = session.undo();
+  assert.deepEqual(shown(), []);
+  const b = draw();
+  first.settle(); (await next()).settle(); (await next()).settle();
+  await Promise.all([undoing, a.saved, b.saved]);
+  assert.deepEqual(shown(), [b.id]); assert.equal(session.getSnapshot().canRedo, false);
 });
 
 test('Undo behind a failed save takes back the strokes in reverse order without writing them', async () => {

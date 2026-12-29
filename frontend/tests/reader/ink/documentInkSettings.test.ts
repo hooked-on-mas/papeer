@@ -65,3 +65,14 @@ test('opening another paper starts in reading, while reopening the same one keep
   assert.equal(settings.getSnapshot().tool, 'select');
   assert.equal(settings.getSnapshot().lastPen, 'highlighter', 'the writing tool is still remembered for the 書き込み button');
 });
+
+test('temporary erasing and colour shortcuts last only for this session', () => {
+  const settings = new DocumentInkSettings(scope);
+  settings.setTool('highlighter'); settings.setTool('eraser'); settings.erased();
+  assert.equal(settings.getSnapshot().tool, 'eraser');
+  settings.toggleEraseReturn(); settings.erased();
+  assert.equal(settings.getSnapshot().tool, 'highlighter');
+  for (const color of ['#ffffff', '#00cc00', '#00cc00']) settings.change({ color });
+  assert.deepEqual(settings.getSnapshot().quickColors, ['#00cc00', '#ffffff']);
+  assert.deepEqual(new DocumentInkSettings(scope).getSnapshot().quickColors, []);
+});

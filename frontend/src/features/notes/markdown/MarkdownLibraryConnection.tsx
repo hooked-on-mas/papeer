@@ -234,7 +234,7 @@ function MarkdownLibraryState({ binding, render, embedded }: {
     redo: () => { if (!deleted && binding.sessions.isScopeWritable()) run(async alive => { await session.flush(); if (alive() && session.canLeave()) await session.redo(); }); },
     retry: () => { setCommandError(''); reader.flush(); if (loadError) setLoadAttempt(value => value + 1);
       run(async () => { if (!session.getSnapshot().ready) await session.refresh(); else await session.retry(); await synchronize(); }); },
-    sync: () => { if (!binding.replication.getSnapshot().suspended) void run(async () => { await session.flush(); await synchronize(); }); },
+    sync: () => { if (!binding.replication.getSnapshot().suspended) void run(async () => { await session.flush(); await synchronize(); await binding.shelf?.flush(); }); },
     checkout: version => { run(async alive => {
       if (!session.getSnapshot().heads.includes(version)) return;
       await session.flush();

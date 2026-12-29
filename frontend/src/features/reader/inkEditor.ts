@@ -8,7 +8,9 @@ export type InkPreferenceValues = {
   color: string; width: number; highColor: string; highWidth: number; straight: boolean;
   partial: boolean; eraserRadius: number; highlightOnly: boolean; fingerDraw: boolean; presets: InkPreset[];
 };
-export type InkPreferences = InkPreferenceValues & { change(values: Partial<InkPreferenceValues>): void; persistenceError?: string | null; retryPersistence?(): void };
+export type InkPreferences = InkPreferenceValues & {
+  quickColors?: string[]; returnAfterErase?: boolean; toggleEraseReturn?(): void;
+  change(values: Partial<InkPreferenceValues>): void; persistenceError?: string | null; retryPersistence?(): void };
 
 /** Gestures and toolbar commands retain their meaning until the document owner applies them. */
 export type InkOperationPort = {

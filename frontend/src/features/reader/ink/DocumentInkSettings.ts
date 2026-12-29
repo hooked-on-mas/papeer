@@ -6,7 +6,7 @@ import type { CanonicalAnnotationMode } from '../annotations/CanonicalAnnotation
 import { inkPreferenceKey, pickInkPreferences, validateInkPreferences, type InkPreferenceStorage } from './inkPreferencePersistence.ts';
 
 type State = InkPreferenceValues & {
-  tool: InkTool; mode: CanonicalAnnotationMode; lastPen: InkTool; lastShape: InkTool; lastRange: InkTool; version: number; listOpen: boolean;
+  quickColors: string[]; returnAfterErase: boolean; tool: InkTool; mode: CanonicalAnnotationMode; lastPen: InkTool; lastShape: InkTool; lastRange: InkTool; version: number; listOpen: boolean;
   clipboard: { annotations: InkObject[]; sourceWidthPt: number };
   persistenceError: string | null;
 };
@@ -29,7 +29,7 @@ export class DocumentInkSettings {
     } catch { this.state = { ...this.state, persistenceError: '書き込み設定を読み込めませんでした。初期設定で表示しています。' }; }
   }
   // Reading first: a drag selects text rather than drawing. A notebook switches to the pen by itself.
-  private state: State = { tool: 'select', mode: 'ink', lastPen: 'pen', lastShape: 'rectangle', lastRange: 'region', version: 0, listOpen: false,
+  private state: State = { quickColors: [], returnAfterErase: false, tool: 'select', mode: 'ink', lastPen: 'pen', lastShape: 'rectangle', lastRange: 'region', version: 0, listOpen: false,
     color: '#dc2626', width: .003, highColor: '#facc15', highWidth: .025, straight: true, partial: false,
     eraserRadius: 10, highlightOnly: false, fingerDraw: false, presets: [], clipboard: { annotations: [], sourceWidthPt: 1 }, persistenceError: null };
   private listeners = new Set<() => void>();
@@ -40,6 +40,17 @@ export class DocumentInkSettings {
     lastPen: ['pen', 'highlighter', ...SHAPE_KINDS].includes(tool) ? tool : this.state.lastPen,
     lastShape: SHAPE_KINDS.includes(tool) ? tool : this.state.lastShape,
     lastRange: ['region', 'lasso'].includes(tool) ? tool : this.state.lastRange });
+  // Shortcuts belong to this session, not to preferences on disk.
+  private readonly uses = new Map<string, number>();
+  toggleEraseReturn = () => this.update({ returnAfterErase: !this.state.returnAfterErase });
+  erased = () => {
+    if (this.state.returnAfterErase && this.state.tool === 'eraser') this.setTool(this.state.lastPen);
+  };
+  private usedColor(value: string) {
+    const hex = value.toLowerCase();
+    this.uses.set(hex, 1 + (this.uses.get(hex) ?? 0));
+    return [...this.uses.keys()].sort((a, b) => this.uses.get(b)! - this.uses.get(a)!).slice(0, 3);
+  }
   getVersion = () => this.state.version;
   private lastOpenedId: string | null = null;
   private freshDocument = false;
@@ -69,7 +80,8 @@ export class DocumentInkSettings {
   change = (values: Partial<InkPreferenceValues>) => {
     const preferences = validateInkPreferences({ ...pickInkPreferences(this.state), ...values });
     if (!preferences) { this.update({ persistenceError: '書き込み設定が不正なため変更できませんでした。' }); return; }
-    this.update(preferences); this.retryPersistence();
+    const color = values.color ?? values.highColor;
+    this.update(color ? { ...preferences, quickColors: this.usedColor(color) } : preferences); this.retryPersistence();
   };
   put = (annotations: InkObject[], sourceWidthPt: number) => this.update({ clipboard: { annotations: structuredClone(annotations), sourceWidthPt } });
 }

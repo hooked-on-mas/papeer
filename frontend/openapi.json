@@ -5883,6 +5883,114 @@
         }
       }
     },
+    "/api/edits/provider-owner/replication/reading": {
+      "post": {
+        "summary": "Exchange Reading",
+        "operationId": "exchange_reading_api_edits_provider_owner_replication_reading_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-papeer-host-lease",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Papeer-Host-Lease"
+            }
+          },
+          {
+            "name": "x-papeer-provider-operation",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Papeer-Provider-Operation"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reading"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Exchange Reading Api Edits Provider Owner Replication Reading Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/edits/provider-owner/replication/status": {
       "post": {
         "summary": "Replication Status",
@@ -9936,6 +10044,36 @@
           "targetId"
         ],
         "title": "ReadRequest"
+      },
+      "Reading": {
+        "properties": {
+          "replicationId": {
+            "type": "string",
+            "title": "Replicationid"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "replicationId",
+          "device"
+        ],
+        "title": "Reading"
       },
       "ReceiptRequest": {
         "properties": {

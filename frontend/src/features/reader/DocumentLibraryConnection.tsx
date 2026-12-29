@@ -73,8 +73,18 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const settings = binding.inkSettings;
   const reposition = useRef<() => boolean>(() => false);
   const reader = useMemo(() => new ReaderSession({ scope: binding.repository.scope, documentId: binding.documentId,
+    progress: (location, number, total) => {
+      if (!location.backgroundRevision || location.surface === 'translated' && !location.surfacePageId) return;
+      const ipad = /iPad/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+      binding.shelf?.remember({ documentId: binding.documentId, pageId: location.surfacePageId ?? location.pageId,
+        revision: location.backgroundRevision, surface: location.surface ?? 'original', number, total,
+        place: location.place, time: Date.now(), device: ipad ? 'iPad' : navigator.maxTouchPoints && /Mobile/.test(navigator.userAgent) ? 'Web' : 'PC' });
+    },
     persistence: binding.readerState, canNavigate: () => session.canMoveView() && notebookImportGuard.current(), canRebind: () => session.canNavigate() && notebookImportGuard.current(),
     canReposition: () => notebookImportGuard.current() && (session.canMoveView() || reposition.current()) }), [binding, session]);
+  useSyncExternalStore(binding.shelf?.subscribe ?? noSubscription, binding.shelf?.getSnapshot ?? (() => 0));
+  const [ignored, setIgnored] = useState(0);
+  const elsewhere = binding.shelf?.elsewhere(binding.documentId);
   const reading = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot);
   const zoom = reader.numericZoom, placement = reading.placement, landing = reading.landing;
   const [title, setTitle] = useState('文書'), [loadError, setLoadError] = useState('');
@@ -428,10 +438,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   useEffect(() => {
     return startReplicationPolling(() => binding.replication.getSnapshot().running, synchronize);
   }, [synchronize, session, binding]);
-  const originalAsset = useDocumentPdfAsset(binding.repository, originalPage, resourceAttempt);
-  const translatedAsset = useDocumentPdfAsset(binding.repository, translatedPage, resourceAttempt);
+  const originalAsset = useDocumentPdfAsset(binding.repository, reading.display === 'translated' ? null : originalPage, resourceAttempt);
+  const translatedAsset = useDocumentPdfAsset(binding.repository, reading.display === 'original' ? null : translatedPage, resourceAttempt);
   const [referenceAttempt, setReferenceAttempt] = useState(0);
-  const referenceAsset = useDocumentPdfAsset(binding.repository, referencePage, referenceAttempt);
+  const referenceAsset = useDocumentPdfAsset(binding.repository, placement === 'right' ? referencePage : null, referenceAttempt);
   const asset = reading.activeSurface === 'translated' ? translatedAsset : originalAsset;
   const selectionAssets = useRef({ original: originalAsset.asset, translated: translatedAsset.asset });
   selectionAssets.current = { original: originalAsset.asset, translated: translatedAsset.asset };
@@ -810,6 +820,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     },
     reportAnnotationReady,
     pdfSearchHit,
+    resumeReading: elsewhere && elsewhere.time > ignored && !citation && !deleted && initialized && !state.inputActive
+      && reader.resolvePage(elsewhere.surface, pages[elsewhere.number - 1]?.id)?.id === elsewhere.pageId
+      && reader.resolvePage(elsewhere.surface, pages[elsewhere.number - 1]?.id)?.backgroundRevision === elsewhere.revision
+      ? { mark: elsewhere, dismiss: () => setIgnored(elsewhere.time), open: () => {
+        if (!session.canMoveView() || !append.canLeave()) return;
+        capturePlace();
+        const result = reader.jumpSurface(elsewhere.surface, elsewhere.pageId, elsewhere.place ?? undefined, elsewhere.revision);
+        if (result.status !== 'blocked') setIgnored(elsewhere.time);
+      } } : undefined,
     pdfLinks: {
       admit: source => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
         && session.canMoveView() && append.canLeave() && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current)
@@ -829,7 +848,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         return reader.jumpSurface(current.activeSurface, target.id, y === undefined ? undefined : { x: .5, y }, target.backgroundRevision).status !== 'blocked';
       },
     },
-    pdfSearch: { pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null), navigate: hit => {
+    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null), navigate: hit => {
       if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canMoveView() || !append.canLeave()) return false;
       const surface = reading.activeSurface;
       const current = surface === 'translated' ? session.getSnapshot().document?.translation?.pages : session.getSnapshot().document?.pages;
@@ -889,7 +908,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     move: amount => { commands.dispatch({ type: 'step', amount }); }, jump: value => { commands.dispatch({ type: 'jump', page: value }); },
     undo: () => { if (!deleted) void session.undo().catch(() => setLoadError('元に戻せませんでした。内容は保持しています。')); },
     redo: () => { if (!deleted) void session.redo().catch(() => setLoadError('やり直せませんでした。内容は保持しています。')); },
-    retry, syncDisabled: replication.suspended, sync: () => { if (!binding.replication.getSnapshot().suspended) void synchronize(); }, checkout: version => { session.checkout(version); },
+    retry, syncDisabled: replication.suspended, sync: () => {
+      if (!binding.replication.getSnapshot().suspended) { reader.flush(); void synchronize().then(() => binding.shelf?.flush()); }
+    }, checkout: version => { session.checkout(version); },
     allowTouch: () => settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive, capture: bounds => { if (!deleted) capture(bounds); }, output,
     noteAppend: page?.background.kind !== 'pdf' && !appendState.request ? null : {
       state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canMoveView() && append.canLeave(), includeInk,

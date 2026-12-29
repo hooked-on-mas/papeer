@@ -155,6 +155,10 @@ export function createGoogleDriveProviderHost(): GoogleDriveProviderHost {
     await storage.assertCurrent();return result;
    };
    return { bindAccount: async () => { throw new Error('provider-scope-rebinding-forbidden'); }, assertCurrent: () => scoped().assertCurrent(),
+    exchangeReading: (...args) => guard(storage => {
+      if (!storage.exchangeReading) throw new Error('reading-unavailable');
+      return storage.exchangeReading(...args);
+    }),
     sharedEditFiles: namespace => guard(storage => storage.sharedEditFiles(namespace)), annotation: fileId => guard(storage => storage.annotation(fileId)),
     saveSharedEdit: (namespace, folderId, objectId, value) => guard(storage => storage.saveSharedEdit(namespace, folderId, objectId, value)),
     sharedResource: (namespace, descriptor, blobId) => guard(storage => storage.sharedResource(namespace, descriptor, blobId)),

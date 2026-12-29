@@ -518,3 +518,18 @@ test('following the view to another page keeps its place, scrolls nothing and is
   assert.equal(reader.jump(a), true); assert.ok(!reader.getSnapshot().landing.still); reader.flush();
   assert.equal(h.open().getSnapshot().positions[c].y, -.25);
 });
+
+test('an explicit jump shares the translated page and in-page position, merely restoring it does not publish a new one', () => {
+  const h = harness(), published: unknown[] = [];
+  const open = () => new ReaderSession({ scope, documentId, persistence: h.port, canNavigate: () => true,
+    progress: (target, number, total) => published.push({ target, number, total }) });
+  const reader = open(), document = translatedDocument();
+  reader.reconcileDocument(document); reader.flush();
+  assert.deepEqual(published, []);
+  reader.jumpSurface('translated', id(31), { x: .5, y: .2 });
+  reader.remember(id(31), { x: .5, y: .44 }); reader.flush();
+  assert.deepEqual(published, [{ target: { pageId: c, surface: 'translated', surfacePageId: id(31),
+    toEnd: false, backgroundRevision: id(131), place: { x: .5, y: .44 } }, number: 3, total: 7 }]);
+  const again = open(); again.reconcileDocument(document); again.flush();
+  assert.equal(published.length, 1);
+});

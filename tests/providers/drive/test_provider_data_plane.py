@@ -609,3 +609,16 @@ def test_actual_sync_resource_ack_preserves_bytes_and_validates_duplicate_metada
     assert storage.pull()['resources'] == []
     assert storage.download_resource(metadata) == {'metadata': metadata, 'bytes': body}
     assert host.edit_storage(owner).pull()['resources'] == []
+
+
+def test_reading_files_are_separate_per_device_and_outside_edits(context):
+    host, owner, _, admit, _, http = context
+    admit()
+    storage = host.edit_storage(owner)
+    ipad, pc = str(uuid.uuid4()), str(uuid.uuid4())
+    assert storage.exchange_reading(ipad, '[{"number":2}]') == []
+    assert storage.exchange_reading(pc, '[{"number":4}]') == ['[{"number":2}]']
+    assert storage.exchange_reading(ipad, '[{"number":6}]') == ['[{"number":4}]']
+    assert storage.exchange_reading(pc, None) == ['[{"number":6}]']
+    assert len(http['created']) == 2
+    assert not storage.files()

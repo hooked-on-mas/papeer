@@ -1,3 +1,4 @@
+import { ReadingShelf } from '../reader/navigation/readingShelf.ts';
 import { ProviderConnectionSession } from './provider/ProviderConnectionSession.ts';
 import type { ProviderConnectionController } from './provider/providerConnectionPorts.ts';
 import { ProviderOfflineSession } from './provider/ProviderOfflineSession.ts';
@@ -149,13 +150,18 @@ export class BootstrapSession {
  private watchSync() {
   this.unwatchSync(); clearTimeout(this.syncTimer); this.syncFailedAt = 0;
   const replication = this.runtime?.binding.replication; if (!replication) { this.unwatchSync = () => {}; return; }
-  this.unwatchSync = replication.subscribe(() => { const now = replication.getSnapshot();
+  const disconnectShelf = this.runtime?.binding.shelf?.connect(replication);
+  const releaseLibrary = this.runtime?.binding.sessions.getLibrary().onSaved(() => {
+    if (!replication.getSnapshot().suspended) void replication.flush().catch(() => {});
+  });
+  const release = replication.subscribe(() => { const now = replication.getSnapshot();
    if (now.running) return; // A new pass clears the error before it has shown anything.
    const failed = !!now.error && !now.suspended; if (failed === !!this.syncFailedAt) return;
    clearTimeout(this.syncTimer); this.syncFailedAt = failed ? Date.now() : 0;
    if (failed) this.syncTimer = setTimeout(() => this.update({}), SYNC_STALLED_MS);
    this.update({});
   });
+  this.unwatchSync = () => { release(); disconnectShelf?.(); releaseLibrary?.(); };
  }
  private providerBlocksLocal(): boolean { const state = this.providerConnection?.getSnapshot(), offline = this.offlineConnection?.getSnapshot();
   return !!(state?.busy || state?.pendingGuard || offline?.busy || offline?.pendingGuard); }
@@ -353,7 +359,7 @@ export class BootstrapSession {
     replication = await this.driver.openReplication(proof, signal);
    } else if (this.driver.providerOffline?.(proof)) replication = offlineReplication(proof.scope);
    else { replication = new EditReplication(resource.repository, localTransfer, resource.peerId); replication.suspend(); }
-   const binding = { repository: resource.repository, sessions, replication, readerState: resource.readerState, inkSettings: new DocumentInkSettings(resource.repository.scope, resource.inkPreferences), outputFile: resource.outputFile, workspacePreferences: resource.workspacePreferences, selectionPreferences: resource.selectionPreferences, recentItems: resource.recentItems };
+   const binding = { repository: resource.repository, sessions, replication, shelf: new ReadingShelf(resource.repository.scope), readerState: resource.readerState, inkSettings: new DocumentInkSettings(resource.repository.scope, resource.inkPreferences), outputFile: resource.outputFile, workspacePreferences: resource.workspacePreferences, selectionPreferences: resource.selectionPreferences, recentItems: resource.recentItems };
    assertLibraryScopeBinding(binding);
    const navigation = new ContentNavigationSession({ repository: resource.repository, documentId: null, isActive: () => { const s = sessions.getSnapshot(); return s.ready && s.active; } });
    await sessions.initialize(); if (!alive()) return false; if (!sessions.getSnapshot().ready) throw new Error('recovery-not-ready');
@@ -452,6 +458,7 @@ export class BootstrapSession {
   // A stopped library can no longer answer the guards; the person was asked instead (close()).
   if (!(this.closing && this.state.locked && this.abandonLocked)) {
    const allowed = await this.prepareClose(); if (allowed.status !== 'allowed' || !f.alive()) return allowed.status === 'allowed' ? refused('stale') : allowed;
+   await runtime.binding.shelf?.beforeLeave();
    const suspended = await runtime.binding.sessions.suspend(); if (suspended.status !== 'allowed' || !f.alive()) return suspended.status === 'allowed' ? refused('stale') : suspended;
    await runtime.binding.replication.suspendAndWait(); if (!f.alive()) return refused('stale');
   }

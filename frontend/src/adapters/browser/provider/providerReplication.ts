@@ -73,7 +73,9 @@ export function createProviderReplication(authority: LocalHostAuthority, lease: 
   });
   replication.suspend();
   let timer: ReturnType<typeof setTimeout> | undefined, flight: Promise<void> | undefined, stopEpoch = 0, autoEnabled = false;
-  const pass = (resume: boolean): Promise<void> => {
+  let delay = 5000;
+  const pass = (resume: boolean, automatic = false): Promise<void> => {
+    if (!automatic) delay = 5000;
     if (flight) return flight;
     if (!resume && replication.getSnapshot().suspended) return Promise.resolve();
     clearTimeout(timer); timer = undefined;
@@ -90,21 +92,36 @@ export function createProviderReplication(authority: LocalHostAuthority, lease: 
       if (flight !== current) return;
       flight = undefined; replication.setStarting(false);
       if (autoEnabled && requestedEpoch === stopEpoch && !replication.getSnapshot().suspended) {
+        if (replication.getSnapshot().error) delay = 5000;
+        else if (automatic) delay = Math.min(delay * 2, 30000);
         const next = setTimeout(() => {
           if (timer !== next) return;
           timer = undefined;
-          if (autoEnabled && requestedEpoch === stopEpoch) void flush().catch(() => undefined);
-        }, 5000);
+          if (autoEnabled && requestedEpoch === stopEpoch) void pass(false, true).catch(() => undefined);
+        }, delay);
         timer = next;
       }
     });
     flight = current; return current;
   };
+  let reading: Promise<string[]> | undefined;
+  const exchangeReading = (device: string, payload: string | null) => {
+    if (!autoEnabled || !transfer.exchangeReading || reading) return Promise.reject(new Error('reading-unavailable'));
+    const signal = io.signal(), exchange = transfer.exchangeReading;
+    reading = (async () => {
+      await flight; signal.throwIfAborted();
+      await freshFile(); signal.throwIfAborted();
+      const result = await exchange(device, payload);
+      signal.throwIfAborted(); authority.captureProviderReplication(lease, proof, signal);
+      return result;
+    })().finally(() => { reading = undefined; });
+    return reading;
+  };
   const flush = () => pass(false);
   const suspend = () => { autoEnabled = false; stopEpoch++; clearTimeout(timer); timer = undefined; replication.suspend(); io.cancel(); arrivals.detach(receiver); };
   return Object.freeze({ scope: replication.scope, getSnapshot: replication.getSnapshot, subscribe: replication.subscribe,
-    flush, suspend,
-    suspendAndWait: async () => { suspend(); await flight?.catch(() => undefined); await replication.suspendAndWait(); await receiving; },
+    flush, suspend, exchangeReading,
+    suspendAndWait: async () => { suspend(); await flight?.catch(() => undefined); await replication.suspendAndWait(); await receiving; await reading?.catch(() => undefined); },
     resume: async () => {
       const requestedEpoch = stopEpoch;
       await flight?.catch(() => undefined);

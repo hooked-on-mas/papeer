@@ -176,6 +176,27 @@ class _ProviderDriveStorage(DriveEditStorage):
                 or value.get('parents') != [self.folder_id]): raise ValueError('resource-scope-or-version')
         return value
 
+    def exchange_reading(self, device, payload):
+        # A reader's own file only. These files never participate in edit validation, history or receipts.
+        if not _UUID.fullmatch(device): raise ValueError('reading-device')
+        with self._guard(write=payload is not None):
+            transport = self._host._transport
+            listed = transport.list_files(self._query('reading-v1') + " and trashed = false and '" + self.folder_id + "' in parents",
+                                          'id,properties,parents,mimeType')
+            files = [row for row in listed if row.get('parents') == [self.folder_id] and row.get('mimeType') == 'application/json'
+                     and row.get('properties', {}).get('papeer') == 'reading-v1' and row['properties'].get('scope') == self.namespace]
+            own = next((row for row in files if row['properties'].get('device') == device), None)
+            if payload is not None:
+                raw = payload.encode('utf8')
+                if len(raw) > 65536 or not isinstance(_json(raw), list): raise ValueError('reading-size')
+                if own:
+                    transport.update_reading(_id(own['id']), raw)
+                else:
+                    transport.create_json({'id': transport.allocate_file_ids(1)[0], 'name': 'reading-' + device + '.json', 'parents': [self.folder_id],
+                        'mimeType': 'application/json', 'properties': {'papeer': 'reading-v1', 'scope': self.namespace, 'device': device}}, raw)
+            others = [row for row in files if row['properties'].get('device') != device]
+            return [transport.bytes(_id(row['id']), 65536).decode('utf8') for row in others[:12]]
+
     def files(self):
         with self._guard():
             files = self._host._transport.list_files(self._query('edits-v1') + " and trashed = false and '" + self.folder_id + "' in parents",

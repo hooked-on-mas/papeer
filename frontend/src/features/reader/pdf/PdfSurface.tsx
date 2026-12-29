@@ -279,7 +279,7 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
           {!stack || !layout ? reading : drawnWidth > 0 && <PageStack stack={stack} layout={layout} border={BORDER} paneRef={container}
             ready={{ write: writable, read: () => readable.current?.available() === true }}
             renderPage={(page, box, current) => <div className="relative h-full w-full border border-black/5 bg-white shadow-paper">
-              {picture && <StackedPdfCanvas document={picture} page={page} width={box.pageWidth} pixelRatio={deviceRatio}
+              {picture && (!current || !rasterReady) && <StackedPdfCanvas document={picture} page={page} width={box.pageWidth} pixelRatio={deviceRatio}
                 onDrawn={drawn => setPictures(previous => { if (previous.has(box.id) === drawn) return previous;
                   const next = new Set(previous); if (drawn) next.add(box.id); else next.delete(box.id); return next; })} />}
               {!current && renderStacked?.(page)}

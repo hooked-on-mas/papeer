@@ -251,6 +251,11 @@ class GoogleDriveProviderTransport(Drive):
     def create_metadata(self, value):
         return self.json(API + '/files?fields=id', method='POST', value=value)
 
+    def update_reading(self, file_id, raw):
+        with self.request(UPLOAD + '/' + _id(file_id) + '?uploadType=media&fields=id', method='PATCH', data=raw,
+                          headers={'Content-Type': 'application/json'}) as response:
+            response.read(65536)
+
     def create_json(self, metadata, raw):
         boundary = 'papeer_provider_' + secrets.token_hex(16)
         body = (f'--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'.encode()

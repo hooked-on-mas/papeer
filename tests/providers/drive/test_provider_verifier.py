@@ -69,6 +69,12 @@ def http(monkeypatch):
             return Response(json.dumps({'files': [value['metadata'] for value in state['files'].values()
                 if all(value['metadata'].get('properties', {}).get(key) == item for key, item in properties)
                 and all(parent in value['metadata'].get('parents', []) for parent in parents)]}).encode())
+        if request.method == 'PATCH' and query.get('uploadType') == ['media']:
+            file_id = url.path.split('/')[-1]
+            file = state['files'][file_id]
+            assert file['metadata']['properties']['papeer'] == 'reading-v1'
+            file['bytes'] = request.data
+            return Response(json.dumps({'id': file_id}).encode())
         if request.method == 'PUT':
             session = state['sessions'][query['upload_id'][0]]
             session['bytes'] += request.data

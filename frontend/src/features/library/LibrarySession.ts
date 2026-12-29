@@ -567,6 +567,8 @@ export class LibrarySession {
     }
     return this.cancelCreate();
   };
+  private readonly saved = new Set<() => void>();
+  onSaved(listener: () => void) { this.saved.add(listener); return () => { this.saved.delete(listener); }; }
   private async flushPending(generation: number): Promise<boolean> {
     const pending = this.pending!;
     await pending.lifecycle.flush();
@@ -576,6 +578,7 @@ export class LibrarySession {
       this.update({ error, ...(this.state.attachment ? { attachment: { ...this.state.attachment, error } } : {}) }); return false;
     }
     const phase = pending.lifecycle.getSnapshot().phase;
+    if (phase === 'durable' || phase === 'undone') this.saved.forEach(listener => listener());
     const createdId = 'publication' in pending.request && phase === 'durable' ? publicationItem(pending.request.publication).id : null;
     // Keep the completed operation until the post-write catalog can be read; retry remains same-ID.
     const read = await this.catalog(); if (!this.active() || generation !== this.generation) return false;

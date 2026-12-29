@@ -108,16 +108,19 @@ export class ReaderSession {
   private readonly listeners = new Set<() => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private dirty = false;
+  private moved = false;
+  private readonly progress?: (state: ReaderLocation, number: number, total: number) => void;
   private protectFailedRead = false;
 
   /** `canNavigate`: the reader may move the view. `canRebind`: the view may take over changed pages (by default the same). */
-  constructor({ scope, documentId, persistence, canNavigate, canReposition, canRebind }: {
+  constructor({ scope, documentId, persistence, canNavigate, canReposition, canRebind, progress }: {
+    progress?: (state: ReaderLocation, number: number, total: number) => void;
     scope: EditScope; documentId: string; persistence: ReaderStatePort; canNavigate: () => boolean; canReposition?: () => boolean; canRebind?: () => boolean;
   }) {
     if (!sameScope(scope, persistence.scope)) throw new Error('reader-state-scope');
     if (!validId(documentId)) throw new Error('reader-document-id');
     this.scope = Object.freeze({ ...scope }); this.documentId = documentId;
-    this.persistence = persistence; this.canNavigate = canNavigate; this.canReposition = canReposition ?? canNavigate; this.canRebind = canRebind ?? canNavigate;
+    this.progress = progress; this.persistence = persistence; this.canNavigate = canNavigate; this.canReposition = canReposition ?? canNavigate; this.canRebind = canRebind ?? canNavigate;
     let saved: SavedReaderState | null = null, error = '';
     try { saved = readSaved(persistence.read(documentId)); }
     catch (cause) { error = String(cause); this.protectFailedRead = true; }
@@ -166,7 +169,7 @@ export class ReaderSession {
     }
     this.referenceWasAvailable = available;
     this.state = immutable(next);
-    if (user) this.protectFailedRead = false;
+    if (user) { this.protectFailedRead = false; if (save) this.moved = true; }
     if (save && !this.protectFailedRead && this.state.pageId && this.pages.length) {
       this.dirty = true;
       if (this.timer) clearTimeout(this.timer);
@@ -594,6 +597,8 @@ export class ReaderSession {
         activeSurface: this.state.activeSurface, display: this.state.display, translatedOnly: this.state.translatedOnly, surfacePageId: this.state.surfacePageId,
         landing: { toEnd: current.toEnd, place: current.place, ...this.surfaceFields(this.state.activeSurface, this.state.surfacePageId), ...this.revision(current.backgroundRevision) } };
       this.persistence.write(this.documentId, structuredClone(saved));
+      if (this.moved) this.progress?.(current, this.pages.indexOf(pageId) + 1, this.pages.length);
+      this.moved = false;
       this.dirty = false; if (this.state.error) this.update({ error: '' });
     } catch (cause) { this.update({ error: String(cause) }); }
   }

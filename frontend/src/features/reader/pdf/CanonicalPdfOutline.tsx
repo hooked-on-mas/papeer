@@ -4,7 +4,7 @@ import { Button } from '../../../components/ui/button';
 import type { Page } from '../../../runtime/edits/contracts';
 import type { ContentRepository } from '../../../runtime/edits/ports';
 import { pdfjs, pdfRenderingOptions } from './pdfRendering';
-import { canonicalPdfResourceBinding, readCanonicalPdfResource, assertCanonicalPdfDocument } from './canonicalPdfResource';
+import { canonicalPdfResourceBinding, type CanonicalPdfAsset, assertCanonicalPdfDocument } from './canonicalPdfResource';
 import { loadOutline, type OutlineEntry, type PdfDocumentLike } from '../pdfLinks';
 import type { PdfSearchHit } from './pdfTextSearch';
 
@@ -15,7 +15,7 @@ const initiallyOpen = () => {
 };
 
 /** The PDF's outline in a column left of the pages; it folds to a narrow strip and remembers which. */
-export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate }: { pages: readonly Page[]; currentPageId: string;
+export function CanonicalPdfOutline({ asset, pages, currentPageId, resources, navigate }: { asset?: CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string;
   resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean }) {
   const [open, setOpenState] = useState(initiallyOpen), [attempt, retry] = useState(0);
   const setOpen = (value: boolean) => {
@@ -25,20 +25,20 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
   const [entries, setEntries] = useState<OutlineEntry[] | null>(null), [status, setStatus] = useState('');
   const current = pages.find(page => page.id === currentPageId);
   const key = current?.background.kind === 'pdf' ? `${current.background.resourceId}:${current.background.sourceRevision}` : '';
+  const url = asset?.url, metadata = asset?.metadata;
   useEffect(() => {
     const controller = new AbortController(); setEntries(null);
-    if (!open || !current || current.background.kind !== 'pdf') { setStatus(''); return () => controller.abort(); }
+    if (!open || !url || !metadata || !current || current.background.kind !== 'pdf') { setStatus(''); return () => controller.abort(); }
     setStatus('目次を読み込み中…');
     const hide = () => { controller.abort(); }; window.addEventListener('pagehide', hide);
     void (async () => {
       const binding = canonicalPdfResourceBinding(resources.scope, current);
-      const resource = await readCanonicalPdfResource(binding, resources); controller.signal.throwIfAborted();
-      const loading = pdfjs.getDocument({ ...pdfRenderingOptions, data: resource.bytes });
+      const loading = pdfjs.getDocument({ ...pdfRenderingOptions, url });
       const abort = () => { void loading.destroy().catch(() => {}); };
       controller.signal.addEventListener('abort', abort, { once: true });
       try {
         const pdf = await loading.promise; controller.signal.throwIfAborted();
-        assertCanonicalPdfDocument(binding, resource.metadata, pdf.numPages);
+        assertCanonicalPdfDocument(binding, metadata, pdf.numPages);
         const outline = await pdf.getOutline(); controller.signal.throwIfAborted();
         const doc: PdfDocumentLike = { numPages: pdf.numPages, getOutline: async () => outline,
           getDestination: id => pdf.getDestination(id), getPageIndex: ref => pdf.getPageIndex(ref), getPage: n => pdf.getPage(n) };
@@ -49,7 +49,7 @@ export function CanonicalPdfOutline({ pages, currentPageId, resources, navigate 
     return () => { window.removeEventListener('pagehide', hide); controller.abort(); };
     // The resource key identifies the document; moving within it does not reload the outline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, key, resources, attempt]);
+  }, [open, key, resources, attempt, url, metadata]);
   const currentPdfPage = current?.background.kind === 'pdf' ? current.background.pdfPage : undefined;
   // The section being read: the last heading that starts at or before this page.
   let reading = -1;

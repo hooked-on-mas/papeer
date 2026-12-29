@@ -60,7 +60,8 @@ export function createDesktopEditRepository(scope: EditScope, request: DesktopEd
       const value = await call<{ metadata: ResourceMetadata; dataBase64: string } | null>('read-resource', { resourceId });
       if (!value) return undefined;
       assertResourceMetadata(value.metadata);
-      const bytes = Uint8Array.from(atob(value.dataBase64), char => char.charCodeAt(0));
+      const decode = (Uint8Array as typeof Uint8Array & { fromBase64?(input: string): Uint8Array }).fromBase64;
+      const bytes = decode ? decode(value.dataBase64) : Uint8Array.from(atob(value.dataBase64), char => char.charCodeAt(0));
       if (value.metadata.id !== resourceId || value.metadata.byteLength !== bytes.byteLength
         || await resourceHash(bytes) !== value.metadata.sha256) throw new Error('invalid-resource-response');
       return { metadata: value.metadata, bytes };

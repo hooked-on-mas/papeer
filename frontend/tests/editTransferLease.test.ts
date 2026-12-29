@@ -69,6 +69,50 @@ test('Web account binding rejects A scope on B, invalidates old leases and rejec
   await assert.rejects(current.pull(), /ログイン/);
 });
 
+test('Web creates and updates its own reading file and reads the PC file in this library', async t => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window'), originalFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    google: { accounts: { oauth2: { initTokenClient: (options: { callback: (value: object) => void }) => ({
+      requestAccessToken: () => options.callback({ access_token: 'A', expires_in: 100 }),
+    }) } } },
+  } });
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const device = crypto.randomUUID(), pc = crypto.randomUUID(), methods: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/about')) return Response.json({ user: { permissionId: 'A' } });
+    if (init?.method === 'POST') {
+      methods.push('POST');
+      const body = await (init.body as Blob).text();
+      assert.ok(body.includes('reading-' + device + '.json') && body.includes('[1]'));
+      return Response.json({ id: 'my-mark' });
+    }
+    if (init?.method === 'PATCH') {
+      methods.push('PATCH');
+      assert.ok(url.pathname.endsWith('/files/my-mark'));
+      assert.equal(await new Response(init.body).text(), '[2]');
+      return Response.json({ id: 'my-mark' });
+    }
+    if (url.searchParams.get('alt') === 'media') {
+      assert.ok(url.pathname.endsWith('/files/pc-mark'));
+      return Response.json([5]);
+    }
+    const q = url.searchParams.get('q')!;
+    assert.ok(q.includes('reading-v1') && q.includes("'shared-folder' in parents"));
+    const namespace = q.match(/[a-f0-9]{64}/)![0];
+    const file = (id: string, owner: string) => ({ id, mimeType: 'application/json', parents: ['shared-folder'],
+      properties: { papeer: 'reading-v1', scope: namespace, device: owner } });
+    return Response.json({ files: [file('pc-mark', pc), ...(methods.length ? [file('my-mark', device)] : [])] });
+  };
+  const session = new DriveSession(); await session.signIn();
+  const transfer = createDriveEditTransfer(session, scope, 'shared-folder');
+  for (const payload of ['[1]', '[2]', null]) assert.deepEqual(await transfer.exchangeReading!(device, payload), ['[5]']);
+  assert.deepEqual(methods, ['POST', 'PATCH']);
+});
+
 const receiptStorage = (count: number, read: (id: string) => Promise<unknown>): { storage: DriveEditStorage; ids: string[] } => {
   const ids = Array.from({ length: count }, (_, index) => `file-${index}`);
   const storage: DriveEditStorage = {

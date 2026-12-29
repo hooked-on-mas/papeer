@@ -41,6 +41,7 @@ export type ProviderOperationStatus = 'pending' | 'accepted' | 'rejected' | 'unk
 export type ProviderOperationOutcome = Readonly<{ requestId: string; status: ProviderOperationStatus; reason?: string }>;
 /** One host-owned sync authority; this surface exposes no owner repository or provider credentials. */
 export interface ProviderReplication {
+ exchangeReading?(device: string, payload: string | null): Promise<string[]>;
  readonly scope: EditScope; suspend(): void; flush(): Promise<void>;
  getSnapshot(): ReplicationState; subscribe(listener: () => void): () => void;
  resume(): Promise<void>; suspendAndWait(): Promise<void>;

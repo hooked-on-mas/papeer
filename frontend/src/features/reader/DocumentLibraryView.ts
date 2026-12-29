@@ -81,8 +81,9 @@ export type DocumentLibraryView = {
   inkGestureRef: RefObject<PdfInkGestureReadPort | null>;
   pointerLifetimeKey: unknown;
   pdfTextCommands: { canBegin: boolean; copy(): void; highlight(): void };
-  pdfSearch: { pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void };
+  pdfSearch: { asset?: import('./pdf/canonicalPdfResource').CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void };
   pdfSearchHit: PdfSearchHit | null;
+  resumeReading?: { mark: import('./navigation/readingShelf').ReadingMark; dismiss(): void; open(): void };
   pdfLinks: { admit(page: Page): boolean; navigate(page: Page, physicalPage: number, y?: number): boolean };
   annotationCandidate: null | { edit(): void; cancel(): void };
   annotationRenderGeneration: number;

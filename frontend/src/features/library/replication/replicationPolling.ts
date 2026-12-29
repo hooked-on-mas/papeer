@@ -2,7 +2,7 @@
  * Idle delay between periodic passes. One person uses one device at a time, and a pass runs at once when the page
  * comes back to the foreground or the network returns, so this only has to catch edits made while the page stays open.
  */
-export const REPLICATION_POLL_MS = 10_000;
+export const REPLICATION_POLL_MS = 30_000;
 
 type PageGlobals = {
   document?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;

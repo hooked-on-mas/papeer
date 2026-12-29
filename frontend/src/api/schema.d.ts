@@ -1024,6 +1024,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/edits/provider-owner/replication/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange Reading */
+        post: operations["exchange_reading_api_edits_provider_owner_replication_reading_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/edits/provider-owner/replication/status": {
         parameters: {
             query?: never;
@@ -1996,6 +2013,15 @@ export interface components {
             scope: components["schemas"]["Scope"];
             /** Targetid */
             targetId: string;
+        };
+        /** Reading */
+        Reading: {
+            /** Replicationid */
+            replicationId: string;
+            /** Device */
+            device: string;
+            /** Payload */
+            payload?: string | null;
         };
         /** ReceiptRequest */
         ReceiptRequest: {
@@ -5334,6 +5360,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exchange_reading_api_edits_provider_owner_replication_reading_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-papeer-host-lease"?: string | null;
+                "x-papeer-provider-operation"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reading"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
             /** @description Validation Error */

@@ -224,6 +224,7 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
       type Pass = { ticket: number; promise: Promise<void> };
       type Queued = { ticket: number; after: Pass; promise: Promise<void>; resolve(): void; reject(error: unknown): void };
       let activePass: Pass | undefined, queued: Queued | undefined;
+      let delay = 5000;
       let autoEnabled = false, autoResumeNeeded = false, timer: ReturnType<typeof setTimeout> | undefined;
       const assertGrant = () => { if (grantOf(grant) !== saved || currentGrant !== grant) throw new Error('provider-unavailable'); };
       const clearAutoTimer = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; };
@@ -236,9 +237,11 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
           timer = undefined;
           if (!autoEnabled || ticket !== epoch) return;
           try { assertGrant(); } catch { stopAuto(); return; }
-          if (!flights.size && !activePass && !queued && (!state.suspended || autoResumeNeeded))
-            void (autoResumeNeeded ? startPass('resume', ticket) : flush()).catch(() => {});
-        }, 5000);
+          if (!flights.size && !activePass && !queued && (!state.suspended || autoResumeNeeded)) {
+            delay = Math.min(delay * 2, 30000);
+            void startPass(autoResumeNeeded ? 'resume' : 'flush', ticket).catch(() => {});
+          }
+        }, state.error ? 5000 : delay);
         timer = next;
       };
       const publish = (localStop = false): void => {
@@ -273,6 +276,7 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
         return slot.promise;
       };
       const flush = (): Promise<void> => {
+        delay = 5000;
         try { assertGrant(); } catch (error) { return Promise.reject(error); }
         if (activePass?.ticket === epoch) {
           if (queued?.ticket === epoch) return activePass.promise;
@@ -294,8 +298,18 @@ export function createDesktopProviderOwner(bridge: Bridge): ProviderOwnerFacade 
         if (saved.active === false) return Promise.resolve();
         return sync('suspend', ticket);
       };
-      const replication: ProviderReplication = { scope:proof.scope, getSnapshot:() => state, subscribe:listener => { listeners.add(listener); return () => listeners.delete(listener); },
-        suspend:() => { void suspend().catch(() => {}); }, suspendAndWait:async () => { const pending = [...flights], stop = suspend(), results = await Promise.allSettled([...pending, stop]); const last = results[results.length - 1]; if (last.status === 'rejected') throw last.reason; }, resume:() => { try { assertGrant(); } catch (error) { return Promise.reject(error); } autoEnabled = true; autoResumeNeeded = true; replicationStops.add(stopAuto); clearAutoTimer(); const ticket = ++epoch; cancelQueued(); return startPass('resume', ticket); }, flush };
+      const replication: ProviderReplication = {
+        async exchangeReading(device, payload) {
+          assertGrant();
+          const ticket = epoch;
+          if (!autoEnabled || state.suspended) throw new Error('reading-unavailable');
+          const reply = await bridge.call(prefix + 'replication/reading', { replicationId: id, device, payload }, new AbortController().signal, saved);
+          assertGrant();
+          if (ticket !== epoch || !Array.isArray(reply) || !reply.every(value => typeof value === 'string')) throw new Error('reading-unavailable');
+          return reply;
+        },
+        scope:proof.scope, getSnapshot:() => state, subscribe:listener => { listeners.add(listener); return () => listeners.delete(listener); },
+        suspend:() => { void suspend().catch(() => {}); }, suspendAndWait:async () => { const pending = [...flights], stop = suspend(), results = await Promise.allSettled([...pending, stop]); const last = results[results.length - 1]; if (last.status === 'rejected') throw last.reason; }, resume:() => { try { assertGrant(); } catch (error) { return Promise.reject(error); } delay = 5000; autoEnabled = true; autoResumeNeeded = true; replicationStops.add(stopAuto); clearAutoTimer(); const ticket = ++epoch; cancelQueued(); return startPass('resume', ticket); }, flush };
       return replication;
     },
     disconnect: (grant, signal) => retireGrant(grant, signal, bridge.disconnect),

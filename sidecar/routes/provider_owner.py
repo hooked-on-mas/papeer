@@ -277,6 +277,18 @@ def open_replication(_body: Empty, context=Depends(owner), x_papeer_admission: s
     return hub().open_replication(authorization, lease, operation, x_papeer_admission)
 
 
+class Reading(Replication):
+    device: str
+    payload: str | None = None
+
+
+@router.post('/replication/reading')
+def exchange_reading(body: Reading, context=Depends(owner)) -> list[str]:
+    authorization, lease, operation = context
+    replication = hub().replication(authorization, lease, operation, body.replicationId)
+    return replication.exchange_reading(body.device, body.payload)
+
+
 @router.post('/replication/status')
 def replication_status(body: Replication, context=Depends(owner)):
     authorization, lease, operation = context

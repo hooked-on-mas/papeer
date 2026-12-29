@@ -156,3 +156,12 @@ test('health poll never ends the connection on slow or missing answers, only on 
   t.mock.timers.tick(2000); await settle();
   assert.equal(revoked.length, 1);
 });
+
+test('idle automatic sync slows down, a manual flush resets the delay', async t => {
+  const f = await fixture(t), first = f.replication.resume(); await settle(); f.pending[0].resolve(idle); await first; await settle();
+  t.mock.timers.tick(5000); await settle(); f.pending[1].resolve(idle); await settle();
+  t.mock.timers.tick(9999); await settle(); assert.equal(f.pending.length, 2);
+  t.mock.timers.tick(1); await settle(); f.pending[2].resolve(idle); await settle();
+  const manual = f.replication.flush(); await settle(); f.pending[3].resolve(idle); await manual; await settle();
+  t.mock.timers.tick(5000); await settle(); assert.equal(f.pending.length, 5); f.pending[4].resolve(idle); await settle();
+});

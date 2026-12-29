@@ -118,6 +118,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
         .then(result => { if (result.status === 'refused') setError('変更を確定できません。入力内容を保持しています。'); })
         .catch(cause => setError(String(cause)));
       operationBase.current = null; erasePreview.current = null; previewAnnotations.current = new WeakMap();
+      if (operation.type === 'erase' && result.changes.length) settings.erased();
       return true;
     } catch { setError('この変更を確定できません。形や文字数を確認してください。'); return false; }
   };
@@ -181,7 +182,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
       onDrawingChange, registerFinalizer, renderStroke },
     pageKey: pageId, ratio: page ? page.heightPt / page.widthPt : 1,
     tools: { ...preferences, setTool: settings.setTool, setListOpen: settings.setListOpen, getVersion: settings.getVersion },
-    preferences: { ...preferences, change: settings.change, retryPersistence: settings.retryPersistence }, onCopied: () => setError(''),
+    preferences: { ...preferences, toggleEraseReturn: settings.toggleEraseReturn, change: settings.change, retryPersistence: settings.retryPersistence }, onCopied: () => setError(''),
   });
   const generation = lifetime.current.generation;
   const liveOwner = () => lifetime.current.active && lifetime.current.generation === generation && isActive() && owned;

@@ -10,6 +10,7 @@ import { isResourceBytesMissing } from './fileArrivals.ts';
 const SUSPENDED = new Error('replication-suspended');
 
 export interface EditTransferPort {
+  exchangeReading?(device: string, payload: string | null): Promise<string[]>;
   /** With `dataset`, the published snapshots and what they name; the edits since then only as far as they came along.
    * `progress` hears how many of the files this pull has to read have been read. */
   pull(options?: { dataset?: boolean; progress?: (done: number, total: number) => void }): Promise<{ edits: EditRecord[]; imports: { batchId: string; peerId: string }[]; resources?: ResourceMetadata[]; checkpoints?: RepositoryCheckpoint[]; manifests?: DatasetManifest[] }>;

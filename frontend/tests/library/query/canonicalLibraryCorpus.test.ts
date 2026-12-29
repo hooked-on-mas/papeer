@@ -82,3 +82,19 @@ test('resource arrival changes the cheap revision and rechecks the same catalog 
   await query.setCatalog([pdfItem]); assert.equal(extractions, 1);
   assert.deepEqual(await repository.checkpoint(), before); assert.deepEqual(await repository.pendingIntents(), []);
 });
+
+test('the next library open uses the extracted text with the same hash without opening the PDF', async () => {
+  const repository = await setup(), pdf = item('pdf'), bytes = new Uint8Array([1, 4, 2]);
+  const resource = await repository.storeResource({ id: id(), sha256: await resourceHash(bytes), mediaType: 'application/pdf', bytes });
+  await repository.initialize({ kind: 'document', id: pdf.id, version: id(), pages: [{ id: id(), widthPt: 600, heightPt: 800,
+    annotationVersion: id(), backgroundRevision: id(), lifecycleVersion: id(), annotations: [],
+    background: { kind: 'pdf', resourceId: resource.id, sourceRevision: resource.sha256, pdfPage: 1 } }], deletedPages: [] });
+  const saved = new Map<string, ReadonlyMap<number, string>>();
+  const store = { read: async (sha: string) => saved.get(sha), write: async (sha: string, text: ReadonlyMap<number, string>) => { saved.set(sha, text); } };
+  const signal = new AbortController().signal;
+  await createCanonicalLibraryCorpus(repository, async () => new Map([[1, 'local words']]), store).read([pdf], signal);
+  assert.ok(saved.has(resource.sha256));
+  const again = { scope: repository.scope, read: repository.read, resourceMetadata: repository.resourceMetadata };
+  const results = await createCanonicalLibraryCorpus(again, undefined, store).read([pdf], signal);
+  assert.equal(results[0].status, 'complete'); assert.match(results[0].text, /local words/);
+});

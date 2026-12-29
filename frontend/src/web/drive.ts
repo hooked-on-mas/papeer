@@ -286,6 +286,30 @@ export class DriveSession {
     return this.request(`/${encodeURIComponent(id)}?alt=media`, response => response.json(), signal);
   }
 
+  /** One mutable file per reader, outside the immutable edit stream. Only update the file found in this folder. */
+  async exchangeReading(namespace: string, folderId: string, device: string, payload: string | null): Promise<string[]> {
+    if (!/^[0-9a-f]{64}$/.test(namespace) || !/^[\w-]+$/.test(folderId) || !/^[0-9a-f-]{36}$/.test(device)) throw new Error('reading-scope');
+    const signal = this.providerScopeSignal ?? new AbortController().signal;
+    const transport = this.captureProviderTransport();
+    const q = `trashed = false and '${folderId}' in parents and properties has { key='papeer' and value='reading-v1' } and properties has { key='scope' and value='${namespace}' }`;
+    const files = await transport.list(q, 'id,properties,parents,mimeType', signal) as {
+      id: string; properties?: Record<string, string>; parents?: string[]; mimeType: string;
+    }[];
+    const valid = files.filter(f => f.properties?.papeer === 'reading-v1' && f.properties.scope === namespace
+      && f.parents?.length === 1 && f.parents[0] === folderId && f.mimeType === 'application/json' && /^[\w-]+$/.test(f.id));
+    const own = valid.find(f => f.properties?.device === device);
+    if (payload !== null) {
+      const bytes = new TextEncoder().encode(payload);
+      if (bytes.length > 65536) throw new Error('reading-size');
+      if (own) await this.request('/' + own.id + '?uploadType=media&fields=id', response => response.json(), signal,
+        { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: bytes }, true);
+      else await transport.createJson({ name: 'reading-' + device + '.json', parents: [folderId], mimeType: 'application/json',
+        properties: { papeer: 'reading-v1', scope: namespace, device } }, bytes, signal);
+    }
+    const others = valid.filter(f => f.properties?.device !== device).slice(0, 12);
+    return Promise.all(others.map(async f => new TextDecoder().decode(await transport.bytes(f.id, 65536, signal))));
+  }
+
   async sharedEditFiles(namespace: string): Promise<{ id: string; version?: string; kind?: string }[]> {
     if (!/^[0-9a-f]{64}$/.test(namespace)) throw new Error('変更データの保存領域が不正です。');
     const files: { id: string; version?: string; kind?: string }[] = [];

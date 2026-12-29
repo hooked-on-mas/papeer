@@ -1,14 +1,16 @@
 ﻿import type { Page } from '../../../runtime/edits/contracts';
 import type { ContentRepository } from '../../../runtime/edits/ports';
 import { pdfjs, pdfRenderingOptions } from './pdfRendering';
-import { assertCanonicalPdfDocument, assertCanonicalPdfPage, canonicalPdfResourceBinding, readCanonicalPdfResource } from './canonicalPdfResource';
+import { type CanonicalPdfAsset, assertCanonicalPdfDocument, assertCanonicalPdfPage, canonicalPdfResourceBinding, readCanonicalPdfResource } from './canonicalPdfResource';
 import { PDF_SEARCH_PAGE_LIMIT, type PdfSearchAnchor, type PdfSearchPage } from './pdfTextSearch';
 
 export const PDF_SEARCH_RESOURCE_LIMIT = 128 * 1024 * 1024;
 
+/** Keep text and hit positions for this document only. Large books evict older pages. */
+export type SearchTextCache = Map<string, Awaited<ReturnType<PdfSearchPage['text']>>>;
 /** One PDF lease at a time, released on completion, error, or cancellation. */
 export async function* canonicalPdfSearchPages(pages: readonly Page[], resources: Pick<ContentRepository, 'scope' | 'readResource'>,
-  signal: AbortSignal): AsyncGenerator<PdfSearchPage> {
+  signal: AbortSignal, cache?: SearchTextCache, asset?: CanonicalPdfAsset | null): AsyncGenerator<PdfSearchPage> {
   let loading: ReturnType<typeof pdfjs.getDocument> | null = null;
   let key = '', metadata: Awaited<ReturnType<typeof readCanonicalPdfResource>>['metadata'] | null = null;
   // Estimates where a word sits inside its line, the way PDF.js lays out its text layer.
@@ -18,6 +20,7 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
     const whole = measure.measureText(text).width;
     return whole > 0 ? measure.measureText(text.slice(0, offset)).width / whole : offset / text.length;
   } : undefined;
+  let yielded = performance.now();
   const abort = () => { if (loading) void loading.destroy().catch(() => {}); };
   signal.addEventListener('abort', abort, { once: true });
   try {
@@ -26,12 +29,26 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
       if (source.background.kind !== 'pdf') continue;
       const page = structuredClone(source), binding = canonicalPdfResourceBinding(resources.scope, page);
       const nextKey = JSON.stringify([binding.resourceId, binding.sourceRevision]);
+      const cacheKey = JSON.stringify([nextKey, binding.pdfPage, binding.backgroundRevision]);
+      const cached = cache?.get(cacheKey);
+      if (cached) {
+        // A run of cached pages has no worker round trip. Allow React to paint the first hit and accept new input.
+        if (performance.now() - yielded > 16) {
+          await new Promise(resolve => setTimeout(resolve, 0)); signal.throwIfAborted(); yielded = performance.now();
+        }
+        yield { id: page.id, backgroundRevision: page.backgroundRevision, text: async () => cached };
+        continue;
+      }
       if (key !== nextKey || !loading || !metadata) {
         if (loading) await loading.destroy();
         loading = null; key = '';
-        const resource = await readCanonicalPdfResource(binding, resources); signal.throwIfAborted();
-        if (resource.bytes.byteLength > PDF_SEARCH_RESOURCE_LIMIT) throw new Error('pdf-search-resource-too-large');
-        metadata = resource.metadata; loading = pdfjs.getDocument({ ...pdfRenderingOptions, data: resource.bytes }); key = nextKey;
+        const resource = asset?.binding.resourceId === binding.resourceId && asset.binding.sourceRevision === binding.sourceRevision
+          ? asset : await readCanonicalPdfResource(binding, resources);
+        signal.throwIfAborted();
+        if (resource.metadata.byteLength > PDF_SEARCH_RESOURCE_LIMIT) throw new Error('pdf-search-resource-too-large');
+        metadata = resource.metadata;
+        loading = pdfjs.getDocument({ ...pdfRenderingOptions, ...('url' in resource ? { url: resource.url } : { data: resource.bytes }) });
+        key = nextKey;
       }
       const lease = loading, checkedMetadata = metadata;
       yield { id: page.id, backgroundRevision: page.backgroundRevision, text: async () => {
@@ -62,7 +79,12 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
             }
             parts.push(item.str, item.hasEOL ? '\n' : ' ');
           }
-          return { text: parts.join(''), anchors };
+          const result = { text: parts.join(''), anchors };
+          if (cache && anchors.length <= 2500 && length <= 50000) {
+            cache.set(cacheKey, result);
+            if (cache.size > 96) cache.delete(cache.keys().next().value!);
+          }
+          return result;
         } finally { physical.cleanup(); }
       } };
     }

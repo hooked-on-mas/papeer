@@ -51,7 +51,7 @@ function matchedPart({ start, end, at, x, y, width, height }: PdfSearchAnchor, m
 export type PdfSearchHit = PdfTextMatch & { pageId: string; backgroundRevision: string; y?: number; rects?: PdfSearchRect[] };
 /** Retains only bounded hits and one page of text. The caller owns aborting its PDF loading task. */
 export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query: string, signal: AbortSignal,
-  onPage?: (pageId: string) => void): Promise<{ hits: PdfSearchHit[]; limited: boolean }> {
+  onPage?: (pageId: string, hits: readonly PdfSearchHit[]) => void): Promise<{ hits: PdfSearchHit[]; limited: boolean }> {
   const hits: PdfSearchHit[] = [];
   signal.throwIfAborted();
   for await (const page of pages) {
@@ -69,7 +69,7 @@ export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query:
       hits.push({ pageId: page.id, backgroundRevision: page.backgroundRevision, ...match,
         ...(anchors.length ? { y: anchors[0].y, rects: anchors.map(anchor => matchedPart(anchor, match)) } : {}) });
     }
-    onPage?.(page.id);
+    onPage?.(page.id, hits);
     if (found.limited) return { hits, limited: true };
   }
   signal.throwIfAborted();

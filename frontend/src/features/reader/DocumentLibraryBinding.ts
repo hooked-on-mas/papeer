@@ -14,6 +14,7 @@ export type LibraryScopeBinding = {
   sessions: DocumentEditSessions;
   replication: ProviderReplication;
   inkSettings: DocumentInkSettings;
+  shelf?: import('./navigation/readingShelf').ReadingShelf;
   readerState: ReaderStatePort<SavedReaderPreference>;
   outputFile?: OutputFilePort;
   workspacePreferences?: WorkspacePreferencePort;
