@@ -52,6 +52,9 @@ export class DocumentEditSession {
   private resolution?: { batch: ResolutionBatch; lifecycle: BatchCommitSession };
   private resolutionDiscarding = false;
   private readGeneration = 0;
+  // Deferred style changes can outlive the page on which Undo was pressed.
+  private undoGeneration = 0;
+  getUndoGeneration = () => this.undoGeneration;
   private preferredVersion?: string;
   private explicitCheckout = false;
   private readonly repository: EditIntentRepository;
@@ -589,6 +592,7 @@ export class DocumentEditSession {
         latest.reversal = { command: { batch, history, affectedPages: latest.command.affectedPages },
           after: applyBatch(latest.after, batch) as DocumentSnapshot };
         latest.undoRequested = true;
+        this.undoGeneration++;
         this.backupQueue();
         if (latest === this.pending) latest.lifecycle.requestUndo();
         this.readGeneration++;

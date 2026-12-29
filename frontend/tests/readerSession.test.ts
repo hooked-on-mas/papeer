@@ -533,3 +533,16 @@ test('an explicit jump shares the translated page and in-page position, merely r
   const again = open(); again.reconcileDocument(document); again.flush();
   assert.equal(published.length, 1);
 });
+
+test('resuming at the bottom of the current page differs from its top and yields to measured coordinates', () => {
+  const reader = harness().open(), doc = translatedDocument();
+  reader.reconcileDocument(doc);
+  const page = doc.pages[0], jump = (end: boolean, at?: { x: number; y: number }) =>
+    reader.jumpSurface('original', page.id, at, page.backgroundRevision, end).status;
+  assert.equal(jump(true), 'applied'); assert.equal(reader.getSnapshot().landing.toEnd, true);
+  assert.equal(jump(true), 'unchanged');
+  assert.equal(jump(false), 'applied'); assert.equal(reader.getSnapshot().landing.toEnd, false);
+  assert.equal(jump(true, { x: .5, y: .8 }), 'applied');
+  assert.equal(reader.getSnapshot().landing.toEnd, false);
+  assert.deepEqual(reader.getSnapshot().landing.place, { x: .5, y: .8 });
+});

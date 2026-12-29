@@ -8,9 +8,11 @@ import type { ContentRepository } from '../../../runtime/edits/ports';
 import { isImeKey } from '../../../lib/imeKeys';
 import type { CanonicalPdfAsset } from './canonicalPdfResource';
 import { canonicalPdfSearchPages, type SearchTextCache } from './canonicalPdfSearchPages';
-import { searchPdfPages, type PdfSearchHit } from './pdfTextSearch';
+import { pdfSearchOrder, searchPdfPages, type PdfSearchCursor, type PdfSearchHit } from './pdfTextSearch';
 import { onScreen } from '../navigation/pageTurn';
 import { cn } from '@/lib/utils';
+
+const initialCursor: PdfSearchCursor = { backward: false };
 
 export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, navigate, clear }: { asset?: CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string;
   resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void }) {
@@ -18,7 +20,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   const [result, setResult] = useState<{ hits: PdfSearchHit[]; limited: boolean } | null>(null);
   const [status, setStatus] = useState('');
   const search = useMemo(() => ({ pages, resources, cache: new Map() as SearchTextCache }), [pages, resources]);
-  const origin = useRef(currentPageId);
+  const [cursor, setCursor] = useState(initialCursor);
   const latest = useRef({ currentPageId, asset }); latest.current = { currentPageId, asset };
   const [scanning, setScanning] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -41,40 +43,39 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   }, []);
   useEffect(() => {
     const controller = new AbortController(); setResult(null); setIndex(-1); setScanning(false);
+    if (!open) { waiting.current = 0; setCursor(initialCursor); }
     if (!open || composing || !query.trim()) { setStatus(''); return () => controller.abort(); }
     setStatus('検索中…'); setScanning(true);
     const hide = () => { controller.abort(); setOpen(false); }; window.addEventListener('pagehide', hide);
     const timer = window.setTimeout(() => {
-      origin.current = latest.current.currentPageId;
-      const first = Math.max(0, search.pages.findIndex(page => page.id === origin.current));
-      const order = [...search.pages.slice(first), ...search.pages.slice(0, first)];
+      const order = pdfSearchOrder(search.pages, latest.current.currentPageId, cursor);
       let published = 0, last = 0;
       const source = canonicalPdfSearchPages(order, search.resources, controller.signal, search.cache, latest.current.asset);
       void searchPdfPages(source, query, controller.signal, (_, hits) => {
         if (controller.signal.aborted || hits.length === published || published && performance.now() - last < 100) return;
         last = performance.now(); published = hits.length;
         setResult({ hits: [...hits], limited: false }); setStatus('');
-      }).then(value => {
-        if (!controller.signal.aborted) { setScanning(false); setResult(value); setStatus(value.limited ? '結果の上限に達しました' : ''); }
+      }, cursor).then(value => {
+        if (!controller.signal.aborted) { setScanning(false); setResult(value); setStatus(value.limited ? '1,000件以上' : ''); }
       }, () => { if (!controller.signal.aborted) { setScanning(false); setStatus('本文を取得できませんでした'); } });
     }, 120);
     return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', hide); controller.abort(); };
-  }, [search, query, open, composing]);
-  // Results arrive in reading order starting at the page on which the search began.
+  }, [search, query, open, composing, cursor]);
+  // A full batch is a window into a longer result list. Continue from its edge, never wrap within it.
   const step = (amount: number) => {
     if (!query.trim()) return;
-    if (!result || scanning && (amount < 0 && index <= 0 || amount > 0 && index + 1 >= result.hits.length)) {
-      waiting.current = amount; return;
+    const delta = cursor.backward ? -amount : amount;
+    const count = result?.hits.length ?? 0;
+    const outside = index + delta < 0 || index + delta >= count;
+    if ((index < 0 && delta < 0) || (index >= 0 && outside && result?.limited)) {
+      waiting.current = amount;
+      setCursor({ backward: amount < 0, from: index < 0 ? undefined : result?.hits[index] });
+      return;
     }
-    if (!result.hits.length) return;
-    let next = (index + amount + result.hits.length) % result.hits.length;
-    if (index < 0) {
-      next = amount > 0 ? 0 : result.hits.length - 1;
-      if (amount < 0 && result.hits[0].pageId === origin.current) {
-        next = 0;
-        while (result.hits[next + 1]?.pageId === origin.current) next++;
-      }
-    }
+    if (!result || (scanning && outside)) { waiting.current = amount; return; }
+    waiting.current = 0;
+    if (!count) return;
+    const next = index < 0 ? 0 : (index + delta + count) % count;
     if (navigate(result.hits[next])) setIndex(next); else setStatus('移動できませんでした');
   };
   useEffect(() => {
@@ -88,7 +89,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
     ? 'absolute top-2 right-4 z-20 max-w-[calc(100%-2rem)] bg-popover p-1.5 text-popover-foreground shadow-float' : 'shrink-0 bg-muted p-0.5')}>
       <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-8 w-48 min-w-24 text-[0.8125rem] touch:h-10" value={query} autoFocus
         onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onBlur={() => setComposing(false)}
-        onChange={event => { clear(); waiting.current = 0; setQuery(event.target.value); }}
+        onChange={event => { clear(); waiting.current = 0; setCursor(initialCursor); setQuery(event.target.value); }}
         onKeyDown={event => {
           if (isImeKey(event.nativeEvent)) return;
           if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
@@ -108,7 +109,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
       </Button>
     </div>;
   return <>
-    <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" className="shrink-0 text-foreground/75 group-data-writing/bar:@min-[30rem]/ink:@max-[34rem]/ink:hidden" aria-expanded={open}
+    <Button ref={trigger} type="button" variant={open ? 'secondary' : 'ghost'} size="sm" aria-label="本文検索" title="PDF本文検索（Ctrl+F）" className="shrink-0 text-foreground/75 group-data-writing/bar:@max-[34rem]/ink:px-1.5" aria-expanded={open}
       onClick={() => { clear(); waiting.current = 0; if (open) setOpen(false); else show(); }}>
       <Search /><span className="hidden @min-[56rem]/ink:inline group-data-writing/bar:@max-[64rem]/ink:hidden">本文検索</span>
     </Button>

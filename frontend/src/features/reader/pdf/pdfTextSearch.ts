@@ -23,8 +23,21 @@ export function normalizePdfSearchText(source: string): SearchIndex {
   return { text, starts, ends };
 }
 
+export type PdfSearchCursor = { backward: boolean; from?: PdfSearchHit };
+
+export function pdfSearchOrder<T extends { id: string }>(pages: readonly T[], current: string, cursor: PdfSearchCursor) {
+  const start = Math.max(0, pages.findIndex(page => page.id === (cursor.from?.pageId ?? current)));
+  const order = cursor.backward
+    ? [...pages.slice(0, start + 1).reverse(), ...pages.slice(start + 1).reverse()]
+    : [...pages.slice(start), ...pages.slice(0, start)];
+  // Continuing a capped search: after wrapping, also search the other part of the starting page.
+  if (cursor.from && order.length) order.push(order[0]);
+  return order;
+}
+
 /** A page over the limit is rejected explicitly, rather than silently reporting incomplete results. */
-export function findPdfTextMatches(source: string, query: string, limit = PDF_SEARCH_MATCH_LIMIT, page?: object): { matches: PdfTextMatch[]; limited: boolean } {
+export function findPdfTextMatches(source: string, query: string, limit = PDF_SEARCH_MATCH_LIMIT, page?: object,
+  backward = false, after?: number): { matches: PdfTextMatch[]; limited: boolean } {
   if (source.length > PDF_SEARCH_PAGE_LIMIT) throw new Error('pdf-search-page-too-large');
   if (query.length > 4096) throw new Error('pdf-search-query-too-large');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PDF_SEARCH_MATCH_LIMIT) throw new Error('pdf-search-limit');
@@ -34,14 +47,25 @@ export function findPdfTextMatches(source: string, query: string, limit = PDF_SE
   const index = saved && saved.source === source ? saved.index : normalizePdfSearchText(source);
   if (page && index !== saved?.index) indexes.set(page, { source, index });
   const matches: PdfTextMatch[] = [];
-  let from = 0;
+  let from = 0, count = 0;
   while (from <= index.text.length - needle.length) {
     const at = index.text.indexOf(needle, from); if (at < 0) break;
-    if (matches.length === limit) return { matches, limited: true };
-    matches.push({ start: index.starts?.[at] ?? at, end: index.ends?.[at + needle.length - 1] ?? at + needle.length });
-    from = at + Math.max(1, needle.length);
+    from = at + needle.length;
+    const start = index.starts?.[at] ?? at;
+    if (after !== undefined && (backward ? start >= after : start <= after)) {
+      if (backward) break;
+      continue;
+    }
+    if (!backward && count === limit) return { matches, limited: true };
+    // Use the same non-overlapping matches both ways. Keep only the last batch when going back.
+    matches[count % limit] = { start, end: index.ends?.[from - 1] ?? from };
+    count++;
   }
-  return { matches, limited: false };
+  if (backward) {
+    if (count > limit) matches.push(...matches.splice(0, count % limit));
+    matches.reverse();
+  }
+  return { matches, limited: count > limit };
 }
 
 // The reader's page cache owns the text. Evicting a page releases its index too.
@@ -62,13 +86,16 @@ function matchedPart({ start, end, at, x, y, width, height }: PdfSearchAnchor, m
 export type PdfSearchHit = PdfTextMatch & { pageId: string; backgroundRevision: string; y?: number; rects?: PdfSearchRect[] };
 /** Retains only bounded hits and one page of text. The caller owns aborting its PDF loading task. */
 export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query: string, signal: AbortSignal,
-  onPage?: (pageId: string, hits: readonly PdfSearchHit[]) => void): Promise<{ hits: PdfSearchHit[]; limited: boolean }> {
+  onPage?: (pageId: string, hits: readonly PdfSearchHit[]) => void, cursor?: PdfSearchCursor): Promise<{ hits: PdfSearchHit[]; limited: boolean }> {
   const hits: PdfSearchHit[] = [];
+  let from = cursor?.from;
   signal.throwIfAborted();
   for await (const page of pages) {
     signal.throwIfAborted();
     const source = await page.text(); signal.throwIfAborted();
-    const found = findPdfTextMatches(source.text, query, PDF_SEARCH_MATCH_LIMIT - hits.length || 1, source);
+    const found = findPdfTextMatches(source.text, query, PDF_SEARCH_MATCH_LIMIT - hits.length || 1, source,
+      cursor?.backward, from?.pageId === page.id ? from.start : undefined);
+    from = undefined;
     for (const match of found.matches) {
       if (hits.length === PDF_SEARCH_MATCH_LIMIT) return { hits, limited: true };
       // Anchors follow text order. Binary search prevents a page with many text items and hits

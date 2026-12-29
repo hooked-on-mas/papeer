@@ -8,6 +8,7 @@ export type InkSurfaceSource = {
   strokes: InkStroke[]; ready: boolean;
   /** An earlier edit is still being saved; the next one may follow it. */
   saving?: boolean;
+  getUndoGeneration?(): number;
   /** Something is being drawn or typed, and an edit now would cut it off. */
   inputActive?: boolean;
   change(strokes: InkStroke[]): void;
@@ -99,7 +100,7 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
     else if (clipboard) insert(clipboard.strokes, clipboard.ratio);
   };
   const hasClipboard = source.operations ? source.operations.hasClipboard : !!clipboard?.strokes.length;
-  const waitingStyle = useRef<{ ids: string[]; color?: string; width?: number } | null>(null);
+  const waitingStyle = useRef<{ ids: string[]; color?: string; width?: number; undoGeneration?: number } | null>(null);
   const commitWaitingStyle = useRef(() => {});
   useLayoutEffect(() => {
     commitWaitingStyle.current = () => {
@@ -107,8 +108,8 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
       if (!waiting || !writable || source.inputActive) return;
       waitingStyle.current = null;
       const ids = waiting.ids.filter(id => strokes.some(stroke => stroke.id === id));
-      // After an Undo the change it followed is gone, so it goes too.
-      if (ids.length && !source.canRedo) source.operations?.commit({ ...waiting, type: 'style', ids });
+      const { undoGeneration, ...style } = waiting;
+      if (ids.length && undoGeneration === source.getUndoGeneration?.()) source.operations?.commit({ ...style, type: 'style', ids });
     };
     if (!source.saving) commitWaitingStyle.current();
   });
@@ -120,8 +121,9 @@ export function useInkSurfaceEditor({ source, tools, clipboard, preferences, pag
     if (selected.length) {
       // A colour being dragged reports every shade on the way: during a save only the latest is kept, for one edit after it.
       if (source.operations && source.saving) {
-        const waiting = waitingStyle.current;
-        waitingStyle.current = { ...(waiting?.ids.join() === selectedIds.join() ? waiting : {}), ids: selectedIds, ...values };
+        const waiting = waitingStyle.current, undoGeneration = source.getUndoGeneration?.();
+        const same = waiting && waiting.undoGeneration === undoGeneration && waiting.ids.join() === selectedIds.join();
+        waitingStyle.current = { ...(same ? waiting : {}), ids: selectedIds, undoGeneration, ...values };
       } else if (source.operations) source.operations.commit({ type: 'style', ids: selectedIds, ...values });
       else replaceSelected(selected.map(stroke => ({ ...stroke, ...values })));
       return;

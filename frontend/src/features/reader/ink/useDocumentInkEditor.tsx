@@ -27,7 +27,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   const previewAnnotations = useRef(new WeakMap<InkStroke, InkObject>());
   const [owned, setOwned] = useState(false), [error, setError] = useState('');
   const leaseRef = useRef<object | null>(null), [ownerLease, setOwnerLease] = useState<object | null>(null);
-  const lifetime = useRef({ active: false, generation: 0 }), annotationFlight = useRef(false);
+  const lifetime = useRef({ active: false, generation: 0 }), annotationFlight = useRef<string | null>(null);
   const returnToInk = useRef(true);
   const annotationGesture = useRef<{ id: string; generation: number; draftId: string | null } | null>(null);
   const [annotationBusy, setAnnotationBusy] = useState(false);
@@ -174,7 +174,7 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
   };
   const editor = useInkSurfaceEditor({
     source: { strokes: projected, ready: enabled && owned && preferences.mode === 'ink' && session.canEditPage(pageId, token.current),
-      saving: state.phase === 'saving', inputActive: state.inputActive,
+      saving: state.phase === 'saving', inputActive: state.inputActive, getUndoGeneration: session.getUndoGeneration,
       change: () => setError('操作内容を指定して編集してください。'), operations, text,
       selection: { ids: surface?.selectedIds ?? [], set: ids => { session.setSelection(pageId, token.current, ids); } },
       canUndo: enabled && state.canUndo && !state.inputActive, canRedo: enabled && state.canRedo && !state.inputActive,
@@ -196,18 +196,26 @@ export function useDocumentInkEditor(session: DocumentEditSession, pageId: strin
     settings.setAnnotationMode('annotation-select');
   };
   const endAnnotationMode = () => { settings.setAnnotationMode(returnToInk.current ? 'ink' : 'annotation-select'); };
+  // Once the form is accepted, its page may change while the write is still pending.
+  // Release the tools with the form, and never let an old write unlock a later draft.
+  useLayoutEffect(() => {
+    if (!annotationFlight.current || annotationDraft) return;
+    annotationFlight.current = null;
+    setAnnotationBusy(false);
+    settings.setAnnotationMode(returnToInk.current ? 'ink' : 'annotation-select');
+  }, [annotationDraft, settings, pageId]);
   const saveDraft = (id: string) => {
     if (!currentOwner() || annotationFlight.current) return;
-    annotationFlight.current = true; setAnnotationBusy(true); setError('');
+    annotationFlight.current = id; setAnnotationBusy(true); setError('');
     void session.commitAnnotationDraft(pageId, token.current, id, currentOwner).then(result => {
-      if (!liveOwner()) return;
-      if (result.status === 'refused') setError('注釈を保存できません。入力内容を保持しています。');
-      else if (!session.getSnapshot().surfaces[pageId]?.annotationDraft) endAnnotationMode();
-    }).catch(() => { if (liveOwner()) setError('注釈を保存できません。入力内容を保持しています。'); })
-      .finally(() => {
-        annotationFlight.current = false;
-        if (lifetime.current.active && lifetime.current.generation === generation) setAnnotationBusy(false);
-      });
+      if (result.status === 'refused') failed();
+    }).catch(failed);
+    function failed() {
+      if (annotationFlight.current !== id) return;
+      annotationFlight.current = null;
+      if (lifetime.current.active) setAnnotationBusy(false);
+      if (liveOwner()) setError('注釈を保存できません。入力内容を保持しています。');
+    }
   };
   const annotation: CanonicalAnnotationFacade = {
     mode: preferences.mode, available, busy: annotationBusy,

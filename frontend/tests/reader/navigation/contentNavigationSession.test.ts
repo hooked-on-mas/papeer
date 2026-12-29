@@ -156,13 +156,22 @@ async function setup(translation?: 'available' | 'orphan' | 'ambiguous', annotat
 }
 
 test('desk resumes the actual page and position only when its background still matches', async () => {
-  const { create, doc } = await setup(), nav = create();
+  const { create, doc, note } = await setup(), nav = create();
   nav.registerCurrent(doc.id, clean());
   const mark = { documentId: doc.id, pageId: doc.pages[0].id, revision: doc.pages[0].backgroundRevision,
     surface: 'original' as const, number: 1, total: doc.pages.length, place: { x: .5, y: .7 }, time: 12, device: 'iPad' as const };
   assert.equal((await nav.openReading({ ...mark, revision: crypto.randomUUID() })).status, 'blocked');
   assert.equal((await nav.openReading(mark)).status, 'applied');
   assert.deepEqual(nav.getSnapshot().citation?.target.reading, { place: mark.place, time: 12 });
+  nav.completeCitation(nav.getSnapshot().citation!.id);
+  assert.equal((await nav.openReading({ ...mark, place: null, toEnd: true })).status, 'applied');
+  assert.deepEqual(nav.getSnapshot().citation?.target.reading, { place: null, time: 12, toEnd: true });
+  nav.completeCitation(nav.getSnapshot().citation!.id);
+  assert.equal((await nav.openDocument(note.id)).status, 'applied');
+  nav.registerCurrent(note.id, clean());
+  assert.equal((await nav.back()).status, 'applied');
+  assert.equal(nav.getSnapshot().documentId, doc.id);
+  assert.equal(nav.getSnapshot().citation, null, 'history must not repeat an old resume point');
 });
 
 test('same-scope opening reaches a recovered hidden dirty draft without requiring scope leave', async () => {

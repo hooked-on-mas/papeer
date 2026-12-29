@@ -3,15 +3,21 @@ import type { ProviderReplication } from '../../bootstrap/bootstrapPorts.ts';
 
 export type ReadingMark = {
   documentId: string; pageId: string; revision: string; surface: 'original' | 'translated';
-  number: number; total: number; place: { x: number; y: number } | null; time: number;
+  number: number; total: number; toEnd?: boolean; place: { x: number; y: number } | null; time: number;
   device: 'iPad' | 'PC' | 'Web';
 };
 const id = (v: unknown) => typeof v === 'string' && /^[a-f0-9-]{36}$/.test(v);
 const valid = (v: ReadingMark) => v && id(v.documentId) && id(v.pageId) && id(v.revision)
   && ['original', 'translated'].includes(v.surface) && ['iPad', 'PC', 'Web'].includes(v.device)
   && Number.isSafeInteger(v.number) && Number.isSafeInteger(v.total) && v.number > 0 && v.number <= v.total
+  && (v.toEnd === undefined || typeof v.toEnd === 'boolean')
   && Number.isSafeInteger(v.time) && v.time > 0 && (v.place === null || Number.isFinite(v.place?.x) && Number.isFinite(v.place?.y));
 const recent = (items: ReadingMark[]) => items.filter(valid).sort((a, b) => b.time - a.time).slice(0, 100);
+
+// Page numbers are derived from the current order. A measured place takes precedence over an edge.
+const sameLocation = (a: ReadingMark | undefined, b: ReadingMark) => a?.pageId === b.pageId
+  && a.revision === b.revision && a.surface === b.surface && a.place?.x === b.place?.x && a.place?.y === b.place?.y
+  && (b.place !== null || !!a.toEnd === !!b.toEnd);
 
 /** A small optional companion to local reading preferences. Only this device writes its own list. */
 export class ReadingShelf {
@@ -56,13 +62,32 @@ export class ReadingShelf {
   here = (documentId: string) => this.local.find(mark => mark.documentId === documentId);
   elsewhere = (documentId: string) => {
     const mark = this.remote.find(value => value.documentId === documentId);
-    return mark && mark.time > (this.here(documentId)?.time ?? 0) ? mark : undefined;
+    const here = this.here(documentId);
+    return mark && mark.time > (here?.time ?? 0) && !sameLocation(here, mark) ? mark : undefined;
   };
+  /** Renumber a book without claiming that someone read it again. Keep each device's timestamp. */
+  reconcilePages(documentId: string, total: number, numberOf: (mark: ReadingMark) => number | null) {
+    if (!total) return;
+    let changed = false;
+    for (const marks of [this.local, this.remote]) {
+      const index = marks.findIndex(mark => mark.documentId === documentId);
+      if (index < 0) continue;
+      const old = marks[index], number = numberOf(old);
+      // Only a confirmed deletion (null) removes a mark. A peer may be ahead of the local document.
+      if (number !== null && (number < 1 || number > total || (old.number === number && old.total === total))) continue;
+      const next = marks.slice();
+      if (number === null) next.splice(index, 1);
+      else next[index] = { ...old, number, total };
+      if (marks === this.local) { this.local = next; this.dirty = true; }
+      else this.remote = next;
+      changed = true;
+    }
+    if (changed) this.publish();
+  }
   remember(mark: ReadingMark) {
     if (!valid(mark)) return;
     const old = this.here(mark.documentId);
-    if (old?.pageId === mark.pageId && old.revision === mark.revision && old.surface === mark.surface
-      && old.total === mark.total && old.number === mark.number && old.place?.x === mark.place?.x && old.place?.y === mark.place?.y) return;
+    if (old && sameLocation(old, mark) && old.total === mark.total && old.number === mark.number) return;
     this.local = recent([mark, ...this.local.filter(v => v.documentId !== mark.documentId)]);
     this.dirty = true; this.publish();
   }

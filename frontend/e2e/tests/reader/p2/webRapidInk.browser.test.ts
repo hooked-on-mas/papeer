@@ -145,7 +145,9 @@ test('the save status does not change with every stroke', { timeout: 120_000 }, 
 /** From now on no save ends before the returned function is called. */
 async function holdSaves(page: Page) {
   await page.evaluate(() => {
-    const held = window as unknown as { savesHeld: boolean }; held.savesHeld = true;
+    const held = window as unknown as { savesHeld?: boolean };
+    if (held.savesHeld !== undefined) { held.savesHeld = true; return; }
+    held.savesHeld = true;
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function(value: unknown, key?: IDBValidKey) {
       const request = key === undefined ? put.call(this, value) : put.call(this, value, key);
@@ -156,7 +158,8 @@ async function holdSaves(page: Page) {
   });
   return () => page.evaluate(() => { (window as unknown as { savesHeld: boolean }).savesHeld = false; });
 }
-const savingShown = (page: Page) => page.getByRole('status').filter({ hasText: /^保存中…$/ }).waitFor();
+// The same outstanding write shows a count after three seconds.
+const savingShown = (page: Page) => page.getByRole('status').filter({ hasText: /^(保存中…|端末への保存待ち \d+件)$/ }).waitFor();
 /** What is tried while a save is held may not wait for its end. */
 const AT_ONCE = { timeout: 3000 };
 
@@ -208,6 +211,20 @@ for (const engine of ['chromium', 'webkit'] as const) test(`while a stroke is be
     made.push([batch.expected.pageId === saved.root.pages[0].id ? '1' : '2', value.kind !== 'ink' ? value.text : change.type === 'create' ? value.id : value.style.color]);
   }
   assert.deepEqual(made, [['1', first], ['1', '#2040c0'], ['2', second], ['2', '保存中に貼った付箋']]);
+
+  // Hold the note's own write, after the earlier strokes have finished. Turn as soon as its form closes.
+  const sticky = page.getByRole('button', { name: '付箋を貼る', exact: true });
+  await sticky.click(); await layer.click({ position: { x: box.width * .3, y: box.height * .4 } });
+  const memo = page.getByPlaceholder('メモを入力…');
+  await memo.fill('確定してすぐ移動');
+  const finish = await holdSaves(page);
+  await page.getByRole('button', { name: '確定', exact: true }).click();
+  await memo.waitFor({ state: 'detached', ...AT_ONCE });
+  await page.getByRole('button', { name: '前のページ', exact: true }).click(AT_ONCE); await shown('1');
+  assert.equal(await sticky.isEnabled(), true);
+  await finish(); await page.getByRole('status').filter({ hasText: /^保存済み$/ }).waitFor();
+  await page.getByRole('button', { name: '次のページ', exact: true }).click(); await shown('2');
+  assert.equal(await sticky.isEnabled(), true);
 });
 
 for (const engine of ['chromium', 'webkit'] as const) test(`while a stroke is being saved, a paper can be read on and highlighted (${engine})`, { timeout: 180_000 }, async t => {
@@ -242,4 +259,37 @@ for (const engine of ['chromium', 'webkit'] as const) test(`while a stroke is be
   await page.getByText('目次を読み込み中…', { exact: true }).waitFor({ state: 'detached' });
   await words.click();
   await page.getByText('本文ハイライトを編集', { exact: true }).waitFor();
+});
+
+test('Undo drops only the selected colour queued before it, even on a page turn', { timeout: 180_000 }, async t => {
+  const { page } = await ordinaryWeb(t, 'chromium');
+  await createNotebook(page, 'Pending colour');
+  const button = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).last();
+  const saved = page.getByRole('status').filter({ hasText: /^保存済み$/ });
+  const colour = page.getByLabel('書き込みの色', { exact: true }).filter({ visible: true }).first();
+  await button('ページ追加').click();
+  await page.waitForFunction(() => (document.querySelector('#page-input') as HTMLInputElement)?.value === '2');
+  await button('ペン').click(); await draw(page, .2); await saved.waitFor();
+  const [original] = await inks(page);
+  for (const after of [false, true]) {
+    await button('書き込みを選ぶ').click();
+    const region = page.getByRole('menuitem', { name: '範囲選択', exact: true });
+    await region.click(); await region.waitFor({ state: 'detached' }); await page.keyboard.press('Control+a');
+    const release = await holdSaves(page);
+    await colour.fill('#2563eb'); await savingShown(page);
+    if (!after) await colour.fill('#16a34a');
+    await button('元に戻す').click(AT_ONCE);
+    if (after) await colour.fill('#16a34a', AT_ONCE);
+    else await button('前のページ').click(AT_ONCE);
+    await release(); await saved.waitFor();
+    if (!after) {
+      await button('次のページ').click();
+      await page.locator('[data-ink-id]').first().waitFor({ state: 'attached' });
+      assert.deepEqual(await inks(page), [original]);
+      assert.equal(await button('やり直す').isEnabled(), true);
+    } else {
+      assert.match((await inks(page))[0].drawing, /#16a34a/);
+      assert.equal(await button('やり直す').isEnabled(), false);
+    }
+  }
 });

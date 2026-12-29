@@ -89,3 +89,14 @@ test('stopping removes the page listeners', async t => {
   stop(); doc.dispatchEvent(new Event('visibilitychange')); win.dispatchEvent(new Event('focus')); win.dispatchEvent(new Event('online')); await settle();
   assert.equal(calls, 0);
 });
+
+test('foreground joins a background receive once and refreshes without waiting another period', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { win, track } = fakePage(t), receiving = gate();
+  let joins = 0, refreshes = 0;
+  track(startReplicationPolling(() => true, async () => { joins++; await receiving.promise; refreshes++; }));
+  t.mock.timers.tick(P); await settle(); assert.equal(joins, 0);
+  win.dispatchEvent(new Event('focus')); win.dispatchEvent(new Event('online')); await settle();
+  assert.equal(joins, 1); assert.equal(refreshes, 0);
+  receiving.resolve(); await settle(); assert.equal(refreshes, 1);
+});

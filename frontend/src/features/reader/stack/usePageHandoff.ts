@@ -96,6 +96,9 @@ export function usePageHandoff(options: {
       let readable: number | undefined;
       const ready = () => {
         if (writing) return latest.current.ready.write;
+        // A stationary mouse press still needs its click. The original click belongs to
+        // the old canvas, so keep the press until release (or the start of a drag).
+        if (held.type === 'mouse' && !held.up && !held.moved) return false;
         if (!latest.current.ready.read()) return false;
         readable ??= performance.now();
         return !held.up || held.moved || !!link(held.up) || performance.now() - readable > LINKS_MS;

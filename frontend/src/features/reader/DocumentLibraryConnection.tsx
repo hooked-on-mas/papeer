@@ -78,11 +78,11 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       const ipad = /iPad/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
       binding.shelf?.remember({ documentId: binding.documentId, pageId: location.surfacePageId ?? location.pageId,
         revision: location.backgroundRevision, surface: location.surface ?? 'original', number, total,
-        place: location.place, time: Date.now(), device: ipad ? 'iPad' : navigator.maxTouchPoints && /Mobile/.test(navigator.userAgent) ? 'Web' : 'PC' });
+        place: location.place, ...(location.toEnd && !location.place ? { toEnd: true } : {}), time: Date.now(), device: ipad ? 'iPad' : navigator.maxTouchPoints && /Mobile/.test(navigator.userAgent) ? 'Web' : 'PC' });
     },
     persistence: binding.readerState, canNavigate: () => session.canMoveView() && notebookImportGuard.current(), canRebind: () => session.canNavigate() && notebookImportGuard.current(),
     canReposition: () => notebookImportGuard.current() && (session.canMoveView() || reposition.current()) }), [binding, session]);
-  useSyncExternalStore(binding.shelf?.subscribe ?? noSubscription, binding.shelf?.getSnapshot ?? (() => 0));
+  const shelfVersion = useSyncExternalStore(binding.shelf?.subscribe ?? noSubscription, binding.shelf?.getSnapshot ?? (() => 0));
   const [ignored, setIgnored] = useState(0);
   const elsewhere = binding.shelf?.elsewhere(binding.documentId);
   const reading = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot);
@@ -151,7 +151,22 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   }, [navigation, binding.documentId, setAnnotationCandidate]);
   const draftPageId = Object.entries(state.surfaces).find(([, surface]) => surface.textDraft || surface.annotationDraft)?.[0];
   useLayoutEffect(() => { if (state.document) reader.reconcileDocument(state.document, draftPageId); }, [reader, state.document, draftPageId, state.phase, state.inputActive]);
-  const pages = reader.documentModel?.pages ?? [];
+  const model = reader.documentModel;
+  useLayoutEffect(() => {
+    if (!model || !binding.shelf) return;
+    const pages = model.pages;
+    binding.shelf.reconcilePages(binding.documentId, pages.length, mark => {
+      const matches = (original: Page) => {
+        const page = mark.surface === 'original' ? original : reader.resolvePage(mark.surface, original.id);
+        return page?.id === mark.pageId && page.backgroundRevision === mark.revision;
+      };
+      if (pages[mark.number - 1] && matches(pages[mark.number - 1])) return mark.number;
+      const number = pages.findIndex(matches) + 1;
+      if (!number && model.deletedPages.some(page => page.id === mark.pageId)) return null;
+      return number;
+    });
+  }, [model, binding.shelf, binding.documentId, reader, shelfVersion]);
+  const pages = model?.pages ?? [];
   const translatedSearch = state.document ? readerTranslationPages(state.document) : new Map();
   const searchSource = reading.activeSurface === 'translated' ? pages.flatMap(original => {
     const mapped = translatedSearch.get(original.id); return mapped?.status === 'available' && mapped.page ? [mapped.page] : [];
@@ -296,7 +311,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     const resolved = resolveCitationLocation(citation.target, { libraryId: binding.repository.scope.libraryId, document: state.document });
     if (resolved.status === 'unresolved') { navigation.completeCitation(citation.id, resolved.reason); return; }
     capturePlace();
-    const result = reader.jumpSurface(citation.target.surface, resolved.page.id, citation.target.reading?.place ?? resolved.place ?? undefined, citation.target.backgroundRevision);
+    const result = reader.jumpSurface(citation.target.surface, resolved.page.id, citation.target.reading?.place ?? resolved.place ?? undefined, citation.target.backgroundRevision, citation.target.reading?.toEnd);
     if (citation.target.reading && result.status !== 'blocked') setIgnored(citation.target.reading.time);
     navigation.completeCitation(citation.id, result.status === 'blocked' ? result.reason : undefined);
   }, [navigation, citation, initialized, state.ready, state.document, session, reader, binding.repository.scope.libraryId, capturePlace]);
@@ -836,7 +851,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       ? { mark: elsewhere, dismiss: () => setIgnored(elsewhere.time), open: () => {
         if (!session.canMoveView() || !append.canLeave()) return;
         capturePlace();
-        const result = reader.jumpSurface(elsewhere.surface, elsewhere.pageId, elsewhere.place ?? undefined, elsewhere.revision);
+        const result = reader.jumpSurface(elsewhere.surface, elsewhere.pageId, elsewhere.place ?? undefined, elsewhere.revision, elsewhere.toEnd);
         if (result.status !== 'blocked') setIgnored(elsewhere.time);
       } } : undefined,
     pdfLinks: {

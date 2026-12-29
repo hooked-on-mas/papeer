@@ -8,7 +8,7 @@ import { originalForTranslatedPage } from '../readerSurfaceModel.ts';
 import { resolveAnnotationLocation, type AnnotationLocationRequest } from './annotationLocation.ts';
 import type { ReadingMark } from './readingShelf.ts';
 
-type NavigationTarget = CitationTarget & { reading?: Pick<ReadingMark, 'place' | 'time'> };
+type NavigationTarget = CitationTarget & { reading?: Pick<ReadingMark, 'place' | 'time' | 'toEnd'> };
 
 export type ContentCloseGuard = { prepareClose(): Promise<boolean>; canClose(): boolean };
 type ContentRegistration = { documentId: string; guard: ContentCloseGuard; kind: 'loading' | 'error' | 'controller' };
@@ -98,7 +98,7 @@ export class ContentNavigationSession {
   openReading = (mark: ReadingMark) => {
     const target: NavigationTarget = { libraryId: this.scope.libraryId, documentId: mark.documentId,
       pageId: mark.pageId, backgroundRevision: mark.revision, surface: mark.surface,
-      reading: { place: mark.place && { ...mark.place }, time: mark.time } };
+      reading: { place: mark.place && { ...mark.place }, time: mark.time, ...(mark.toEnd ? { toEnd: true } : {}) } };
     return this.navigate(mark.documentId, freezeRequest(target), false);
   };
   /** Read-only inspection of a logically deleted item from the recovery list. */
@@ -135,7 +135,7 @@ export class ContentNavigationSession {
       this.update({ citation: null, error });
     }
   }
-  private async navigate(id: string, target: CitationTarget | null, backward: boolean, catalogVersion?: string, allowDeleted = false, annotation?: AnnotationLocationRequest, forward = false, restoreCurrent?: () => boolean): Promise<ContentNavigationResult> {
+  private async navigate(id: string, target: NavigationTarget | null, backward: boolean, catalogVersion?: string, allowDeleted = false, annotation?: AnnotationLocationRequest, forward = false, restoreCurrent?: () => boolean): Promise<ContentNavigationResult> {
     const request = ++this.requestRevision;
     const initial = this.current, source = this.state.documentId, generation = this.generation;
     const result = await this.navigateOnce(id, target, backward, catalogVersion, allowDeleted, annotation, forward, restoreCurrent);
@@ -148,7 +148,7 @@ export class ContentNavigationSession {
       || successor.kind === 'loading') return result;
     return this.navigateOnce(id, target, backward, catalogVersion, allowDeleted, annotation, forward);
   }
-  private async navigateOnce(id: string, target: CitationTarget | null, backward: boolean, catalogVersion?: string, allowDeleted = false, annotation?: AnnotationLocationRequest, forward = false, restoreCurrent?: () => boolean): Promise<ContentNavigationResult> {
+  private async navigateOnce(id: string, target: NavigationTarget | null, backward: boolean, catalogVersion?: string, allowDeleted = false, annotation?: AnnotationLocationRequest, forward = false, restoreCurrent?: () => boolean): Promise<ContentNavigationResult> {
     if (!restoreCurrent) this.interactionObserver?.();
     if (!restoreCurrent && this.restoring) { this.generation++; this.restoring = false; this.update({ busy: false }); }
     if (!validId(id)) return this.blocked('document-invalid');
@@ -232,8 +232,9 @@ export class ContentNavigationSession {
       const nextForward = backward ? sourceRoute && !sourceDeleted ? [...this.state.forward, sourceRoute].slice(-HISTORY_LIMIT) : [...this.state.forward]
         : forward ? this.state.forward.slice(0, -1) : id !== source ? [] : [...this.state.forward];
       if (id !== source) { this.current = undefined; this.everRegistered = false; }
+      // Resume is a one-time landing. History should reopen the position reached after reading on.
       this.currentRoute = freezeRequest({ documentId: id, catalogVersion: catalogVersion ?? null,
-        ...(target ? { target: structuredClone(target) } : {}), ...(annotation ? { annotation: structuredClone(annotation) } : {}) });
+        ...(target && !target.reading ? { target: structuredClone(target) } : {}), ...(annotation ? { annotation: structuredClone(annotation) } : {}) });
       this.update({ documentId: id, catalogVersion: catalogVersion ?? null, citation, back: Object.freeze(back), forward: Object.freeze(nextForward), error: '' });
       if (!restoreCurrent && !allowDeleted) this.selectionObserver?.(id);
       return { status: 'applied' };

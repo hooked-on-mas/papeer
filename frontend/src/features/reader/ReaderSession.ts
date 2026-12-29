@@ -405,7 +405,7 @@ export class ReaderSession {
     }
     return { status: 'applied' };
   }
-  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string): ReaderSurfaceResult {
+  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string, toEnd = false): ReaderSurfaceResult {
     if (!this.canNavigate()) return { status: 'blocked', reason: 'reader-input-active' };
     if (!['original', 'translated'].includes(surface) || !validId(actualPageId) || at !== undefined && !place(at))
       return { status: 'blocked', reason: 'reader-location' };
@@ -416,10 +416,10 @@ export class ReaderSession {
       if (reverse.status !== 'resolved') return { status: 'blocked', reason: reverse.reason };
       pageId = reverse.originalPageId;
     }
-    const target = this.target(pageId, surface, false, at ? { x: at.x, y: at.y } : null, backgroundRevision);
+    const target = this.target(pageId, surface, !at && toEnd, at ? { x: at.x, y: at.y } : null, backgroundRevision);
     if (!this.admit(target)) return { status: 'blocked', reason: this.state.error || 'reader-location' };
     const current = this.currentLocation();
-    if (current.pageId === pageId && this.state.activeSurface === surface && !current.toEnd
+    if (current.pageId === pageId && this.state.activeSurface === surface && (current.place || current.toEnd === target.toEnd)
       && current.backgroundRevision === target.backgroundRevision && JSON.stringify(current.place) === JSON.stringify(target.place)
       && (!this.state.translatedOnly || this.navigationPageIds.includes(pageId))) return { status: 'unchanged' };
     this.navigate(target);

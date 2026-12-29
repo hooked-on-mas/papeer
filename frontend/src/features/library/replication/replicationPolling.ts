@@ -18,18 +18,19 @@ export function startReplicationPolling(isRunning: () => boolean, synchronize: (
   // The page is reached through globalThis so a host without a document (a unit test, a worker) simply has nothing to listen to.
   const hidden = () => (globalThis as PageGlobals).document?.visibilityState === 'hidden';
   const schedule = () => { if (!stopped) timer = setTimeout(tick, delayMs); };
-  const tick = () => {
+  const tick = (foreground = false) => {
     timer = undefined;
     if (stopped) return;
     if (hidden() || inFlight) { schedule(); return; }
     inFlight = true;
-    void Promise.resolve().then(() => { if (!stopped && !isRunning()) return synchronize(); })
+    void Promise.resolve().then(() => { if (!stopped && (foreground || !isRunning())) return synchronize(); })
       .catch(() => { /* The owning replication exposes its own errors. */ }).finally(() => { inFlight = false; schedule(); });
   };
   const wake = () => {
     if (stopped || inFlight || hidden()) return;
     if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
-    tick();
+    // A foreground refresh joins an automatic transfer through flush(), then reloads the open document.
+    tick(true);
   };
   (globalThis as PageGlobals).document?.addEventListener('visibilitychange', wake);
   (globalThis as PageGlobals).window?.addEventListener('focus', wake);

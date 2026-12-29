@@ -1,6 +1,6 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findPdfTextMatches, PDF_SEARCH_PAGE_LIMIT } from '../../../src/features/reader/pdf/pdfTextSearch.ts';
+import { findPdfTextMatches, pdfSearchOrder, PDF_SEARCH_PAGE_LIMIT, type PdfSearchCursor } from '../../../src/features/reader/pdf/pdfTextSearch.ts';
 
 test('search returns original UTF-16 offsets for normalized graphemes and expansions', () => {
   assert.deepEqual(findPdfTextMatches('研究 ＡＢＣ 結果', 'abc').matches, [{ start: 3, end: 6 }]);
@@ -50,4 +50,31 @@ test('a hit covers only the matched word of its line unless the text cannot be n
   assert.deepEqual(await rects(line), [{ x: .4, y: .5, width: .4, height: .05 }]);
   assert.deepEqual(await rects({ ...line, at: offset => offset === 4 ? .25 : 1 }), [{ x: .2, y: .5, width: .8 * .75, height: .05 }]);
   assert.deepEqual(await rects({ ...line, at: null }), [{ x: 0, y: .5, width: .8, height: .05 }]);
+});
+
+test('previous starts at the nearest hit even when the forward results have reached the cap', async () => {
+  const { searchPdfPages } = await import('../../../src/features/reader/pdf/pdfTextSearch.ts');
+  const pages = Array.from({ length: 150 }, (_, i) => ({ id: String(i + 1), backgroundRevision: 'r',
+    text: async () => ({ text: i === 29 ? '' : 'x '.repeat(10), anchors: [] }) }));
+  const lookup = (cursor: PdfSearchCursor) => {
+    async function* order() { yield* pdfSearchOrder(pages, '30', cursor); }
+    return searchPdfPages(order(), 'x', new AbortController().signal, undefined, cursor);
+  };
+  const forward = await lookup({ backward: false }), previous = await lookup({ backward: true });
+  assert.equal(forward.limited, true); assert.equal(forward.hits[0].pageId, '31');
+  assert.equal(previous.limited, true); assert.equal(previous.hits[0].pageId, '29');
+  assert.equal(previous.hits[0].start, 18);
+  const last = forward.hits[forward.hits.length - 1];
+  const more = await lookup({ backward: false, from: last });
+  assert.equal(more.hits[0].pageId, '131');
+  const back = await lookup({ backward: true, from: more.hits[0] });
+  assert.deepEqual(back.hits[0], last);
+});
+
+test('previous on a dense page keeps the last matches and continues before the selected hit', () => {
+  const text = 'x '.repeat(1005);
+  const batch = findPdfTextMatches(text, 'x', 3, undefined, true);
+  assert.equal(batch.limited, true);
+  assert.deepEqual(batch.matches.map(hit => hit.start), [2008, 2006, 2004]);
+  assert.deepEqual(findPdfTextMatches(text, 'x', 3, undefined, true, 2004).matches.map(hit => hit.start), [2002, 2000, 1998]);
 });
