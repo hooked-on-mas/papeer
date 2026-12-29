@@ -19,6 +19,8 @@ import type { WorkspacePreferencePort } from '../../features/workspace/Workspace
 import { BrowserLibraryQueryPreferences } from './libraryQueryPreferences.ts';
 import type { LibraryQueryPreferencePort } from '../../features/library/query/LibraryQuerySession.ts';
 
+import { createPageQueue } from './pageQueue.ts';
+
 /** One retained gate and facade. Every async method captures its own immutable host operation. */
 export function createBrowserScopePorts(authority: LocalHostAuthority, lease: HostLease, proof: ActiveLibraryProof,
  drafts: MarkdownDraftPort, appends: NoteAppendDraftPort, reader: ReaderStatePort<SavedReaderPreference>, inspection?: ResourceInspectionPort, ink?: InkPreferenceStorage) {
@@ -56,5 +58,5 @@ export function createBrowserScopePorts(authority: LocalHostAuthority, lease: Ho
  const recentItems: RecentItemsPort = { scope, read: () => sync(() => rawRecent.read()), write: ids => sync(() => rawRecent.write(ids)) };
  const rawQuery = new BrowserLibraryQueryPreferences(scope);
  const queryPreferences: LibraryQueryPreferencePort = { scope, read: () => sync(() => rawQuery.read()), write: value => sync(() => rawQuery.write(value)) };
- return Object.freeze({ scope, repository, images: repository, markdown, annotation, preferences, inkPreferences, workspacePreferences, selectionPreferences, recentItems, queryPreferences, gate });
+ return Object.freeze({ scope, repository, images: repository, markdown, annotation, preferences, inkPreferences, workspacePreferences, selectionPreferences, recentItems, queryPreferences, gate, pageQueue: createPageQueue(scope, sync) });
 }

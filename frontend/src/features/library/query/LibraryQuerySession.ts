@@ -20,6 +20,8 @@ export interface LibraryCorpusPort {
   read(items: readonly LibraryItem[], signal: AbortSignal, report?: (entry: LibraryCorpusEntry) => void): Promise<readonly LibraryCorpusEntry[]>;
   /** Content heads and resource availability; cheap enough for a catalog poll, without PDF extraction. */
   revision?(items: readonly LibraryItem[], signal: AbortSignal): Promise<string>;
+  /** Stream results and collect the revision of those same reads in one pass. */
+  scan?(items: readonly LibraryItem[], signal: AbortSignal, report: (entry: LibraryCorpusEntry) => void): Promise<string>;
 }
 export type LibraryQueryState = {
   query: Readonly<LibraryQuery>; flat: boolean; loading: boolean; progress?: { done: number; total: number };
@@ -94,12 +96,12 @@ export class LibraryQuerySession {
   }
   setCorpus(corpus: LibraryCorpusPort) { if (corpus === this.corpus) return; this.corpus = corpus; void this.run(); }
   cancel() { this.generation++; this.abort?.abort(); this.update({ loading: false }); }
-  setQuery = (change: Partial<LibraryQuery>) => {
+  setQuery = (change: Partial<LibraryQuery>, typing = false) => {
     if (!this.active()) return Promise.resolve();
     if (this.preferences) { try { this.assertPreferenceScope(); } catch (error) { this.generation++; this.abort?.abort(); this.update({ preferenceError: String(error), preferenceBlocked: true, flat: true, loading: false, ids: Object.freeze([]), snippets: Object.freeze({}) }); return Promise.resolve(); } }
     const query = Object.freeze(decodeLibraryQuery({ ...this.state.query, ...change }));
     if (!this.state.preferenceBlocked && Object.keys(query).every(key => query[key as keyof LibraryQuery] === this.state.query[key as keyof LibraryQuery])) return Promise.resolve();
-    this.update({ query, preferenceBlocked: false }); this.savePreference(query); return this.run();
+    this.update({ query, preferenceBlocked: false }); this.savePreference(query); return this.run(typing);
   };
   clear = () => this.setQuery(defaults());
   retry = () => this.run();
@@ -108,6 +110,7 @@ export class LibraryQuerySession {
   private async refreshCorpus() {
     const query = this.state.query;
     if (this.state.preferenceBlocked || !query.text.trim() || query.scope === 'metadata' || !this.active()) return;
+    if (this.state.loading && this.corpus?.scan) return;
     if (!this.abort || this.abort.signal.aborted || this.corpusRevision === undefined && !this.state.loading) { await this.run(); return; }
     if (!this.corpus?.revision) { if (!this.state.loading) await this.run(); return; }
     const generation = this.generation, signal = this.abort?.signal ?? new AbortController().signal;
@@ -122,7 +125,7 @@ export class LibraryQuerySession {
     return this.items.filter(item => (!query.tag || item.tags.includes(query.tag))
       && (query.read === 'all' || item.read === (query.read === 'read')));
   }
-  private async run() {
+  private async run(typing = false) {
     const generation = ++this.generation; this.abort?.abort();
     if (this.state.preferenceBlocked) {
       this.update({ flat: true, loading: false, ids: Object.freeze([]), snippets: Object.freeze({}), missingIds: Object.freeze([]), partialIds: Object.freeze([]), unsupportedIds: Object.freeze([]) });
@@ -168,11 +171,20 @@ export class LibraryQuerySession {
       if (Date.now() - last >= 100) { last = Date.now(); this.update({ ...results(), progress: progress() }); }
     };
     try {
-      const revision = this.corpus?.revision ? await this.corpus.revision(items, controller.signal) : undefined;
-      if (!alive()) return;
-      this.corpusRevision = revision;
-      const entries = await this.corpus?.read(structuredClone(items), controller.signal, report) ?? [];
-      for (const entry of entries) report(entry);
+      if (typing) {
+        await new Promise(resolve => setTimeout(resolve, 180));
+        if (!alive()) return;
+      }
+      if (this.corpus?.scan) {
+        const revision = await this.corpus.scan(items, controller.signal, report);
+        if (alive()) this.corpusRevision = revision;
+      } else {
+        const revision = this.corpus?.revision ? await this.corpus.revision(items, controller.signal) : undefined;
+        if (!alive()) return;
+        this.corpusRevision = revision;
+        const entries = await this.corpus?.read(structuredClone(items), controller.signal, report) ?? [];
+        for (const entry of entries) report(entry);
+      }
     } catch (cause) { error = String(cause); }
     if (!alive()) return;
     const idsWith = (status: LibraryCorpusEntry['status']) => Object.freeze(content ? items.filter(item =>

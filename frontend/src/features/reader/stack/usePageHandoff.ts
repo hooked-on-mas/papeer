@@ -11,6 +11,10 @@ const GLIDING_MS = 80;
 const HOLD_MS = 220;
 const SLOP_PX = 6;
 
+// A pen lifted before the new page became writable has no live pointer to capture.
+const releasedPens = new WeakSet<PointerEvent>();
+export function isReleasedPen(event: PointerEvent) { return releasedPens.has(event); }
+
 type Press = { id: number; type: string; pageId: string; start: PointerEvent; last: PointerEvent; moves: PointerEvent[]; moved: boolean; up: PointerEvent | null };
 
 /** The same press or movement again, for the page that has just taken over. */
@@ -63,7 +67,18 @@ export function usePageHandoff(options: {
         else under(held.up)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, clientX: held.up.clientX, clientY: held.up.clientY }));
         return;
       }
-      // A finger or pen that has left can no longer be captured. The mouse always can.
+      // Deliver a completed pen stroke to the same surface from down through up.
+      // The physical pointer has left, so browser capture cannot route these events.
+      if (held.up && writing && held.type === 'pen') {
+        const layer = under(held.start)?.closest('[data-ink-surface]');
+        if (!layer || latest.current.currentId !== held.pageId) return;
+        const press = again('pointerdown', held.start);
+        releasedPens.add(press);
+        layer.dispatchEvent(press);
+        for (const move of held.moves) layer.dispatchEvent(again('pointermove', move));
+        layer.dispatchEvent(again('pointerup', held.up));
+        return;
+      }
       if (held.up && held.type !== 'mouse') return;
       const from = held.type === 'touch' && !writing ? held.last : held.start;
       under(from)?.dispatchEvent(again('pointerdown', from));
@@ -99,7 +114,7 @@ export function usePageHandoff(options: {
       stop(); leaveFinger(); ownClick = false;
       const page = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-stacked-page]') : null;
       const pageId = page?.dataset.stackedPage;
-      if (!pageId || pageId === latest.current.currentId || event.button !== 0) return;
+      if (!pageId || pageId === latest.current.currentId || (event.button !== 0 && !(event.pointerType === 'pen' && event.button === 5 && latest.current.writes('pen')))) return;
       // The second finger of a pinch belongs with the first, whichever page it is on.
       if (event.pointerType === 'touch' && !event.isPrimary) return;
       if (event.pointerType === 'touch' && !latest.current.writes('touch')) {

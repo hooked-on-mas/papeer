@@ -155,6 +155,16 @@ async function setup(translation?: 'available' | 'orphan' | 'ambiguous', annotat
   return { repository, scope, doc, note, library, target, create };
 }
 
+test('desk resumes the actual page and position only when its background still matches', async () => {
+  const { create, doc } = await setup(), nav = create();
+  nav.registerCurrent(doc.id, clean());
+  const mark = { documentId: doc.id, pageId: doc.pages[0].id, revision: doc.pages[0].backgroundRevision,
+    surface: 'original' as const, number: 1, total: doc.pages.length, place: { x: .5, y: .7 }, time: 12, device: 'iPad' as const };
+  assert.equal((await nav.openReading({ ...mark, revision: crypto.randomUUID() })).status, 'blocked');
+  assert.equal((await nav.openReading(mark)).status, 'applied');
+  assert.deepEqual(nav.getSnapshot().citation?.target.reading, { place: mark.place, time: 12 });
+});
+
 test('same-scope opening reaches a recovered hidden dirty draft without requiring scope leave', async () => {
   const { repository, scope, doc, note, create } = await setup();
   const scratch = new Map<string, unknown>();

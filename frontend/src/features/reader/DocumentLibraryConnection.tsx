@@ -159,7 +159,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const searchSignature = canonicalJson(searchSource.map(value => [value.id, value.backgroundRevision, value.background, value.widthPt, value.heightPt]));
   // Annotation changes must not restart an in-flight read-only search.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const searchPages = useMemo(() => structuredClone(searchSource), [searchSignature]);
+  const searchPages = useMemo(() => searchSource.map(value => ({ ...value, annotations: [] })), [searchSignature]);
   // Both main and reference project pending annotations over the same accepted structure, which is not
   // renewed during input either: a stroke saved while the next one is drawn is still only in the session.
   const displayedPage = (accepted: Page | null, pool: 'original' | 'translated') => accepted
@@ -296,7 +296,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     const resolved = resolveCitationLocation(citation.target, { libraryId: binding.repository.scope.libraryId, document: state.document });
     if (resolved.status === 'unresolved') { navigation.completeCitation(citation.id, resolved.reason); return; }
     capturePlace();
-    const result = reader.jumpSurface(citation.target.surface, resolved.page.id, resolved.place ?? undefined, citation.target.backgroundRevision);
+    const result = reader.jumpSurface(citation.target.surface, resolved.page.id, citation.target.reading?.place ?? resolved.place ?? undefined, citation.target.backgroundRevision);
+    if (citation.target.reading && result.status !== 'blocked') setIgnored(citation.target.reading.time);
     navigation.completeCitation(citation.id, result.status === 'blocked' ? result.reason : undefined);
   }, [navigation, citation, initialized, state.ready, state.document, session, reader, binding.repository.scope.libraryId, capturePlace]);
   useEffect(() => {
@@ -501,7 +502,16 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (loadError) setLoadAttempt(value => value + 1);
     void session.retry().then(synchronize).catch(() => setLoadError('保存を再試行できませんでした。内容は保持しています。'));
   };
-  const status = useSteadySaveStatus(!state.ready ? { stage: 'now', text: '読み込み中…' } : state.phase === 'saving' ? { stage: 'saving', text: '保存中…' }
+  const [slowSave, setSlowSave] = useState(false);
+  useEffect(() => {
+    if (state.phase !== 'saving') { setSlowSave(false); return; }
+    const timer = setTimeout(() => setSlowSave(true), 3000);
+    return () => clearTimeout(timer);
+  }, [state.phase]);
+  const status = useSteadySaveStatus(!state.ready ? { stage: 'now', text: '読み込み中…' }
+    : state.phase === 'saving' && state.backupFailed ? { stage: 'now', text: '一時保存できません。保存完了まで閉じないでください' }
+    : state.phase === 'saving' && slowSave && state.waiting ? { stage: 'now', text: `端末への保存待ち ${state.waiting}件` }
+    : state.phase === 'saving' ? { stage: 'saving', text: '保存中…' }
     : state.phase !== 'idle' ? { stage: 'now', text: '未保存の変更があります' }
       : savedStatus({ ...replication, deleted, localOnly, pendingCount }), !replication.suspended);
   const waitingToChange = useRef(false);

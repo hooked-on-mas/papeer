@@ -4,14 +4,19 @@ export const PDF_SEARCH_PAGE_LIMIT = 1_000_000;
 export const PDF_SEARCH_MATCH_LIMIT = 1000;
 
 /** Normalize complete grapheme clusters so composition and compatibility expansions retain source offsets. */
-export function normalizePdfSearchText(source: string): { text: string; starts: number[]; ends: number[] } {
+type SearchIndex = { text: string; starts?: number[]; ends?: number[] };
+export function normalizePdfSearchText(source: string): SearchIndex {
+  // Plain Latin and Japanese text without combining marks or ligatures keeps
+  // one UTF-16 unit per character. No offset tables are needed for these pages.
+  if (/^[\t\n -~\u3041-\u3096\u30a1-\u30fa\u4e00-\u9fff\uff01-\uff5e]*$/u.test(source))
+    return { text: source.normalize('NFKC').toLowerCase() };
   const starts: number[] = [], ends: number[] = [];
   let text = '';
   const Segmenter = (Intl as unknown as { Segmenter: new (locale: string | undefined, options: { granularity: 'grapheme' }) => {
     segment(input: string): Iterable<{ segment: string; index: number }> } }).Segmenter;
   const segments = new Segmenter(undefined, { granularity: 'grapheme' }).segment(source);
   for (const segment of segments) {
-    const normalized = segment.segment.normalize('NFKC').toLocaleLowerCase('und');
+    const normalized = segment.segment.normalize('NFKC').toLowerCase();
     text += normalized;
     for (let i = 0; i < normalized.length; i++) { starts.push(segment.index); ends.push(segment.index + segment.segment.length); }
   }
@@ -19,22 +24,28 @@ export function normalizePdfSearchText(source: string): { text: string; starts: 
 }
 
 /** A page over the limit is rejected explicitly, rather than silently reporting incomplete results. */
-export function findPdfTextMatches(source: string, query: string, limit = PDF_SEARCH_MATCH_LIMIT): { matches: PdfTextMatch[]; limited: boolean } {
+export function findPdfTextMatches(source: string, query: string, limit = PDF_SEARCH_MATCH_LIMIT, page?: object): { matches: PdfTextMatch[]; limited: boolean } {
   if (source.length > PDF_SEARCH_PAGE_LIMIT) throw new Error('pdf-search-page-too-large');
   if (query.length > 4096) throw new Error('pdf-search-query-too-large');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PDF_SEARCH_MATCH_LIMIT) throw new Error('pdf-search-limit');
   const needle = query.normalize('NFKC').toLocaleLowerCase('und');
   if (!needle.trim()) return { matches: [], limited: false };
-  const index = normalizePdfSearchText(source), matches: PdfTextMatch[] = [];
+  const saved = page && indexes.get(page);
+  const index = saved && saved.source === source ? saved.index : normalizePdfSearchText(source);
+  if (page && index !== saved?.index) indexes.set(page, { source, index });
+  const matches: PdfTextMatch[] = [];
   let from = 0;
   while (from <= index.text.length - needle.length) {
     const at = index.text.indexOf(needle, from); if (at < 0) break;
     if (matches.length === limit) return { matches, limited: true };
-    matches.push({ start: index.starts[at], end: index.ends[at + needle.length - 1] });
+    matches.push({ start: index.starts?.[at] ?? at, end: index.ends?.[at + needle.length - 1] ?? at + needle.length });
     from = at + Math.max(1, needle.length);
   }
   return { matches, limited: false };
 }
+
+// The reader's page cache owns the text. Evicting a page releases its index too.
+const indexes = new WeakMap<object, { source: string; index: SearchIndex }>();
 
 export type PdfSearchRect = { x: number; y: number; width: number; height: number };
 /** One text item. `at` gives the fraction of its width before a character; null keeps the whole box (rotated text). */
@@ -57,7 +68,7 @@ export async function searchPdfPages(pages: AsyncIterable<PdfSearchPage>, query:
   for await (const page of pages) {
     signal.throwIfAborted();
     const source = await page.text(); signal.throwIfAborted();
-    const found = findPdfTextMatches(source.text, query, PDF_SEARCH_MATCH_LIMIT - hits.length || 1);
+    const found = findPdfTextMatches(source.text, query, PDF_SEARCH_MATCH_LIMIT - hits.length || 1, source);
     for (const match of found.matches) {
       if (hits.length === PDF_SEARCH_MATCH_LIMIT) return { hits, limited: true };
       // Anchors follow text order. Binary search prevents a page with many text items and hits

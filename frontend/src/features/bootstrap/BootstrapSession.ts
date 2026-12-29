@@ -353,7 +353,7 @@ export class BootstrapSession {
   try { const proof = await this.driver.inspect(lease, handle, signal); if (!alive()) return false;
    resource = await this.driver.openScope(proof, signal); if (!alive()) return false;
    if (canonicalJson(resource.repository.scope) !== canonicalJson(proof.scope)) throw new Error('admission-scope');
-   const sessions = new DocumentEditSessions(resource.repository, resource.markdownDrafts, resource.markdownImages, resource.appendDrafts, resource.queryPreferences);
+   const sessions = new DocumentEditSessions(resource.repository, resource.markdownDrafts, resource.markdownImages, resource.appendDrafts, resource.queryPreferences, resource.pageQueue);
    if (this.driver.storageKind?.(proof) === 'google-drive' && !this.driver.providerOffline?.(proof)) {
     if (!this.driver.openReplication) throw new Error('provider-replication-unavailable');
     replication = await this.driver.openReplication(proof, signal);

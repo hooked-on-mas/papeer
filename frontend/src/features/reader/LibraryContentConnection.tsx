@@ -173,13 +173,16 @@ function WorkspaceShell({
 
   const [narrow, setNarrow] = useState(() => typeof window.matchMedia === 'function'
     ? window.matchMedia('(max-width: 1023px)').matches : false);
+  const [tablet, setTablet] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 768px)').matches);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia('(max-width: 1023px)');
-    const update = () => setNarrow(media.matches);
+    const wideEnough = window.matchMedia('(min-width: 768px)');
+    const update = () => { setNarrow(media.matches); setTablet(wideEnough.matches); };
     update();
     media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    wideEnough.addEventListener('change', update);
+    return () => { media.removeEventListener('change', update); wideEnough.removeEventListener('change', update); };
   }, []);
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -370,7 +373,7 @@ function WorkspaceShell({
           <aside ref={panelRef} id="workspace-related-panel"
             className={focused || !panelOpen ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,38%)]'} min-w-0 shrink-0`}
             hidden={focused || !panelOpen} inert={focused || !panelOpen}>
-            <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow} onNoteShown={setNoteShown} />
+            <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow || tablet} onNoteShown={setNoteShown} />
           </aside>
         </div>
       </div>

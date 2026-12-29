@@ -27,7 +27,7 @@ export async function* canonicalPdfSearchPages(pages: readonly Page[], resources
     for (const source of pages) {
       signal.throwIfAborted();
       if (source.background.kind !== 'pdf') continue;
-      const page = structuredClone(source), binding = canonicalPdfResourceBinding(resources.scope, page);
+      const page = source, binding = canonicalPdfResourceBinding(resources.scope, page);
       const nextKey = JSON.stringify([binding.resourceId, binding.sourceRevision]);
       const cacheKey = JSON.stringify([nextKey, binding.pdfPage, binding.backgroundRevision]);
       const cached = cache?.get(cacheKey);

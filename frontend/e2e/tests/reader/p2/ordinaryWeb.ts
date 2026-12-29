@@ -55,7 +55,8 @@ export async function ordinaryWeb(t: TestContext, engine: 'chromium' | 'webkit',
       else record(`console.error: ${message.text()}`);
     });
     page.setDefaultTimeout(timeoutMs);
-    await page.goto(url);
+    // A fresh Vite cache can take longer than the interaction timeout on Windows.
+    await page.goto(url, { timeout: built ? timeoutMs : Math.max(timeoutMs, 90_000) });
     return page;
   };
   const page = await launch();

@@ -98,6 +98,7 @@ export type LocalContextResult = { status: 'ready'; lease: HostLease } | { statu
 export type BootstrapDiscovery = { libraries: readonly { handle: LibraryHandle; title: string; status: 'available' | 'recovery-required' | 'frozen'; reason?: string }[];
  creations: readonly { requestId: string; title: string; outcome: InitializationOutcome }[]; canCreateLibrary: boolean };
 export type ScopeResources = { pdfTextStore?: import('../library/query/canonicalLibraryCorpus.ts').PdfTextStore; repository: ContentRepository; markdownDrafts: MarkdownDraftPort; markdownImages: MarkdownImagePort; appendDrafts: NoteAppendDraftPort;
+ pageQueue?: import('../reader/edit/pageQueue.ts').PageQueuePort;
  readerState: ReaderStatePort<SavedReaderPreference>; peerId: string; outputFile?: OutputFilePort; inkPreferences?: InkPreferenceStorage; workspacePreferences?: WorkspacePreferencePort; selectionPreferences?: WorkspaceSelectionPort; recentItems?: RecentItemsPort; queryPreferences?: LibraryQueryPreferencePort;
  /** Host drains/revokes the old I/O gate, then atomically binds these resources to new proof. Signal cancels the pending handoff only; after resolution host loss and close own gate revocation. */
  reauthorize(proof: ActiveLibraryProof, signal: AbortSignal): Promise<void>; close(): Promise<void> };

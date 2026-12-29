@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LibraryItem } from '../../src/runtime/edits/contracts.ts';
-import { deskItems, deskRunningHead } from '../../src/features/workspace/home/deskItems.ts';
+import { deskItems, deskRunningHead, latestReading } from '../../src/features/workspace/home/deskItems.ts';
 import { BrowserRecentItems } from '../../src/adapters/browser/recentItems.ts';
 import { readRecent, rememberRecent, withRecent } from '../../src/features/workspace/home/recentItems.ts';
 
 const item = (id: string, value: Partial<LibraryItem> = {}) => ({ id, kind: 'pdf', title: id, read: false, tags: [], metadata: {}, ...value }) as LibraryItem;
 const ids = (items: readonly { id: string }[]) => items.map(value => value.id);
+
+test('the newest other-device position on an available paper is offered even without local history', () => {
+  const items = [item('paper'), item('notebook', { kind: 'notebook' }), item('memo', { kind: 'markdown' })];
+  const shelf = { elsewhere: (documentId: string) => ({ documentId, time: documentId === 'paper' ? 5 : 10,
+    surface: 'original' as const, place: null, number: 3, total: 6, revision: 'version', pageId: 'page', device: 'iPad' as const }) };
+  assert.equal(latestReading(items, shelf)?.item.id, 'notebook');
+  assert.equal(latestReading([items[0]], shelf)?.item.id, 'paper');
+  assert.equal(latestReading(items, { elsewhere: () => undefined }), undefined);
+});
 
 test('the desk shows what was opened last and nothing else, up to a few', () => {
   const items = [item('a'), item('b', { read: true }), item('c'), item('note', { kind: 'markdown' })];

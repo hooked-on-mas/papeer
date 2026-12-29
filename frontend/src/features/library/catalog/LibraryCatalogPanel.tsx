@@ -16,6 +16,7 @@ import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../../workspace/Wo
 import type { AttachedNoteCreated, CatalogActions } from '../../workspace/WorkspaceCommandSession';
 import { FileChooserHold } from '../../workspace/FileChooserHold';
 import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
+import { readRecent } from '../../workspace/home/recentItems';
 import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import type { LibraryCreateInput } from '../LibrarySession';
@@ -68,7 +69,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const commands = useWorkspaceCommands();
   const state = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
   const display = useSyncExternalStore(library.query.subscribe, library.query.getSnapshot, library.query.getSnapshot);
-  const corpus = useMemo(() => createCanonicalLibraryCorpus(binding.repository, readLibraryPdfText, binding.pdfTextStore), [binding.repository, binding.pdfTextStore]);
+  const corpus = useMemo(() => createCanonicalLibraryCorpus(binding.repository, readLibraryPdfText, binding.pdfTextStore,
+    () => readRecent(binding.recentItems)), [binding.repository, binding.pdfTextStore, binding.recentItems]);
   useEffect(() => { library.query.setCorpus(corpus); }, [library, corpus]);
   // Prepare newly added files one at a time after the library has settled. Opening an existing library
   // never starts a scan of the whole collection. Foreground search takes priority.
@@ -103,6 +105,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const [opening, setOpening] = useState(false);
   // 本文も検索 widens one search only; clearing the words goes back to the quick name search.
   const widened = useRef(false);
+  const [composing, setComposing] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState('');
   const [renaming, setRenaming] = useState<{ itemId: string; title: string; expectedTitle: string } | null>(null);
   const [checked, setChecked] = useState<string[]>([]), [tagDraft, setTagDraft] = useState<LibraryTagDraft | null>(null);
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
@@ -375,10 +379,13 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     const folderId = selectedFolder?.id ?? null;
     revealFolder(folderId);
     let last: string | null = null;
-    for (const file of files) {
-      if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
-      last = library.getSnapshot().createdId ?? last;
-    }
+    try {
+      for (const [index, file] of files.entries()) {
+        if (files.length > 1) setImportProgress(`PDFを取り込み中（${index + 1} / ${files.length}） ${file.name}`);
+        if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
+        last = library.getSnapshot().createdId ?? last;
+      }
+    } finally { setImportProgress(''); }
     if (last) await open(last);
   };
   const importDropped = useRef<(files: File[]) => void>(() => {});
@@ -520,7 +527,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const setSearchText = (text: string) => {
     const restore = !text && widened.current;
     if (restore) widened.current = false;
-    void library.query.setQuery(restore ? { text, scope: 'metadata' } : { text });
+    void library.query.setQuery(restore ? { text, scope: 'metadata' } : { text }, true);
   };
   // Opens the row's menu at the pointer. Not for the checkbox or the snippet button, and not for events that only bubbled through React from a portaled menu.
   const openContextMenu = (event: MouseEvent<HTMLElement>, kind: 'item' | 'folder', id: string, startMove?: () => void) => {
@@ -629,9 +636,11 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       <div className="flex items-center gap-1">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" id="library-search-input" aria-label="資料の検索語" aria-keyshortcuts="/" placeholder={finePointer ? '資料を検索（/）' : '資料を検索'} maxLength={1000} value={display.query.text}
+          <Input type="search" id="library-search-input" aria-label="資料の検索語" aria-keyshortcuts="/" placeholder={finePointer ? '資料を検索（/）' : '資料を検索'} maxLength={1000} value={composing ?? display.query.text}
             className="pr-8 pl-8.5 [&::-webkit-search-cancel-button]:appearance-none"
-            onChange={event => { setSearchText(event.target.value); }} />
+            onCompositionStart={event => setComposing(event.currentTarget.value)}
+            onCompositionEnd={event => { setComposing(null); setSearchText(event.currentTarget.value); }}
+            onChange={event => { if (composing !== null) setComposing(event.target.value); else setSearchText(event.target.value); }} />
           {display.query.text && (
             <button type="button" aria-label="検索語をクリア"
               className="absolute top-1/2 right-1 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground touch:size-9"
@@ -782,12 +791,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     )}
 
     {/* A running sync is shown by the spinning refresh button only: it repeats every few seconds, and a line here would move the list each time. */}
-    {((!state.ready && !state.error) || state.busy || showSuspended || (!!replication.error && !replication.suspended)
+    {((!state.ready && !state.error) || state.busy || !!importProgress || showSuspended || (!!replication.error && !replication.suspended)
       || state.error || display.preferenceError || display.loading || display.flat || display.query.scope !== 'metadata' && display.query.text
       || display.missingIds.length > 0 || display.partialIds.length > 0 || display.unsupportedIds.length > 0 || display.error || state.pendingId
       || (state.attachment && !state.pendingId) || showCreatedBanner || state.heads.length > 1 || library.canDiscardRejectedResolution()) && (
       <div className="shrink-0 space-y-1.5 border-b px-3 py-1.5 text-xs">
-        {(!state.ready && !state.error || state.busy) && <p role="status" className="text-muted-foreground">資料を確認しています…</p>}
+        {(!state.ready && !state.error || state.busy || importProgress) && <p role="status" className="truncate text-muted-foreground" title={importProgress || undefined}>{importProgress || '資料を確認しています…'}</p>}
         {showSuspended && <p role="status" className="text-muted-foreground">同期停止中（未送信の変更は保持されます）</p>}
         {replication.error && !replication.suspended && <p role="alert" className="text-destructive">同期を確認できませんでした。一覧を更新して再試行できます。</p>}
         {state.error && <p role="alert" className="text-destructive">{state.pendingId

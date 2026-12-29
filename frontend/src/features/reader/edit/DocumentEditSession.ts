@@ -2,10 +2,11 @@ import type { AnnotationChange, DocumentEditBatch, DocumentSnapshot, EditBatch, 
 import type { EditIntentRepository, HistoryRecord } from '../../../runtime/edits/ports.ts';
 import { BatchCommitSession, type BatchCommitState } from '../../../runtime/edits/batchCommitSession.ts';
 import { EditGraph } from '../../../runtime/edits/editGraph.ts';
-import { applyBatch, canonicalJson } from '../../../runtime/edits/editModel.ts';
+import { applyBatch, applyValidatedBatch, assertBatch, canonicalJson } from '../../../runtime/edits/editModel.ts';
 import { activeDocumentPages, documentContent, pageExpectation } from '../../../runtime/edits/documentPages.ts';
 import { DocumentEditHistory, inverseDocumentEdit, type HistoryCommand } from './documentHistory.ts';
 import { EditIntentJournal } from '../../../runtime/edits/intentJournal.ts';
+import { decodePageQueue, type PageQueuePort } from './pageQueue.ts';
 import { beginCanonicalAnnotationDraft, canonicalAnnotationDraftChanges, updateCanonicalAnnotationDraft,
   type AnnotationDraftPatch, type AnnotationDraftStart, type DocumentAnnotationDraft } from '../annotations/canonicalAnnotationOperations.ts';
 export type { AnnotationDraftPatch, AnnotationDraftStart, AnnotationHighlightSeed, DocumentAnnotationDraft } from '../annotations/canonicalAnnotationOperations.ts';
@@ -16,6 +17,7 @@ export type DocumentSurfaceState = { selectedIds: string[]; textDraft: DocumentT
 export type DocumentEditState = {
   ready: boolean; document: DocumentSnapshot | null; heads: string[]; selectedVersion: string | null;
   phase: 'idle' | 'saving' | 'aborted' | 'unknown'; error: string;
+  waiting?: number; backupFailed?: boolean;
   canUndo: boolean; canRedo: boolean; affectedPages: string[]; inputActive: boolean;
   surfaces: Record<string, DocumentSurfaceState>;
 };
@@ -43,6 +45,9 @@ export class DocumentEditSession {
   /** Page edits made while `pending` is still being saved, oldest first. Each starts from the version before it and is
    * written (and entered in the recovery journal, which holds one operation) only once that one is durable. */
   private queued: Pending[] = [];
+  private readonly pageQueue?: PageQueuePort;
+  private backedUp = false;
+  private backupFailed = false;
   private saving?: Promise<void>;
   private resolution?: { batch: ResolutionBatch; lifecycle: BatchCommitSession };
   private resolutionDiscarding = false;
@@ -54,7 +59,9 @@ export class DocumentEditSession {
   readonly documentId: string;
   private readonly makeId: () => string;
   private readonly enabled: () => boolean;
-  constructor(repository: EditIntentRepository, documentId: string, makeId: () => string = () => crypto.randomUUID(), enabled: () => boolean = () => true) {
+  constructor(repository: EditIntentRepository, documentId: string, makeId: () => string = () => crypto.randomUUID(), enabled: () => boolean = () => true, pageQueue?: PageQueuePort) {
+    if (pageQueue && canonicalJson(pageQueue.scope) !== canonicalJson(repository.scope)) throw new Error('page-queue-scope');
+    this.pageQueue = pageQueue;
     this.repository = repository; this.documentId = documentId; this.makeId = makeId;
     this.enabled = enabled;
     this.journal = new EditIntentJournal(repository, documentId);
@@ -92,7 +99,8 @@ export class DocumentEditSession {
   };
   private update(fields: Partial<DocumentEditState>) {
     const surfaces = fields.surfaces ?? this.state.surfaces;
-    this.state = immutableView({ ...this.state, ...fields, inputActive: [...this.inputs.values()].some(input => input.phase !== 'idle')
+    this.state = immutableView({ ...this.state, ...fields, waiting: this.queued.length + Number(!!this.pending), backupFailed: this.backupFailed,
+      inputActive: [...this.inputs.values()].some(input => input.phase !== 'idle')
       || Object.values(surfaces).some(surface => surface.textDraft !== null || surface.annotationDraft != null) }); this.listeners.forEach(listener => listener());
   }
   private historyFields(version: string): Pick<DocumentEditState, 'error' | 'canUndo' | 'canRedo'> {
@@ -131,7 +139,11 @@ export class DocumentEditSession {
       this.batches = new Map(read.checkpoint.batches.map(batch => [batch.id, batch])); this.records = read.history;
       const fields: Partial<DocumentEditState> = { ready: true, document: document ?? null, heads: read.heads, selectedVersion: document?.version ?? null,
         phase: 'idle', ...(document ? this.historyFields(document.version) : { error: '', canUndo: false, canRedo: false }) };
-      if (recovered) {
+      const restored = !mayAdopt && this.restoreQueue(recovered?.intent);
+      if (restored) {
+        this.update({ ...fields, document: restored, selectedVersion: restored.version, phase: 'aborted',
+          error: '保存待ちの書き込みを復元しました。保存を再試行してください。', canUndo: false, canRedo: false });
+      } else if (recovered) {
         const { intent } = recovered, request = intent.request;
         if ('batch' in request && request.batch.kind === 'resolution') {
           if (request.history || intent.undoRequested) throw new Error('unsupported-document-resolution-intent');
@@ -184,6 +196,60 @@ export class DocumentEditSession {
   }
   /** The newest edit not known to be durable yet. */
   private get latest(): Pending | undefined { return this.queued[this.queued.length - 1] ?? this.pending; }
+  /** Mirror the short chain only when there is a second edit. The normal journal already covers a single save. */
+  private backupQueue() {
+    if (!this.pageQueue || (!this.queued.length && !this.backedUp)) return;
+    try {
+      if (!this.pending) {
+        this.pageQueue.remove(this.documentId);
+        this.backedUp = false;
+      } else {
+        this.backedUp = true;
+        const writes = [this.pending, ...this.queued].flatMap(entry =>
+          (entry.reversal ? [entry.command, entry.reversal.command] : [entry.command]).map(({ batch, history }) => ({ batch, history })));
+        this.pageQueue.write(this.documentId, writes);
+      }
+      this.backupFailed = false;
+    } catch { this.backupFailed = !!this.pending; }
+  }
+  /** Match the journal by operation ID. A crash can leave an already committed prefix in the backup. */
+  private restoreQueue(intent?: EditIntent): DocumentSnapshot | undefined {
+    if (!this.pageQueue) return;
+    const writes = decodePageQueue(this.pageQueue.read(this.documentId), this.repository.scope.libraryId, this.documentId);
+    if (!writes.length) return;
+    const active = intent && 'batch' in intent.request ? intent.request.batch.id : undefined;
+    let start = 0;
+    while (start < writes.length) {
+      const { batch } = writes[start], stored = this.batches.get(batch.id);
+      if (batch.id === active || !stored) break;
+      if (canonicalJson(batch) !== canonicalJson(stored)) throw new Error('page-queue-mismatch');
+      start++;
+    }
+    if (start === writes.length) { this.backedUp = true; this.backupQueue(); return; }
+    if (intent && active !== writes[start].batch.id) throw new Error('page-queue-journal-mismatch');
+    const parent = this.graph!.snapshot(writes[start].batch.parents[0]);
+    if (parent?.kind !== 'document') throw new Error('page-queue-parent');
+    const entries: Pending[] = [];
+    let before: DocumentSnapshot = parent;
+    for (let i = start; i < writes.length; i++) {
+      const { batch, history } = writes[i];
+      const after = applyValidatedBatch(before, batch) as DocumentSnapshot;
+      const command = { batch, history, affectedPages: [batch.expected.pageId] };
+      const original = entries[0];
+      if (i === start + 1 && intent?.undoRequested) {
+        if (history.action?.kind !== 'undo' || history.action.operationId !== active
+          || (intent.inverse && canonicalJson(intent.inverse) !== canonicalJson(writes[i]))) throw new Error('page-queue-inverse');
+        original.reversal = { command, after };
+        original.undoRequested = true;
+      } else {
+        entries.push(this.createPending(command, before, after, i === start ? intent : undefined, i === start && writes.length > start + 1));
+      }
+      before = after;
+    }
+    this.backedUp = true;
+    this.pending = entries[0]; this.queued = entries.slice(1);
+    return before;
+  }
   /** Writing on a page does not wait for the save of the stroke before. A change to the pages themselves, an edit being
    * undone and a save that failed have to be settled first, but input begun before a failure may still be finished. */
   private canFollowPending(pageId: string): boolean {
@@ -396,8 +462,22 @@ export class DocumentEditSession {
     const before = this.state.document!;
     let after: DocumentSnapshot;
     try {
-      after = applyBatch(before, batch) as DocumentSnapshot;
-      if (canonicalJson(documentContent(after)) === canonicalJson(documentContent(before))) {
+      // The session owns a validated, immutable parent. For a page edit the only
+      // content that can change is the ordered list of annotations on that page.
+      let unchanged: boolean;
+      if (batch.kind === 'page') {
+        assertBatch(batch);
+        after = applyValidatedBatch(before, batch) as DocumentSnapshot;
+        const pageId = batch.expected.pageId;
+        const prior = activeDocumentPages(before).find(page => page.id === pageId)!.annotations;
+        const next = activeDocumentPages(after).find(page => page.id === pageId)!.annotations;
+        unchanged = prior.length === next.length && prior.every((item, i) => item === next[i]
+          || item.id === next[i].id && canonicalJson(item) === canonicalJson(next[i]));
+      } else {
+        after = applyBatch(before, batch) as DocumentSnapshot;
+        unchanged = canonicalJson(documentContent(after)) === canonicalJson(documentContent(before));
+      }
+      if (unchanged) {
         if (accepted) { this.readGeneration++; this.update(accepted()); }
         return { status: 'unchanged' };
       }
@@ -407,6 +487,7 @@ export class DocumentEditSession {
     this.readGeneration++;
     const next = this.createPending(command, before, after), follows = !!this.pending;
     if (follows) this.queued.push(next); else this.pending = next;
+    if (follows) this.backupQueue();
     this.update({ ...accepted?.(), document: after, selectedVersion: after.version, affectedPages: command.affectedPages,
       canUndo: !history?.action, canRedo: false, ...(follows ? {} : { phase: 'saving', error: '' }) });
     // Behind a failed save it waits, like that one, for the retry the reader asks for.
@@ -419,7 +500,7 @@ export class DocumentEditSession {
         : change.type === 'translation' ? [...(before.translation?.pages ?? []), ...(change.translation?.pages ?? [])].map(page => page.id)
           : [change.type === 'insert' ? change.page.id : change.expected.pageId]);
   }
-  private createPending(command: HistoryCommand, before: DocumentSnapshot, after: DocumentSnapshot, intent?: EditIntent): Pending {
+  private createPending(command: HistoryCommand, before: DocumentSnapshot, after: DocumentSnapshot, intent?: EditIntent, hasSuccessor = false): Pending {
     const { batch, history } = command;
     const makeInverse = () => {
       const id = this.makeId(), inverse = inverseDocumentEdit(this.versions(), batch.id, after, id);
@@ -430,7 +511,7 @@ export class DocumentEditSession {
       const command = entry.reversal?.command;
       return command ? { batch: command.batch, history: command.history } : makeInverse();
     },
-      intent?.dispatched ? 'unknown' : 'new', { journal: this.journal, ...(intent ? { intent } : {}) });
+      intent?.dispatched ? 'unknown' : 'new', { journal: this.journal, ...(intent ? { intent, hasSuccessor } : {}) });
     const entry: Pending = { command, before, after, lifecycle };
     return entry;
   }
@@ -472,7 +553,7 @@ export class DocumentEditSession {
         // Polling may start synchronously when pending is released. Preserve the
         // chosen outcome until a read adopts it, even if that read is superseded.
         this.preferredVersion = result.phase === 'cancelled' ? pending.before.version : result.phase === 'undone' ? result.inverseId : pending.after.version;
-        this.pending = undefined; this.update({ ready: false, phase: 'idle', canUndo: false, canRedo: false });
+        this.pending = undefined; this.backupQueue(); this.update({ ready: false, phase: 'idle', canUndo: false, canRedo: false });
       }
     } finally { this.saving = undefined; } // Together with the last look at `pending`: a later edit starts its own run.
     if (failed) this.update({ phase: failed.phase === 'unknown' ? 'unknown' : 'aborted', error: failed.error });
@@ -487,6 +568,7 @@ export class DocumentEditSession {
     this.recordSaved(command);
     this.preferredVersion = undefined; // It is a head now, and stays the selected version among several.
     this.pending = this.queued.shift();
+    if (!this.pending) this.backupQueue();
     const heads = this.graph!.getView().heads;
     this.update(this.pending ? { heads } : { heads, phase: 'idle', ...this.historyFields(after.version) });
   }
@@ -507,6 +589,7 @@ export class DocumentEditSession {
         latest.reversal = { command: { batch, history, affectedPages: latest.command.affectedPages },
           after: applyBatch(latest.after, batch) as DocumentSnapshot };
         latest.undoRequested = true;
+        this.backupQueue();
         if (latest === this.pending) latest.lifecycle.requestUndo();
         this.readGeneration++;
         this.update({ document: latest.reversal.after, selectedVersion: id, canUndo: false, canRedo: false,
@@ -518,6 +601,7 @@ export class DocumentEditSession {
       else {
         // Behind a failed save it was never sent, so taking it back needs no write.
         this.queued.pop(); this.readGeneration++;
+        this.backupQueue();
         this.update({ document: latest.before, selectedVersion: latest.before.version, affectedPages: latest.command.affectedPages,
           canUndo: !this.latest?.command.history.action });
         return { status: 'applied', operationId };

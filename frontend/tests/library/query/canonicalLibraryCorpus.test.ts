@@ -83,6 +83,22 @@ test('resource arrival changes the cheap revision and rechecks the same catalog 
   assert.deepEqual(await repository.checkpoint(), before); assert.deepEqual(await repository.pendingIntents(), []);
 });
 
+test('recent documents report matches before reading the rest, without changing the order or revision', async () => {
+  const repository = await setup(), items = [item('markdown'), item('markdown')];
+  for (const note of items) await repository.initialize({ kind: 'markdown', id: note.id, version: id(), content: 'match', appendIds: [], imageResources: [] });
+  const reads: string[] = [];
+  const corpus = createCanonicalLibraryCorpus({ scope: repository.scope, read: async key => { reads.push(key); return repository.read(key); } },
+    undefined, undefined, () => [items[1].id]);
+  const signal = new AbortController().signal, seen: string[][] = [];
+  const revision = await corpus.scan!(items, signal, () => seen.push(reads.slice()));
+  assert.deepEqual(seen, [[items[1].id], [items[1].id, items[0].id]]);
+  assert.equal(revision, await corpus.revision!(items, signal));
+  const query = new LibraryQuerySession(corpus);
+  await query.setCatalog(items);
+  await query.setQuery({ scope: 'content', text: 'match' });
+  assert.deepEqual(query.getSnapshot().ids, items.map(entry => entry.id).sort());
+});
+
 test('the next library open uses the extracted text with the same hash without opening the PDF', async () => {
   const repository = await setup(), pdf = item('pdf'), bytes = new Uint8Array([1, 4, 2]);
   const resource = await repository.storeResource({ id: id(), sha256: await resourceHash(bytes), mediaType: 'application/pdf', bytes });
@@ -95,6 +111,9 @@ test('the next library open uses the extracted text with the same hash without o
   await createCanonicalLibraryCorpus(repository, async () => new Map([[1, 'local words']]), store).read([pdf], signal);
   assert.ok(saved.has(resource.sha256));
   const again = { scope: repository.scope, read: repository.read, resourceMetadata: repository.resourceMetadata };
-  const results = await createCanonicalLibraryCorpus(again, undefined, store).read([pdf], signal);
+  const corpus = createCanonicalLibraryCorpus(again, undefined, store);
+  const results = await corpus.read([pdf], signal);
+  saved.clear();
+  assert.equal((await corpus.read([pdf], signal))[0].status, 'complete');
   assert.equal(results[0].status, 'complete'); assert.match(results[0].text, /local words/);
 });

@@ -3,8 +3,20 @@ import assert from 'node:assert/strict';
 import { findPdfTextMatches, PDF_SEARCH_PAGE_LIMIT } from '../../../src/features/reader/pdf/pdfTextSearch.ts';
 
 test('search returns original UTF-16 offsets for normalized graphemes and expansions', () => {
+  assert.deepEqual(findPdfTextMatches('研究 ＡＢＣ 結果', 'abc').matches, [{ start: 3, end: 6 }]);
   assert.deepEqual(findPdfTextMatches('😀 Cafe\u0301 Ａ ﬃ', 'CAFÉ').matches, [{ start: 3, end: 8 }]);
   assert.deepEqual(findPdfTextMatches('😀 Cafe\u0301 Ａ ﬃ', 'ffi').matches, [{ start: 11, end: 12 }]);
+});
+
+test('successive words in the same PDF page keep the original character positions', async () => {
+  const { searchPdfPages } = await import('../../../src/features/reader/pdf/pdfTextSearch.ts');
+  const source = { text: 'ﬃ 研究 Cafe\u0301', anchors: [] };
+  async function* pages() { yield { id: 'p', backgroundRevision: 'r', text: async () => source }; }
+  const search = async (text: string) => (await searchPdfPages(pages(), text, new AbortController().signal)).hits.map(hit => [hit.start, hit.end]);
+  assert.deepEqual(await search('ffi'), [[0, 1]]);
+  assert.deepEqual(await search('café'), [[5, 10]]);
+  source.text = 'new page';
+  assert.deepEqual(await search('café'), []);
 });
 test('search reports truncated matches and refuses excessive page text', () => {
   assert.deepEqual(findPdfTextMatches('a a a', 'a', 2), { matches: [{ start: 0, end: 1 }, { start: 2, end: 3 }], limited: true });

@@ -58,6 +58,7 @@ for (const engine of ['chromium', 'webkit'] as const) for (const kind of ['noteb
     const app = await ordinaryWeb(t, engine), page = app.page, title = kind === 'notebook' ? `Rapid ink ${engine}` : 'shared-coordinate-pages.pdf';
     const label = kind === 'notebook' ? 'ノート書き込みレイヤー' : 'PDF書き込みレイヤー';
     let documentId: string | null;
+    let originalLayer;
     if (kind === 'notebook') {
       documentId = await createNotebook(page, title);
       await page.getByRole('button', { name: 'ペン', exact: true }).click();
@@ -66,14 +67,15 @@ for (const engine of ['chromium', 'webkit'] as const) for (const kind of ['noteb
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
       documentId = await page.locator('[data-content-document]').getAttribute('data-content-document');
       await page.locator('[data-rendered="true"] .react-pdf__Page canvas').first().waitFor();
+      // A fitted page must keep its pen surface from the first click, even during the redraw.
+      originalLayer = await page.getByLabel(label, { exact: true }).elementHandle();
       await page.getByRole('button', { name: '書き込みツール', exact: true }).click();
-      // The page is refitted when the toolbar row comes, so draw only after it has settled.
-      await delay(1000);
     }
     assert.ok(documentId);
     await slowSaves(page);
 
     const count = await write(page, engine, label, .15), drawn = (await inks(page)).map(value => value.id);
+    if (originalLayer) assert.ok(await originalLayer.evaluate(layer => layer.isConnected));
     assert.equal(drawn.length, count, 'every stroke is on the page at once');
     const saved = await durable(page, documentId, drawn, count);
     // One line of versions, saved in the order they were written.

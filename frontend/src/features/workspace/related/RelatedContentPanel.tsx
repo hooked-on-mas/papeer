@@ -14,7 +14,7 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   binding: LibraryScopeBinding; navigation: ContentNavigationSession;
   /** Edits an attached Markdown note inside this panel, so the current document stays in view. */
   renderNote(note: DocumentLibraryBinding): ReactNode;
-  /** False on narrow screens, where a note replaces the document as before. */
+  /** On small phones a note replaces the document. Tablets can keep both visible. */
   openInPanel: boolean; onNoteShown(shown: boolean): void;
 }) {
   const commands = useWorkspaceCommands(), library = binding.sessions.getLibrary();

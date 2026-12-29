@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DocumentEditSession } from '../../../src/features/reader/edit/DocumentEditSession.ts';
 import { DocumentEditSessions } from '../../../src/features/reader/DocumentEditSessions.ts';
+import { createPageQueue } from '../../../src/adapters/browser/pageQueue.ts';
 import { DurableEditRepository } from '../../../src/runtime/edits/repository.ts';
 import { EditMemoryDatabase } from '../../support/editMemoryDatabase.ts';
 import type { CommitResult, EditIntentRepository } from '../../../src/runtime/edits/ports.ts';
@@ -559,6 +560,65 @@ test('document builder receives the committed ID and base synchronously and exac
 });
 
 const stroke = (): AnnotationChange & { type: 'create' } => ({ type: 'create', annotation: { ...structuredClone(annotation), id: crypto.randomUUID() } });
+
+test('pending strokes and immediate Undo survive closing during a save, then replay once', async () => {
+  const { repository, pageId } = await setup();
+  const store = new Map<string, string>();
+  const backup = createPageQueue(repository.scope, f => f(), {
+    get length() { return store.size; }, key: i => [...store.keys()][i] ?? null, clear: () => store.clear(),
+    getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value); }, removeItem: key => { store.delete(key); },
+  });
+  let started!: () => void;
+  const firstSaving = new Promise<void>(resolve => { started = resolve; });
+  const slow = new DocumentEditSession({ ...repository, commit: async () => { started(); return new Promise<CommitResult>(() => {}); } },
+    fixture.document.id, undefined, undefined, backup);
+  await slow.refresh();
+  const owner = Symbol('page'); slow.claimPage(pageId, owner);
+  const a = stroke(), b = stroke(), c = stroke();
+  const draw = (change: AnnotationChange) => {
+    assert.ok(slow.setInput(pageId, owner, 'drawing'));
+    void slow.commitPageInput(pageId, owner, [change], slow.getSnapshot().document!.version);
+  };
+  draw(a); await firstSaving;
+  draw(b); void slow.undo(); draw(c);
+  assert.equal(slow.getSnapshot().waiting, 3);
+  assert.deepEqual(backup.targets(), [fixture.document.id]);
+  const registry = new DocumentEditSessions(repository, undefined, undefined, undefined, undefined, backup);
+  await registry.initialize();
+  const restored = registry.get(fixture.document.id);
+  const ids = () => restored.getSnapshot().document!.pages[0].annotations.map(value => value.id);
+  assert.deepEqual(ids(), [a.annotation.id, c.annotation.id]);
+  assert.equal(restored.getSnapshot().phase, 'saving');
+  await restored.retry();
+  assert.deepEqual(ids(), [a.annotation.id, c.annotation.id]);
+  assert.deepEqual(backup.targets(), []);
+  assert.equal((await repository.read(fixture.document.id)).checkpoint.batches.length, 4);
+  await restored.undo(); assert.deepEqual(ids(), [a.annotation.id]);
+});
+
+test('recovery skips an already committed stroke when the journal has cleared', async () => {
+  const { repository, pageId } = await setup();
+  let raw: unknown;
+  const backup = { scope: repository.scope, targets: () => [fixture.document.id], read: () => raw,
+    write: (_id: string, value: unknown) => { raw = structuredClone(value); }, remove: () => { raw = undefined; } };
+  const slow = new DocumentEditSession({ ...repository, commit: async () => new Promise<CommitResult>(() => {}) },
+    fixture.document.id, undefined, undefined, backup);
+  await slow.refresh();
+  const owner = Symbol('page'); slow.claimPage(pageId, owner);
+  for (let i = 0; i < 2; i++) {
+    assert.ok(slow.setInput(pageId, owner, 'drawing'));
+    void slow.commitPageInput(pageId, owner, [stroke()], slow.getSnapshot().document!.version);
+  }
+  const [first] = raw as {batch: PageEditBatch}[];
+  const clean = await setup();
+  await clean.repository.commit(first.batch);
+  const restored = new DocumentEditSession(clean.repository, fixture.document.id, undefined, undefined, backup);
+  assert.equal(await restored.refresh(), true);
+  await restored.retry();
+  assert.equal(restored.getSnapshot().document!.pages[0].annotations.length, 2);
+  assert.equal((await clean.repository.read(fixture.document.id)).checkpoint.batches.length, 2);
+  assert.equal(raw, undefined);
+});
 /** Holds every commit until it is let through (or refused), so that the next stroke starts while the last is being saved. */
 async function heldSaves() {
   const sent: string[] = [], waiting: { id: string; settle(result?: CommitResult): void }[] = [];

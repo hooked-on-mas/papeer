@@ -21,7 +21,7 @@ import { PageStack, type PageStackPort } from '../stack/PageStack';
 import { StackedPdfCanvas } from '../stack/StackedPdfCanvas';
 import type { Page } from '../../../runtime/edits/contracts';
 
-/** `writable`: the page stands where it will and its picture is there, if not yet its own drawing. */
+/** Writing needs verified page coordinates. Text selection and links need the finished rendering. */
 export type PdfSurfacePresentation = { ratio: number; rasterReady: boolean; writable: boolean };
 /** Opaque instance identity exposes no PDF.js methods or mutable application state. */
 export type PdfDocumentObservation = Readonly<{ resourceKey: string; instance: object; numPages: number }>;
@@ -110,8 +110,9 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
     drawing, ...createPdfTextLayerCompletion<PDFPageProxy, TextContent>(),
   });
   const touchZooming = usePdfTouchOwner(state => !!container.current && [...state.owners.keys()].some(scope => scope.contains(container.current)));
-  const settled = !!asset && !assetError && failed !== drawing && failed !== source && failed !== resource
-    && room.width > 0 && room.height > 0 && pageWidth === drawnWidth && !covering && !touchZooming;
+  const usable = !!asset && !assetError && failed !== drawing && failed !== source && failed !== resource
+    && room.width > 0 && room.height > 0 && !touchZooming;
+  const settled = usable && pageWidth === drawnWidth && !covering;
   const refitAfterFonts = useCallback(() => refitCompletedPdfTextLayer(pageFacts.current, pageRef.current,
     () => active.current?.resource === resource && active.current.drawing === drawing && pageFacts.current.drawing === drawing,
     (page, content, layer) => {
@@ -120,7 +121,11 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
     }), [resource, drawing, drawnWidth]);
   const text = useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, stacked, pageRef, settled, onPdfTextSurface, refitAfterFonts });
   const rasterReady = settled && rendered === drawing && failed !== drawing && failed !== resource;
-  const writable = rasterReady || settled && !!stack && pictures.has(stack.currentId) && inspectedDocument === resource;
+  // Once the actual PDF page dimensions match, the canvas and ink SVG share the same
+  // scaled rectangle. Keep the pen (and its pointer capture) live while the first
+  // image renders and while the writing bar resizes an already visible page.
+  const writable = usable && inspectedDocument === resource && drawnWidth > 0
+    && (inspectedPage === source || !!stack && pictures.has(stack.currentId));
   const readable = useRef(textSelection); readable.current = textSelection;
   const currentDrawProof = useRef({ drawing, ready: rasterReady, binding: text.binding }); currentDrawProof.current = { drawing, ready: rasterReady, binding: text.binding };
   const { suppressClick, ...pointerHandlers } = usePdfPointerInput({ inputBundle, pageKey: asset ? `${resourceKey}:${asset.binding.pageId}:${asset.binding.backgroundRevision}` : '',

@@ -13,6 +13,7 @@ import { BrowserLibraryQueryPreferences } from '../browser/libraryQueryPreferenc
 import { saveOutputFile } from './outputFile.ts';
 import { browserOutputFile } from '../browser/outputFile.ts';
 import { createBrowserPdfTextStore } from '../browser/pdfTextStore.ts';
+import { createPageQueue } from '../browser/pageQueue.ts';
 import { createBrowserInkPreferences } from '../browser/inkPreferences.ts';
 import { validateCanonicalDevicePeer, validateCanonicalInitializeRequest, editSchema } from '../../runtime/edits/contracts.ts';
 import { validateStructure } from '../../runtime/edits/schemaValidator.ts';
@@ -391,6 +392,7 @@ export function createDesktopBootstrapHostDriver(fetcher: typeof fetch = globalT
       let activeProof = proof;
       const resources: ScopeResources = {
         pdfTextStore: createBrowserPdfTextStore(proof.scope, operation => gate.run(undefined, operation)),
+        pageQueue: createPageQueue(proof.scope, action => gate.runSync(action)),
         repository,
         markdownDrafts: drafts,
         markdownImages: repository,

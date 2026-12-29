@@ -3,7 +3,7 @@ import type { InkPreferenceValues } from '../inkEditor';
 import type { InkObject } from '../../../runtime/edits/contracts';
 import type { EditScope } from '../../../runtime/edits/ports';
 import type { CanonicalAnnotationMode } from '../annotations/CanonicalAnnotationEditor';
-import { inkPreferenceKey, pickInkPreferences, validateInkPreferences, type InkPreferenceStorage } from './inkPreferencePersistence.ts';
+import { COLOR_HISTORY_LIMIT, inkColorsKey, inkPreferenceKey, pickInkPreferences, readColorUses, validateInkPreferences, type InkPreferenceStorage } from './inkPreferencePersistence.ts';
 
 type State = InkPreferenceValues & {
   quickColors: string[]; returnAfterErase: boolean; tool: InkTool; mode: CanonicalAnnotationMode; lastPen: InkTool; lastShape: InkTool; lastRange: InkTool; version: number; listOpen: boolean;
@@ -26,6 +26,8 @@ export class DocumentInkSettings {
         if (!preferences) throw new Error('invalid-ink-preferences');
         this.state = { ...this.state, ...preferences };
       }
+      this.uses = readColorUses(storage?.getItem(inkColorsKey(this.scope)));
+      this.state.quickColors = this.rankedColors().slice(0, 3);
     } catch { this.state = { ...this.state, persistenceError: '書き込み設定を読み込めませんでした。初期設定で表示しています。' }; }
   }
   // Reading first: a drag selects text rather than drawing. A notebook switches to the pen by itself.
@@ -40,8 +42,10 @@ export class DocumentInkSettings {
     lastPen: ['pen', 'highlighter', ...SHAPE_KINDS].includes(tool) ? tool : this.state.lastPen,
     lastShape: SHAPE_KINDS.includes(tool) ? tool : this.state.lastShape,
     lastRange: ['region', 'lasso'].includes(tool) ? tool : this.state.lastRange });
-  // Shortcuts belong to this session, not to preferences on disk.
-  private readonly uses = new Map<string, number>();
+  private uses = new Map<string, number>();
+  private rankedColors() {
+    return [...this.uses.keys()].sort((a, b) => this.uses.get(b)! - this.uses.get(a)!);
+  }
   toggleEraseReturn = () => this.update({ returnAfterErase: !this.state.returnAfterErase });
   erased = () => {
     if (this.state.returnAfterErase && this.state.tool === 'eraser') this.setTool(this.state.lastPen);
@@ -49,7 +53,12 @@ export class DocumentInkSettings {
   private usedColor(value: string) {
     const hex = value.toLowerCase();
     this.uses.set(hex, 1 + (this.uses.get(hex) ?? 0));
-    return [...this.uses.keys()].sort((a, b) => this.uses.get(b)! - this.uses.get(a)!).slice(0, 3);
+    const ranked = this.rankedColors();
+    if (ranked.length > COLOR_HISTORY_LIMIT) {
+      const last = ranked.length - 1;
+      this.uses.delete(ranked[last] === hex ? ranked[last - 1] : ranked[last]);
+    }
+    return ranked.slice(0, 3);
   }
   getVersion = () => this.state.version;
   private lastOpenedId: string | null = null;
@@ -73,6 +82,7 @@ export class DocumentInkSettings {
   setListOpen = (listOpen: boolean) => this.update({ listOpen });
   retryPersistence = () => {
     try {
+      if (this.uses.size) this.storage?.setItem(inkColorsKey(this.scope), JSON.stringify([...this.uses]));
       this.storage?.setItem(inkPreferenceKey(this.scope), JSON.stringify({ version: 1, preferences: pickInkPreferences(this.state) }));
       this.update({ persistenceError: null });
     } catch { this.update({ persistenceError: '書き込み設定をこの端末に保存できませんでした。現在の設定はこの画面に保持しています。' }); }

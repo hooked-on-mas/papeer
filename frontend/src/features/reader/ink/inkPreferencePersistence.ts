@@ -3,6 +3,16 @@ import type { InkPreferenceValues } from '../inkEditor';
 
 export interface InkPreferenceStorage { getItem(key: string): string | null; setItem(key: string, value: string): void }
 export const inkPreferenceKey = (scope: EditScope) => `papeer.document-ink-preferences.v1:${JSON.stringify([scope.accountId, scope.libraryId, scope.epoch])}`;
+export const inkColorsKey = (scope: EditScope) => `${inkPreferenceKey(scope)}:colors`;
+export const COLOR_HISTORY_LIMIT = 24;
+export function readColorUses(raw: string | null | undefined): Map<string, number> {
+  if (raw) try {
+    const entries = JSON.parse(raw);
+    if (Array.isArray(entries) && entries.length <= COLOR_HISTORY_LIMIT && entries.every(pair => Array.isArray(pair)
+      && pair.length === 2 && color(pair[0]) && Number.isSafeInteger(pair[1]) && pair[1] > 0)) return new Map(entries);
+  } catch { /* A broken shortcut list must not reset the pen settings. */ }
+  return new Map();
+}
 const color = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 const width = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1;
 

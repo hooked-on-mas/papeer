@@ -1,4 +1,5 @@
 import { InkDrawing } from "./InkDrawing";
+import { isReleasedPen } from './stack/usePageHandoff';
 export { InkDrawing } from "./InkDrawing";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { Trash2 } from "lucide-react";
@@ -293,7 +294,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
       clearTimeout(waiting.timer); pending.current = null;
       const g = waiting.gesture;
       g.pointerId = event.pointerId; active.current = g;
-      event.currentTarget.setPointerCapture(event.pointerId);
+      if (!isReleasedPen(event.nativeEvent)) event.currentTarget.setPointerCapture(event.pointerId);
       move(event); return;
     }
     // A new, separate stroke must include the just-committed shape even before
@@ -345,7 +346,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
       }
       if (mode === "draw") setHoverCursorValue(null);
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!isReleasedPen(event.nativeEvent)) event.currentTarget.setPointerCapture(event.pointerId);
     const stroke = mode === 'draw' ? beginInkDraft(crypto.randomUUID(), tool as DrawingKind, p, color, width) : undefined;
     const gesture: Gesture = { pointerId: event.pointerId, pointerType: event.pointerType, end: p, mode, start: p, path: [p], base, result: base,
       selected: moving ? [moving] : editor.selected, center, anchor, moved: false, commit: editor.change, stroke, target, hit, clickTarget,
@@ -494,7 +495,7 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
   const turning = selection ? rotationHandle(selection, height) : null;
   const rubber = path.length ? rectBetween(path[0], path[path.length - 1]) : null;
   return <div ref={root} className="absolute inset-px z-10" style={{ pointerEvents: "none" }}>
-    <svg ref={svg} aria-label={`${surfaceName}書き込みレイヤー`} tabIndex={interactive ? 0 : -1} className="w-full h-full outline-none"
+    <svg ref={svg} data-ink-surface="" aria-label={`${surfaceName}書き込みレイヤー`} tabIndex={interactive ? 0 : -1} className="w-full h-full outline-none"
       style={{ pointerEvents: interactive ? "auto" : "none", touchAction: interactive ? "none" : "auto",
         cursor: hoverCursorValue && SHAPE_KINDS.includes(tool) ? hoverCursorValue : tool === "pen" || tool === "highlighter" ? pointerType === "pen" ? "none" : "default" : tool === "eraser" ? eraserCursor : selecting ? "default" : "crosshair" }}
       viewBox={`0 0 1000 ${height}`} preserveAspectRatio="none"

@@ -21,6 +21,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   const origin = useRef(currentPageId);
   const latest = useRef({ currentPageId, asset }); latest.current = { currentPageId, asset };
   const [scanning, setScanning] = useState(false);
+  const [composing, setComposing] = useState(false);
   const waiting = useRef(0); // The direction asked for while the search was still running.
   const trigger = useRef<HTMLButtonElement>(null), field = useRef<HTMLInputElement>(null);
   // The field floats over the corner of the page, as a browser's own does: the toolbar has no room to spare for it.
@@ -40,7 +41,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   }, []);
   useEffect(() => {
     const controller = new AbortController(); setResult(null); setIndex(-1); setScanning(false);
-    if (!open || !query.trim()) { setStatus(''); return () => controller.abort(); }
+    if (!open || composing || !query.trim()) { setStatus(''); return () => controller.abort(); }
     setStatus('検索中…'); setScanning(true);
     const hide = () => { controller.abort(); setOpen(false); }; window.addEventListener('pagehide', hide);
     const timer = window.setTimeout(() => {
@@ -58,7 +59,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
       }, () => { if (!controller.signal.aborted) { setScanning(false); setStatus('本文を取得できませんでした'); } });
     }, 120);
     return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', hide); controller.abort(); };
-  }, [search, query, open]);
+  }, [search, query, open, composing]);
   // Results arrive in reading order starting at the page on which the search began.
   const step = (amount: number) => {
     if (!query.trim()) return;
@@ -86,6 +87,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   const panel = <div className={cn('flex items-center gap-0.5 rounded-lg text-xs', host
     ? 'absolute top-2 right-4 z-20 max-w-[calc(100%-2rem)] bg-popover p-1.5 text-popover-foreground shadow-float' : 'shrink-0 bg-muted p-0.5')}>
       <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-8 w-48 min-w-24 text-[0.8125rem] touch:h-10" value={query} autoFocus
+        onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onBlur={() => setComposing(false)}
         onChange={event => { clear(); waiting.current = 0; setQuery(event.target.value); }}
         onKeyDown={event => {
           if (isImeKey(event.nativeEvent)) return;

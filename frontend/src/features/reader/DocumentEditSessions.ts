@@ -1,6 +1,7 @@
 import type { ContentRepository, EditIntentRepository } from '../../runtime/edits/ports.ts';
 import { LibrarySession, type LibraryRepository } from '../library/LibrarySession.ts';
 import { DocumentEditSession } from './edit/DocumentEditSession.ts';
+import type { PageQueuePort } from './edit/pageQueue.ts';
 import { MarkdownEditSession, type MarkdownImagePort } from '../notes/markdown/MarkdownEditSession.ts';
 import type { MarkdownDraftPort } from '../notes/markdown/MarkdownDraftPort.ts';
 import { NoteAppendSession } from '../notes/append/NoteAppendSession.ts';
@@ -38,7 +39,10 @@ export class DocumentEditSessions {
   private opening?: Promise<void>;
   private hostGeneration = 0;
   private hostAuthorized = true;
-  constructor(repository: RegistryRepository, markdownDrafts?: MarkdownDraftPort, markdownImages?: MarkdownImagePort, appendDrafts?: NoteAppendDraftPort, queryPreferences?: LibraryQueryPreferencePort) {
+  private readonly pageQueue?: PageQueuePort;
+  constructor(repository: RegistryRepository, markdownDrafts?: MarkdownDraftPort, markdownImages?: MarkdownImagePort, appendDrafts?: NoteAppendDraftPort, queryPreferences?: LibraryQueryPreferencePort, pageQueue?: PageQueuePort) {
+    if (pageQueue && canonicalJson(pageQueue.scope) !== canonicalJson(repository.scope)) throw new Error('page-queue-scope');
+    this.pageQueue = pageQueue;
     if (markdownDrafts && canonicalJson(markdownDrafts.scope) !== canonicalJson(repository.scope)) throw new Error('markdown-draft-scope');
     if (markdownImages && canonicalJson(markdownImages.scope) !== canonicalJson(repository.scope)) throw new Error('markdown-image-scope');
     if (appendDrafts && canonicalJson(appendDrafts.scope) !== canonicalJson(repository.scope)) throw new Error('annotation-append-draft-scope');
@@ -97,7 +101,7 @@ export class DocumentEditSessions {
   get(documentId: string): DocumentEditSession {
     let session = this.sessions.get(documentId);
     if (!session) {
-      session = new DocumentEditSession(this.repository, documentId, undefined, this.isScopeWritable);
+      session = new DocumentEditSession(this.repository, documentId, undefined, this.isScopeWritable, this.pageQueue);
       this.sessions.set(documentId, session);
     }
     return session;
@@ -176,6 +180,8 @@ export class DocumentEditSessions {
         if (this.canAppendAnnotations) this.getAnnotationAppend().restore();
         const markdownTargets = new Set(this.markdownDrafts?.targets() ?? []);
         const pending = await this.repository.pendingIntents(); if (!current()) return;
+        const backups = this.pageQueue?.targets() ?? [];
+        const queued = new Set(backups);
         for (const { targetId, record } of pending) {
           if (!current()) return;
           const request = record.intent.request;
@@ -192,8 +198,15 @@ export class DocumentEditSessions {
           if (!('batch' in request) || (!['page', 'document'].includes(request.batch.kind)
             && !(request.batch.kind === 'resolution' && request.batch.snapshot.kind === 'document'))) { unhandled.push(targetId); continue; }
           const session = this.get(targetId);
+          queued.delete(targetId);
           if ((!session.getSnapshot().ready || session.canNavigate()) && !await session.refresh()) throw new Error('document-recovery-failed: ' + targetId);
           if (!current()) return;
+        }
+        // The first edit may have finished and cleared its intent just before shutdown.
+        for (const targetId of queued) {
+          if (!current()) return;
+          const session = this.get(targetId);
+          if (session.canNavigate() && !await session.refresh()) unhandled.push(targetId);
         }
         for (const targetId of markdownTargets) {
           if (!current()) return;
@@ -206,6 +219,13 @@ export class DocumentEditSessions {
         }
         if (!current()) return;
         this.update({ ready: true, active: true, error: '', unhandledTargets: Object.freeze(unhandled) });
+        // The publisher is available now. A recovered queue can finish even if the
+        // reader starts on the desk or opens a different paper first.
+        for (const targetId of backups) {
+          const session = this.sessions.get(targetId);
+          if (current() && session?.getSnapshot().phase === 'aborted' && session.getSnapshot().waiting)
+            void session.retry().catch(() => { /* The journal and the retry action stay available. */ });
+        }
       } catch (error) { if (current()) this.update({ ready: false, active: false, error: String(error) }); }
     }).finally(() => { this.opening = undefined; });
     return this.opening;

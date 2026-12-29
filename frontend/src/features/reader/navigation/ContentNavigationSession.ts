@@ -6,13 +6,16 @@ import { formatMarkdownCitationUri, parseMarkdownCitationUri, type CitationTarge
 import { resolveCitationLocation } from './citationLocation.ts';
 import { originalForTranslatedPage } from '../readerSurfaceModel.ts';
 import { resolveAnnotationLocation, type AnnotationLocationRequest } from './annotationLocation.ts';
+import type { ReadingMark } from './readingShelf.ts';
+
+type NavigationTarget = CitationTarget & { reading?: Pick<ReadingMark, 'place' | 'time'> };
 
 export type ContentCloseGuard = { prepareClose(): Promise<boolean>; canClose(): boolean };
 type ContentRegistration = { documentId: string; guard: ContentCloseGuard; kind: 'loading' | 'error' | 'controller' };
 export type ContentNavigationResult = { status: 'applied' | 'unchanged' | 'blocked'; reason?: string };
 export type ContentNavigationLocation = Readonly<{ documentId: string; catalogVersion: string | null; target?: CitationTarget; annotation?: AnnotationLocationRequest }>;
 export type ContentNavigationState = {
-  documentId: string | null; catalogVersion: string | null; citation: { id: string; target: CitationTarget; annotation?: AnnotationLocationRequest } | null;
+  documentId: string | null; catalogVersion: string | null; citation: { id: string; target: NavigationTarget; annotation?: AnnotationLocationRequest } | null;
   back: readonly ContentNavigationLocation[]; forward: readonly ContentNavigationLocation[]; busy: boolean; error: string;
 };
 const HISTORY_LIMIT = 100;
@@ -91,6 +94,13 @@ export class ContentNavigationSession {
   private blocked(reason: string): ContentNavigationResult { this.update({ error: reason }); return { status: 'blocked', reason }; }
   /** An explicit current catalog head also selects the controller's metadata version, even for the same document. */
   openDocument = (id: string, catalogVersion?: string) => this.navigate(id, null, false, catalogVersion, false);
+  /** A desk shortcut uses the same live page and revision checks as a citation. */
+  openReading = (mark: ReadingMark) => {
+    const target: NavigationTarget = { libraryId: this.scope.libraryId, documentId: mark.documentId,
+      pageId: mark.pageId, backgroundRevision: mark.revision, surface: mark.surface,
+      reading: { place: mark.place && { ...mark.place }, time: mark.time } };
+    return this.navigate(mark.documentId, freezeRequest(target), false);
+  };
   /** Read-only inspection of a logically deleted item from the recovery list. */
   openDeletedDocument = (id: string, catalogVersion?: string) => this.navigate(id, null, false, catalogVersion, true);
   openCitation = (value: CitationTarget): Promise<ContentNavigationResult> => {

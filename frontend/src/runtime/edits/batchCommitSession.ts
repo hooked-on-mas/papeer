@@ -7,7 +7,7 @@ export type BatchCommitState = { phase: 'idle' | 'saving' | 'aborted' | 'unknown
 type EditRequest = { batch: EditBatch; history?: HistoryRecord };
 type PublicationRequest = { publication: ContentPublication; history?: HistoryRecord };
 type CommitPort = Pick<EditRepository, 'commit'> & Partial<Pick<ContentRepository, 'publish'>>;
-export type CommitSessionRecovery = { journal: BatchIntentJournal; intent?: EditIntent };
+export type CommitSessionRecovery = { journal: BatchIntentJournal; intent?: EditIntent; hasSuccessor?: boolean };
 
 /** One history operation's durable lifecycle. A timeout never means a successful cancellation. */
 export class BatchCommitSession {
@@ -34,7 +34,8 @@ export class BatchCommitSession {
     this.journal = recovery?.journal;
     this.dispatched = recovery?.intent?.dispatched ?? initial !== 'new';
     this.inverse = recovery?.intent?.inverse ? structuredClone(recovery.intent.inverse) : undefined;
-    this.cancelRequested = !!recovery?.intent?.undoRequested && !this.dispatched;
+    // Later strokes may name the inverse version. Restore both writes in that case.
+    this.cancelRequested = !!recovery?.intent?.undoRequested && !this.dispatched && !recovery.hasSuccessor;
     // Recovered durable/unknown operations must never be treated as an unstarted, cancellable edit.
     this.originalDurable = initial === 'durable'; this.originalUncertain = initial === 'unknown';
     this.state = { ...this.state, phase: initial === 'new' ? 'idle' : initial,

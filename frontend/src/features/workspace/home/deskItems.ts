@@ -1,6 +1,17 @@
 import type { LibraryItem } from '../../../runtime/edits/contracts';
+import type { ReadingMark, ReadingShelf } from '../../reader/navigation/readingShelf';
 
 export type DeskItem = Pick<LibraryItem, 'id' | 'kind' | 'title' | 'read' | 'metadata' | 'tags'>;
+
+export function latestReading(items: readonly LibraryItem[], shelf?: Pick<ReadingShelf, 'elsewhere'>) {
+  let latest: { item: DeskItem; mark: ReadingMark } | undefined;
+  if (shelf) for (const item of items) {
+    if (item.kind !== 'pdf' && item.kind !== 'notebook') continue;
+    const mark = shelf.elsewhere(item.id);
+    if (mark && (!latest || mark.time > latest.mark.time)) latest = { item, mark };
+  }
+  return latest;
+}
 
 /**
  * What lies on the desk: the papers and notes opened last.

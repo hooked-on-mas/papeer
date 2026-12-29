@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FilePlus2, Loader2, NotebookPen } from 'lucide-react';
+import { ArrowRight, FilePlus2, Loader2, NotebookPen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ReadingMark } from '../../reader/navigation/readingShelf';
@@ -7,7 +7,7 @@ import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { RECEIVE_INTERRUPTED } from '../../library/firstReceive';
 import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../WorkspaceCommandContext';
-import { deskItems, deskRunningHead, type DeskItem } from './deskItems';
+import { deskItems, deskRunningHead, latestReading, type DeskItem } from './deskItems';
 import { readRecent } from './recentItems';
 
 function lastRead(time: number) {
@@ -83,6 +83,14 @@ export function DeskHome({ binding, navigation, receiving, documentOpen, showAct
   useSyncExternalStore(binding.shelf?.subscribe ?? (() => () => {}), binding.shelf?.getSnapshot ?? (() => 0));
   const [recentIds] = useState(() => readRecent(binding.recentItems));
   const recent = useMemo(() => deskItems(catalog.items, recentIds), [catalog.items, recentIds]);
+  const other = catalog.heads.length === 1 ? latestReading(catalog.items, binding.shelf) : undefined;
+  const [resumeError, setResumeError] = useState('');
+  const resume = async (mark: ReadingMark) => {
+    setResumeError('');
+    const result = await navigation.openReading(mark);
+    if (result.status === 'blocked') setResumeError('続きの位置を開けません。資料一覧から開いてください。');
+    else onOpened();
+  };
   const [refused, setRefused] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => { if (documentOpen) root.current?.focus({ preventScroll: true }); }, [documentOpen]);
@@ -114,6 +122,17 @@ export function DeskHome({ binding, navigation, receiving, documentOpen, showAct
         <p className="font-paper text-xl font-semibold">最初の論文を追加</p>
         <p className="text-[0.8125rem] leading-relaxed text-[oklch(0.45_0.012_170)]">PDFファイルをこの画面にドロップするか、「PDFを追加」から選びます。</p>
       </div>}
+      {other && <section aria-label="別の端末で読んでいた資料">
+        <button type="button" disabled={selected.busy} onClick={() => { void resume(other.mark); }}
+          className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-5 py-4 text-left shadow-sm hover:border-primary/50 disabled:opacity-60">
+          <span className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">{other.mark.device}で{lastRead(other.mark.time)}読んだ資料 ・ {other.mark.surface === 'translated' ? '訳文 ' : ''}{other.mark.number} / {other.mark.total} ページ</span>
+            <span className="line-clamp-2 font-paper text-lg leading-snug [overflow-wrap:anywhere]">{other.item.title}</span>
+          </span>
+          <span className="inline-flex items-center gap-2 text-sm font-medium text-primary">続きから読む<ArrowRight className="size-4" /></span>
+        </button>
+        {resumeError && <p role="alert" className="mt-2 text-xs text-destructive">{resumeError}</p>}
+      </section>}
       {recent.length > 0 && <Sheets shelf={binding.shelf} label="続きを読む" items={recent} disabled={selected.busy} onOpen={item => { void open(item); }} />}
     </div>
   </div>;

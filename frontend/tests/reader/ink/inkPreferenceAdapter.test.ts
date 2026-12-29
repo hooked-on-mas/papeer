@@ -5,6 +5,23 @@ import { inkPreferenceKey } from '../../../src/features/reader/ink/inkPreference
 import { DocumentInkSettings } from '../../../src/features/reader/ink/DocumentInkSettings.ts';
 const scope = { accountId: 'account', libraryId: 'library', epoch: 'epoch' };
 
+test('the three most used colors survive restart in this library without restoring the eraser or tool', () => {
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  const port = createBrowserInkPreferences(scope, storage);
+  const settings = new DocumentInkSettings(scope, port);
+  settings.toggleEraseReturn(); settings.setTool('eraser');
+  for (const color of ['#aa0000', '#0000FF', '#00aa00', '#123456', '#0000ff']) settings.change({ color });
+  const again = new DocumentInkSettings(scope, port);
+  assert.deepEqual(again.getSnapshot().quickColors, ['#0000ff', '#aa0000', '#00aa00']);
+  assert.equal(again.getSnapshot().tool, 'select');
+  assert.equal(again.getSnapshot().returnAfterErase, false);
+  again.change({ highColor: '#123456' });
+  assert.deepEqual(again.getSnapshot().quickColors, ['#0000ff', '#123456', '#aa0000']);
+  const other = { ...scope, libraryId: 'another' };
+  assert.deepEqual(new DocumentInkSettings(other, createBrowserInkPreferences(other, storage)).getSnapshot().quickColors, []);
+});
+
 test('browser preference adapter admits only its fixed full namespace and retains storage read/write failures', () => {
   const values = new Map<string, string>();
   const mutable = { ...scope };
