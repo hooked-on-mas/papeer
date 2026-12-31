@@ -3,6 +3,7 @@ import type { PDFDocumentProxy, PDFPageProxy, TextContent } from 'pdfjs-dist/typ
 import { PdfDocument, PdfPage } from './PdfDocument';
 import { assertCanonicalPdfDocument, assertCanonicalPdfPage, type CanonicalPdfAsset } from './canonicalPdfResource';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
+import { orderTranslatedFormulas } from './translatedFormulaOrder';
 import { useCanonicalPdfTextBinding } from './useCanonicalPdfTextBinding';
 import { createPdfTextLayoutState, fitCanonicalPdfTextLayer } from './pdfTextLayout';
 import { cappedPixelRatio, snapshotSize } from '../canvasBudget';
@@ -29,6 +30,7 @@ export type PdfDocumentObservation = Readonly<{ resourceKey: string; instance: o
 export type PdfSurfaceProps = {
   asset: CanonicalPdfAsset | null;
   assetError: string;
+  translated?: boolean;
   /** What to say while there is no asset, when its file is still to arrive. */
   waiting?: string;
   retryAsset(): void;
@@ -58,7 +60,7 @@ const NO_PAGES: readonly Page[] = [];
 const releaseCanvas = (canvas: HTMLCanvasElement | null) => { if (canvas) { canvas.width = 0; canvas.height = 0; } };
 
 /** Canonical raster/text/input presentation. ReaderSession owns all positions and commands. */
-export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneRef, scopeRef, pointer, onMetrics,
+export function PdfSurface({ asset, assetError, translated, waiting, retryAsset, zoom, paneRef, scopeRef, pointer, onMetrics,
   onPdfTextSurface, onDocumentObserved, renderOverlay, inputBundle, textSelection, textSelectionOverlay, onReferenceMeasurement, links, stack, renderStacked, neighbours = NO_PAGES }: PdfSurfaceProps) {
   const documentObserver = useRef(onDocumentObserved); documentObserver.current = onDocumentObserved;
   const documentIdentities = useRef(new WeakMap<PDFDocumentProxy, object>());
@@ -248,11 +250,17 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
       },
       textRendered() {
         if (!current()) return;
-        recordPdfTextLayerRendered(pageFacts.current, pageRef.current);
+        const layer = translated && pageRef.current?.querySelector<HTMLElement>('.textLayer');
+        const facts = pageFacts.current;
+        if (layer && facts.text && !facts.notified) {
+          const ordered = orderTranslatedFormulas(layer, facts.text);
+          if (ordered !== facts.text) { facts.text = ordered; onTextContent(ordered); }
+        }
+        recordPdfTextLayerRendered(facts, pageRef.current);
         tryCompleteText();
       },
     };
-  }, [drawing, source, resource, asset, drawnWidth, onRenderError, onDocumentLoad, onPageLoad, onTextContent, onCanvasRendered, onTextLayerRendered]);
+  }, [drawing, source, resource, asset, translated, drawnWidth, onRenderError, onDocumentLoad, onPageLoad, onTextContent, onCanvasRendered, onTextLayerRendered]);
   const error = !!assetError || failed === drawing || failed === source || failed === resource;
   const pageKey = asset ? JSON.stringify([resourceKey, asset.binding, drawnWidth, pixelRatio]) : '';
   const picture = linkDocument?.resource === resource && inspectedDocument === resource ? linkDocument.value : null;
