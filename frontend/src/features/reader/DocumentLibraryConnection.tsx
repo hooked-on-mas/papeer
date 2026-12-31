@@ -718,8 +718,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     writes: pointerType => {
       const { mode, tool, fingerDraw } = settings.getSnapshot();
       if (mode !== 'ink') return true;
+      if (tool === 'capture') return true;
       if (tool === 'select' || pointerType === 'touch' && !fingerDraw) return false;
-      return tool === 'capture' || ink.editor.visible && !ink.editor.locked && (['pen', 'highlighter', 'eraser', 'region', 'lasso', 'text'].includes(tool) || SHAPE_KINDS.includes(tool));
+      return ink.editor.visible && !ink.editor.locked && (['pen', 'highlighter', 'eraser', 'region', 'lasso', 'text'].includes(tool) || SHAPE_KINDS.includes(tool));
     },
     follow: (id, place, pointer) => {
       const root = rootRef.current, current = reader.getSnapshot();

@@ -20,7 +20,7 @@ import { SHAPE_KINDS, type InkTool } from '../ink/inkGeometry';
 import { CanonicalNotebookControls } from '../notebooks/CanonicalNotebookControls';
 import { NoteAppendDialog } from '../notes/append/NoteAppendDialog';
 import { CanonicalPdfSearch } from './pdf/CanonicalPdfSearch';
-import { DocumentOutputControls } from './output/DocumentOutputControls';
+import { CaptureDestinationSelect, DocumentOutputControls } from './output/DocumentOutputControls';
 import { TranslationPdfImportControls } from './translation/TranslationPdfImportControls';
 import { DocumentConflictPanel } from './edit/DocumentConflictPanel';
 
@@ -60,15 +60,15 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
   const busy = lifecycleBusy || view.editor.locked || !view.editor.visible;
   const selected = view.editor.selected.length > 0;
   const run = (command: () => void) => { view.editor.beforeCommand.current?.(); command(); };
-  // Reading is the select tool: dragging selects text. Any other tool (or placing a sticky note) is writing,
-  // so the writing tools are on screen exactly while one of them is in use.
+  // Selecting text and clipping an image are both reading actions.
+  const capturing = view.editor.tool === 'capture';
   // Editing a note tapped while reading borrows the annotation mode too, but must not open the bar (that would push the page down).
   const lastWritingTool = useRef<InkTool>(view.editor.lastPen);
-  if (view.editor.tool !== 'select' && view.editor.tool !== 'capture') lastWritingTool.current = view.editor.tool;
+  if (view.editor.tool !== 'select' && !capturing) lastWritingTool.current = view.editor.tool;
   // Sticky notes and note selection borrow the select tool; finishing them goes back to the pen in use, not to reading.
   // Only modes started from this toolbar return; a tap on a note while reading stays reading.
   const returnToPen = useRef(false), entering = useRef(false);
-  const writingBarOpen = view.editor.tool !== 'select' || view.annotation.mode !== 'ink' && returnToPen.current;
+  const writingBarOpen = !capturing && (view.editor.tool !== 'select' || view.annotation.mode !== 'ink' && returnToPen.current);
   const beginAnnotationMode = (mode: 'sticky-place' | 'annotation-select' | 'ink') => {
     returnToPen.current = mode !== 'ink' || returnToPen.current;
     entering.current = view.annotation.setMode(mode) && mode !== 'ink';
@@ -284,6 +284,14 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
           </div>
         </div>
 
+        {view.noteAppend && (
+          <button type="button" disabled={!view.noteAppend.canBegin || view.output.busy} aria-pressed={capturing}
+            aria-label="範囲を画像にする" title={capturing ? '切り抜きをやめる' : '範囲を画像にする'}
+            className={cn(TOOL, capturing && TOOL_ON)}
+            onClick={view.noteAppend.startCapture}>
+            <Scan /><span className="hidden @min-[64rem]/ink:inline">切り抜き</span>
+          </button>
+        )}
         {writingBarOpen && <div className="flex shrink-0 items-center text-xs">
           <WritingHistoryButtons canUndo={!view.loading && view.state.canUndo && !view.state.inputActive}
             canRedo={!view.loading && view.state.canRedo && !view.state.inputActive}
@@ -344,6 +352,26 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
         </DropdownMenu>
       </div>
 
+      {capturing && view.noteAppend && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/60 px-3 py-1 text-xs">
+          <span className="text-muted-foreground">範囲をドラッグして選びます</span>
+          <div className="shrink-0"><CaptureDestinationSelect output={view.output} /></div>
+          {view.output.destination === 'note' ? (
+            <label className="inline-flex min-h-8 items-center gap-1.5 touch:min-h-10" title="付箋・本文ハイライトは含まれません。">
+              <input type="checkbox" className="size-4" checked={view.noteAppend.includeInk}
+                disabled={!view.noteAppend.canBegin} onChange={event => view.noteAppend?.changeIncludeInk(event.target.checked)} />手書き・図形を含める
+            </label>
+          ) : (
+            <label className="inline-flex min-h-8 items-center gap-1.5 touch:min-h-10">
+              <input type="checkbox" className="size-4" checked={view.output.includeAnnotations}
+                disabled={!view.noteAppend.canBegin} onChange={event => view.output.setIncludeAnnotations(event.target.checked)} />注釈を含める
+            </label>
+          )}
+          <Button type="button" variant="ghost" size="xs" disabled={!view.noteAppend.canBegin}
+            className="ml-auto" onClick={view.noteAppend.startCapture}>切り抜きをやめる</Button>
+        </div>
+      )}
+
       {/* 2段目: 書き込み。どの幅でも1段。先に道具、残りに色・太さなど */}
       {writingBarOpen && (
         <div className="flex w-full items-center border-t bg-[color-mix(in_oklch,var(--mark)_7%,var(--background))] px-2 py-1 text-xs">
@@ -367,17 +395,9 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
               onClick={() => beginAnnotationMode(view.annotation.mode === 'sticky-place' ? 'ink' : 'sticky-place')}>
               <StickyNote /><span className="hidden @min-[92rem]/ink:inline">付箋</span>
             </button>
-            {view.noteAppend && (
-              <button type="button" disabled={!view.noteAppend.canBegin} aria-pressed={view.editor.tool === 'capture'}
-                aria-label="範囲を画像にする" title="範囲を画像にする"
-                className={cn(TOOL, view.editor.tool === 'capture' && TOOL_ON)}
-                onClick={view.noteAppend.startCapture}>
-                <Scan /><span className="hidden @min-[92rem]/ink:inline">切り抜き</span>
-              </button>
-            )}
           </div>
           <span className={DIVIDER} />
-          <div className={cn('flex min-h-9 max-w-[65%] shrink-0 grow items-center gap-0.5 touch:min-h-10', (showSelectionRow || view.editor.tool === 'capture') && 'tool-strip')}>
+          <div className={cn('flex min-h-9 max-w-[65%] shrink-0 grow items-center gap-0.5 touch:min-h-10', showSelectionRow && 'tool-strip')}>
             {writingHint && <span className="min-w-0 truncate px-1 text-muted-foreground">{writingHint}</span>}
             {showSelectionRow && (
               <div className="inline-flex shrink-0 items-center gap-0.5" role="group" aria-label="選択中の書き込み操作">
@@ -461,15 +481,6 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
                 <PopoverContent aria-label="消しゴムの設定">{eraserSettings(ROW)}</PopoverContent>
               </Popover>
             </>}
-            {view.noteAppend && view.editor.tool === 'capture' && (
-              <div className="inline-flex shrink-0 items-center gap-3 whitespace-nowrap">
-                <span className="text-muted-foreground">範囲をドラッグして選びます</span>
-                <label className="inline-flex min-h-8 items-center gap-1.5 touch:min-h-10" title="付箋・本文ハイライトは含まれません。">
-                  <input type="checkbox" className="size-4" aria-label="手書き・図形を含める" checked={view.noteAppend.includeInk}
-                    disabled={!view.noteAppend.canBegin} onChange={event => view.noteAppend?.changeIncludeInk(event.target.checked)} />手書き・図形を含める
-                </label>
-              </div>
-            )}
           </div>
         </div>
       )}

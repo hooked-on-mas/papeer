@@ -278,7 +278,8 @@ export function InkOverlay({ editor, aspectRatio: ratio, inkColor = asPicked, on
     const held = transferredPen(event.nativeEvent);
     const { tool, color, width, preferences: style } = held ?? editor;
     if (held ? !editor.visible || editor.locked : !interactive) return;
-    if (active.current || event.pointerType === "touch" && (!gestureReadRef || !preferences.fingerDraw) || (event.button !== 0 && event.button !== 5)) return;
+    if (active.current || (event.button !== 0 && event.button !== 5)) return;
+    if (event.pointerType === "touch" && (!gestureReadRef || (tool !== "capture" && !preferences.fingerDraw))) return;
     if (event.pointerType === 'touch' && isSamePaneReadingPinchContinuation(editor.scopeRef.current, event.pointerId)) return;
     event.preventDefault(); event.stopPropagation();
     // The layer spans the whole PDF page; focusing it must not scroll the page

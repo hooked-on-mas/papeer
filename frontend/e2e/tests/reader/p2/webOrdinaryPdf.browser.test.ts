@@ -40,6 +40,17 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
   await page.locator('[data-rendered="true"] .react-pdf__Page[data-page-number="2"] canvas').waitFor();
   assert.equal(await page.locator('.react-pdf__Page').count(), 1);
   await page.locator('[data-page-picture]').waitFor({ state: 'detached' });
+  // Clipping a PDF never opens the writing tools, even while choosing the destination.
+  const clip = page.getByRole('button', { name: '範囲を画像にする', exact: true });
+  const writing = page.getByRole('button', { name: '書き込みツール', exact: true });
+  await clip.click();
+  assert.equal(await writing.getAttribute('aria-pressed'), 'false');
+  await page.getByLabel('切り抜き先', { exact: true }).selectOption('note');
+  await gesture(page, [[.25, .25], [.45, .4]], 'PDF書き込みレイヤー');
+  await page.getByText('選択範囲の画像と出典を追加します。', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '追加を取り消す', exact: true }).click();
+  assert.equal(await clip.getAttribute('aria-pressed'), 'false');
+  assert.equal(await writing.getAttribute('aria-pressed'), 'false');
   // Reading is first; the writing tools open with the pen, and 図形 picks the arrow.
   await page.getByRole('button', { name: '書き込みツール', exact: true }).click();
   await page.getByRole('button', { name: '図形', exact: true }).click();

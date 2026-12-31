@@ -3,6 +3,15 @@ import { Button } from '../../../components/ui/button';
 import { NativeSelect } from '../../../components/ui/native-select';
 import type { DocumentOutputController } from './useDocumentOutput';
 
+export function CaptureDestinationSelect({ output }: { output: DocumentOutputController }) {
+  return (
+    <NativeSelect aria-label="切り抜き先" className="h-8 text-xs" value={output.destination} disabled={output.busy}
+      onChange={e => output.setDestination(e.target.value as 'note' | 'download' | 'clipboard')}>
+      <option value="note">ノートへ追記</option><option value="download">画像を保存</option><option value="clipboard">画像をコピー</option>
+    </NativeSelect>
+  );
+}
+
 export function DocumentOutputControls({ output, blocked, startCapture, captureAvailable }: {
   output: DocumentOutputController; blocked: boolean; startCapture(): void; captureAvailable: boolean;
 }) {
@@ -31,10 +40,7 @@ export function DocumentOutputControls({ output, blocked, startCapture, captureA
       <div className="font-semibold">範囲を切り抜く</div>
       <div className="grid grid-cols-[6rem_1fr] items-center gap-2 text-xs">
         <span className="text-muted-foreground">切り抜き先</span>
-        <NativeSelect aria-label="切り抜き先" className="h-8 text-xs" value={output.destination} disabled={output.busy}
-          onChange={e => output.setDestination(e.target.value as 'note' | 'download' | 'clipboard')}>
-          <option value="note">ノートへ追記</option><option value="download">画像を保存</option><option value="clipboard">画像をコピー</option>
-        </NativeSelect>
+        <CaptureDestinationSelect output={output} />
       </div>
       <Button type="button" variant="outline" size="sm" disabled={blocked || output.busy || !captureAvailable} onClick={startCapture}>
         <Scan className="size-3.5" />範囲を切り抜く
