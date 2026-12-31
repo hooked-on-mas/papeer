@@ -56,6 +56,8 @@ export function DocumentLibraryConnection({ binding, render }: { binding: Docume
 }
 
 const noSubscription = () => () => {};
+/** Below this width (a phone, or a column between two panels) a translated document does not open in 左右 by itself. */
+const BOTH_MIN_WIDTH = 600;
 function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBinding; render(view: DocumentLibraryView): ReactNode }) {
   const nativeGestureActive = useRef(false);
   const inputBundle = useMemo<CanonicalManagedInputBundle>(() => Object.freeze({ kind: 'canonical-managed' }), []);
@@ -73,6 +75,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const settings = binding.inkSettings;
   const reposition = useRef<() => boolean>(() => false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const reader = useMemo(() => new ReaderSession({ scope: binding.repository.scope, documentId: binding.documentId,
     progress: (location, number, total) => {
       if (!location.backgroundRevision || location.surface === 'translated' && !location.surfacePageId) return;
@@ -82,7 +85,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         place: location.place, ...(location.toEnd && !location.place ? { toEnd: true } : {}), time: Date.now(), device: ipad ? 'iPad' : navigator.maxTouchPoints && /Mobile/.test(navigator.userAgent) ? 'Web' : 'PC' });
     },
     persistence: binding.readerState, canNavigate: () => session.canMoveView() && notebookImportGuard.current(), canRebind: () => session.canNavigate() && notebookImportGuard.current(),
-    canReposition: () => notebookImportGuard.current() && (session.canMoveView() || reposition.current()) }), [binding, session]);
+    canReposition: () => notebookImportGuard.current() && (session.canMoveView() || reposition.current()),
+    roomForBoth: placement => (rootRef.current?.clientWidth || window.innerWidth) / (placement === 'right' ? 2 : 1) >= BOTH_MIN_WIDTH }), [binding, session]);
   const shelfVersion = useSyncExternalStore(binding.shelf?.subscribe ?? noSubscription, binding.shelf?.getSnapshot ?? (() => 0));
   const [ignored, setIgnored] = useState(0);
   const elsewhere = binding.shelf?.elsewhere(binding.documentId);
@@ -113,7 +117,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (ready) annotationReady.current.set(key, generation);
     else if (annotationReady.current.get(key) === generation) annotationReady.current.delete(key);
   }, []);
-  const rootRef = useRef<HTMLDivElement>(null), originalPaneRef = useRef<HTMLDivElement>(null), translatedPaneRef = useRef<HTMLDivElement>(null), referencePaneRef = useRef<HTMLDivElement>(null);
+  const originalPaneRef = useRef<HTMLDivElement>(null), translatedPaneRef = useRef<HTMLDivElement>(null), referencePaneRef = useRef<HTMLDivElement>(null);
   const referenceScopeRef = useRef<HTMLDivElement>(null);
   const referenceLease = useMemo(() => ({ targetGeneration: reading.reference.targetGeneration, placement: reading.placement }), [reading.reference.targetGeneration, reading.placement]);
   const paneRef = reading.activeSurface === 'translated' ? translatedPaneRef : originalPaneRef;

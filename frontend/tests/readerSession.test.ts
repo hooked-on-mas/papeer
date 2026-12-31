@@ -546,3 +546,37 @@ test('resuming at the bottom of the current page differs from its top and yields
   assert.equal(reader.getSnapshot().landing.toEnd, false);
   assert.deepEqual(reader.getSnapshot().landing.place, { x: .5, y: .8 });
 });
+
+test('until the reader picks a display, a translated document opens in 左右 where there is room, and a pick is kept', () => {
+  const doc = translatedDocument(), untranslated = { ...translatedDocument(), translation: undefined } as DocumentSnapshot;
+  const opened = (h: ReturnType<typeof harness>, wide: boolean, document = doc) => {
+    const reader = new ReaderSession({ scope, documentId, persistence: h.port, canNavigate: () => true, roomForBoth: () => wide });
+    reader.reconcileDocument(document); return reader;
+  };
+  const h = harness(), first = opened(h, true);
+  assert.equal(first.getSnapshot().display, 'split'); assert.equal(first.getSnapshot().activeSurface, 'original');
+  first.jump(c); first.flush(); assert.equal(h.saved().displayChosen, false);
+  // Not picked: a narrow screen shows one side, at the same page, and a wide one both again.
+  const narrow = opened(h, false); assert.equal(narrow.getSnapshot().display, 'original'); assert.equal(narrow.getSnapshot().pageId, c);
+  const again = opened(h, true); assert.equal(again.getSnapshot().display, 'split');
+  again.setDisplay('original'); again.flush(); assert.equal(h.saved().displayChosen, true);
+  assert.equal(opened(h, true).getSnapshot().display, 'original', 'a picked display is how the document opens');
+
+  assert.equal(opened(harness(), true, untranslated).getSnapshot().display, 'original');
+  // A translation that arrives while reading does not change what is shown; picking 原文 then counts, though it is shown already.
+  const late = harness(), reading = opened(late, true, untranslated); reading.reconcileDocument(doc);
+  assert.equal(reading.getSnapshot().display, 'original'); assert.equal(reading.setDisplay('original').status, 'unchanged'); reading.flush();
+  assert.equal(opened(late, true).getSnapshot().display, 'original');
+});
+
+test('records from before the choice was kept open in 左右, except that 左右 itself was picked', () => {
+  const old = (display: 'original' | 'translated' | 'split'): SavedReaderState => ({ version: 1, pageId: a, zoom: { kind: 'fit-page' }, placement: 'center',
+    positions: {}, back: [], forward: [], activeSurface: display === 'translated' ? 'translated' : 'original', display });
+  const opened = (record: SavedReaderState, wide: boolean) => {
+    const reader = new ReaderSession({ scope, documentId, persistence: harness(record).port, canNavigate: () => true, roomForBoth: () => wide });
+    reader.reconcileDocument(translatedDocument()); return reader.getSnapshot();
+  };
+  assert.equal(opened(old('original'), true).display, 'split');
+  assert.equal(opened(old('translated'), true).display, 'split'); assert.equal(opened(old('translated'), true).activeSurface, 'translated');
+  assert.equal(opened(old('translated'), false).display, 'translated'); assert.equal(opened(old('split'), false).display, 'split');
+});
