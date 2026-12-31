@@ -197,7 +197,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`an expired login kee
   assert.equal((await call(fixture => fixture.snapshot())).active?.pending.length, 0);
   assert.equal((await call((fixture, id) => fixture.body(id), note))?.content, 'Written after a refused login');
 
-  // The next launch leaves the edits it has stored, and reads the one that came since.
+  // The next launch reads none of the edits it has stored.
   await call(fixture => fixture.sync());
   const edits = () => bodies.filter(kind => kind === 'edit-record').length; assert.ok(edits() > 0);
   await page.reload({ waitUntil: 'domcontentloaded' }); bodies = []; await settled(true);

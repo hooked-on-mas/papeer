@@ -3,11 +3,13 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import type { Page } from '../../../runtime/edits/contracts';
 import { cappedPixelRatio, MAX_SNAPSHOT_PIXELS } from '../canvasBudget';
 import { hasPdfPointerContact } from '../input/usePdfPointerInput';
-import { PagePictures, type PictureSpec } from './pagePictures';
+import { PagePictures, untilAtRest, type PictureSpec } from './pagePictures';
 import { drawPdfPicture, releasePicture } from './pdfPicture';
 
 /** After the page being read is drawn, its text layer and the reader's next press come first. */
 const PREPARE_AFTER_MS = 80;
+/** Drawing ahead goes on this long after the last touch or stroke, so that it is not in the way of the next one. */
+const REST_MS = 600;
 
 function copyCanvas(from: HTMLCanvasElement | null | undefined, { width, widthPt, heightPt, pixelRatio }: PictureSpec) {
   if (!from?.width || !from.height) return null;
@@ -29,7 +31,7 @@ export function usePagePictures({ document: pdf, resource, page, neighbours, rea
   pageRef: RefObject<HTMLElement | null>; paneRef: RefObject<HTMLElement | null>;
   widthOf(ratio: number): number; deviceRatio: number;
 }): PagePictures<HTMLCanvasElement> {
-  const [pictures] = useState(() => new PagePictures<HTMLCanvasElement>({ release: releasePicture, busy: () => hasPdfPointerContact(paneRef.current) }));
+  const [pictures] = useState(() => new PagePictures<HTMLCanvasElement>({ release: releasePicture }));
   const spec = ({ pdfPage, widthPt, heightPt }: Pick<PictureSpec, 'pdfPage' | 'widthPt' | 'heightPt'>): PictureSpec => {
     const width = widthOf(heightPt / widthPt);
     return { pdfPage, widthPt, heightPt, width, pixelRatio: cappedPixelRatio(deviceRatio, width, width * heightPt / widthPt, MAX_SNAPSHOT_PIXELS) };
@@ -40,8 +42,10 @@ export function usePagePictures({ document: pdf, resource, page, neighbours, rea
   useEffect(() => {
     const [current, ...others] = JSON.parse(specs) as PictureSpec[];
     if (!pdf || !ready || !current) { pictures.pause(); return; }
-    pictures.keep(current, () => copyCanvas(pageRef.current?.querySelector('canvas'), current));
-    pictures.prepare(current.pdfPage, others, value => drawPdfPicture(pdf, value, () => hasPdfPointerContact(paneRef.current)), PREPARE_AFTER_MS);
+    // The touch that turned to this page does not count: only what is seen from here on.
+    const busy = untilAtRest(() => hasPdfPointerContact(paneRef.current), REST_MS);
+    if (others.length) pictures.keep(current, () => copyCanvas(pageRef.current?.querySelector('canvas'), current));
+    pictures.prepare(current.pdfPage, others, value => drawPdfPicture(pdf, value, busy), PREPARE_AFTER_MS, busy);
   }, [pictures, pdf, ready, specs, pageRef, paneRef]);
   const none = !pdf;
   useLayoutEffect(() => () => pictures.clear(), [pictures, resource, none]);

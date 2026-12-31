@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PagePictures, type PictureSpec } from '../../../src/features/reader/pdf/pagePictures.ts';
+import { PagePictures, untilAtRest, type PictureSpec } from '../../../src/features/reader/pdf/pagePictures.ts';
 
 const spec = (pdfPage: number, width = 600): PictureSpec => ({ pdfPage, widthPt: 600, heightPt: 800, width, pixelRatio: 2 });
 const wait = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
@@ -8,7 +8,7 @@ const wait = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
 function setup() {
   const released: string[] = [], asked: string[] = [], jobs = new Map<string, (canvas: string | null) => void>(), cancelled: string[] = [];
   const state = { busy: false };
-  const pictures = new PagePictures<string>({ release: canvas => { released.push(canvas); }, busy: () => state.busy });
+  const pictures = new PagePictures<string>({ release: canvas => { released.push(canvas); } });
   const draw = (value: PictureSpec) => {
     const name = `${value.pdfPage}@${value.width}`; asked.push(name);
     return { result: new Promise<string | null>(resolve => jobs.set(name, resolve)), cancel: () => { cancelled.push(name); } };
@@ -51,8 +51,15 @@ test('another zoom keeps the old picture until the new one is drawn', async () =
 
 test('nothing is drawn while a pen is down, and a page that cannot be drawn is not asked for again', async () => {
   const { pictures, draw, asked, jobs, state } = setup();
-  state.busy = true; pictures.prepare(1, [spec(2), spec(3)], draw, 0); await wait(); assert.deepEqual(asked, []);
+  state.busy = true; pictures.prepare(1, [spec(2), spec(3)], draw, 0, () => state.busy); await wait(); assert.deepEqual(asked, []);
   state.busy = false; await wait(); assert.deepEqual(asked, ['2@600']);
   jobs.get('2@600')!(null); await wait(); assert.deepEqual(asked, ['2@600', '3@600']);
   jobs.get('3@600')!('three'); await wait(); assert.deepEqual(asked, ['2@600', '3@600']);
+});
+
+test('drawing ahead waits through the gaps between strokes, not after a page was turned without one', () => {
+  let time = 0, down = false; const busy = untilAtRest(() => down, 600, () => time);
+  assert.equal(busy(), false);
+  for (let stroke = 0; stroke < 5; stroke++) { down = true; assert.equal(busy(), true); time += 150; busy(); down = false; time += 90; assert.equal(busy(), true); }
+  time += 500; assert.equal(busy(), true); time += 100; assert.equal(busy(), false);
 });
