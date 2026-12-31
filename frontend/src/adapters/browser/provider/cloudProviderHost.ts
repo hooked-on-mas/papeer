@@ -14,6 +14,7 @@ import { forgetLastLibrary, readLastLibrary, writeLastLibrary } from './lastProv
 import { ProviderActivation } from './providerActivation.ts';
 import { ProviderOwnerPreparation } from './providerOwnerPreparation.ts';
 import { createProviderReplication } from './providerReplication.ts';
+import { createReceivedDriveFiles, readStoredIds } from './receivedDriveFiles.ts';
 import { assembleBrowserBootstrapHostDriver, type BrowserBootstrapHostDriver } from '../bootstrapHostDriver.ts';
 import { BrowserMarkdownDraftPort } from '../canonicalMarkdownDrafts.ts';
 import { BrowserAnnotationAppendDraftPort } from '../annotationAppendDrafts.ts';
@@ -457,8 +458,11 @@ export function createCloudProviderHost(inspection?: ResourceInspectionPort) {
         if (!plan) throw new Error('provider-installation-missing');
         let group = new AbortController();
         const io = { signal: () => group.signal, cancel: () => group.abort(), renew: () => { if (group.signal.aborted) group = new AbortController(); } };
+        const { accountId, libraryId, epoch } = proof.scope;
+        const received = createReceivedDriveFiles([accountId, libraryId, epoch, plan.folderId, cache.authority.admittedPeerId(proof)],
+          () => readStoredIds(cache.authority, cache.authority.captureProviderReplication(ownerLease, proof, io.signal()), proof.scope));
         const replication = createProviderReplication(cache.authority, ownerLease, proof,
-          createBoundDriveEditTransfer(google.boundStorage(io.signal), proof.scope, plan.folderId), io, inspection);
+          createBoundDriveEditTransfer(google.boundStorage(io.signal), proof.scope, plan.folderId, received), io, inspection);
         replications.add(replication);
         return replication;
       } finally { issuer.releaseProviderOperation(operation); }

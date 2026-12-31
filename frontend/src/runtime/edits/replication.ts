@@ -45,6 +45,7 @@ export class EditReplication {
   private readonly transfer: EditTransferPort;
   private readonly peerId: string;
   private readonly files?: FileReceiver;
+  private looked = false;
   private flight?: Promise<void>;
   private state: ReplicationState = { running: false, suspended: false, error: '' };
   private listeners = new Set<() => void>();
@@ -94,7 +95,8 @@ export class EditReplication {
             if (this.state.suspended) return;
             await this.repository.expectResources(named.slice(index, index + EXPECTED_AT_ONCE));
           }
-          if (named.length) await this.files.look();
+          // The first pass looks even if it names none: files noted at an earlier launch may be missing still.
+          if (named.length || !this.looked) { await this.files.look(); this.looked = true; }
         } else for (const metadata of named) {
           if (this.state.suspended) return;
           const stored = await this.repository.resourceMetadata(metadata.id);

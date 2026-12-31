@@ -29,6 +29,11 @@ export function deskItems(items: readonly LibraryItem[], recentIds: readonly str
   return recent;
 }
 
+/** A paper's reading state. Only 既読 is stored; a paper opened before and not marked read is being read. Notes have none. */
+export function readingState(item: Pick<DeskItem, 'kind' | 'read'>, started: boolean): '未読' | '読みかけ' | '既読' | '' {
+  return item.kind !== 'pdf' ? '' : item.read ? '既読' : started ? '読みかけ' : '未読';
+}
+
 /** The running head of a paper: where and when it appeared. */
 export function deskRunningHead(item: Pick<DeskItem, 'kind' | 'metadata'>): string {
   if (item.kind === 'markdown') return 'ノート';

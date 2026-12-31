@@ -183,6 +183,10 @@ test('records are stored before the files they name, and an edit of such a paper
   events.length = 0; onDrive = false; await assert.rejects(new EditReplication(maker, transfer, 'peer').flush(), /resource-bytes-missing/);
   assert.deepEqual(events, []);
   onDrive = true; await new EditReplication(maker, transfer, 'peer').flush(); assert.deepEqual(events, ['upload']);
+
+  // Files noted at an earlier launch are asked for again, though the first pass names none. Later passes need not look.
+  const steps: string[] = [], next = new EditReplication(target, transfer, 'peer', { look: async () => { steps.push('look'); }, open: () => { steps.push('open'); } });
+  await next.flush(); await next.flush(); assert.deepEqual(steps, ['look', 'open', 'open']);
 });
 
 test('many receipts are noted together, once each, and one of an unknown edit is passed over', async () => {

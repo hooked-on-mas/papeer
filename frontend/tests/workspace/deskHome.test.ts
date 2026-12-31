@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LibraryItem } from '../../src/runtime/edits/contracts.ts';
-import { deskItems, deskRunningHead, latestReading } from '../../src/features/workspace/home/deskItems.ts';
+import { deskItems, deskRunningHead, latestReading, readingState } from '../../src/features/workspace/home/deskItems.ts';
 import { BrowserRecentItems } from '../../src/adapters/browser/recentItems.ts';
 import { readRecent, rememberRecent, withRecent } from '../../src/features/workspace/home/recentItems.ts';
 
@@ -26,6 +26,11 @@ test('the desk shows what was opened last and nothing else, up to a few', () => 
 test('an attached note opened last brings its paper to the desk once', () => {
   const items = [item('paper'), item('memo', { kind: 'markdown', ownerId: 'paper' })];
   assert.deepEqual(ids(deskItems(items, ['memo', 'paper'])), ['paper']);
+});
+
+test('a paper opened before is being read until it is marked read; notes have no reading state', () => {
+  assert.deepEqual([readingState(item('a'), false), readingState(item('a'), true), readingState(item('a', { read: true }), true), readingState(item('n', { kind: 'notebook' }), true)],
+    ['未読', '読みかけ', '既読', '']);
 });
 
 test('a running head names the venue and year, or the kind of note', () => {

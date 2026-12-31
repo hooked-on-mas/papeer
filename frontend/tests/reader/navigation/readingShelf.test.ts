@@ -42,8 +42,10 @@ test('each device keeps its own place, sends a later offline change after reopen
   assert.equal(pc.elsewhere(mark.documentId)?.toEnd, true);
   pc.remember({ ...edge, toEnd: true, time: 18 });
   assert.equal(pc.here(mark.documentId)?.toEnd, true);
+  const desk2 = new ReadingShelf(scope); assert.equal(desk2.started(mark.documentId), false);
+  assert.equal(pc.started(mark.documentId), true); assert.equal(pc.started(crypto.randomUUID()), false);
   pc.reconcilePages(mark.documentId, 24, () => null);
   assert.equal(pc.here(mark.documentId), undefined);
-  assert.equal(pc.elsewhere(mark.documentId), undefined);
+  assert.equal(pc.elsewhere(mark.documentId), undefined); assert.equal(pc.started(mark.documentId), false);
   assert.equal(files.size, 2); stop(); close();
 });

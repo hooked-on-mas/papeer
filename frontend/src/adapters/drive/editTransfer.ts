@@ -21,6 +21,12 @@ export interface DriveEditStorage {
   saveSharedResource(namespace: string, folderId: string, resource: StoredResource): Promise<void>;
 }
 
+/** A Drive file whose contents this device has stored: enough to leave it alone from then on, and to find a resource's bytes. */
+export type ReceivedDriveFile = { id: string; version: string; digest: string }
+  & ({ kind: 'edit-record'; batchId: string } | { kind: 'resource'; metadata: ResourceMetadata; blobId: string });
+/** Kept between launches, so that a launch reads only what is new. `load` gives only what is stored still. Without it everything is read. */
+export interface ReceivedDriveFiles { load(): Promise<ReceivedDriveFile[]>; save(files: ReceivedDriveFile[]): Promise<void> }
+
 /** How many envelope bodies one pull reads at once. Drive allows far more; this keeps a slow link and the token lease calm. */
 const BODY_READS_AT_ONCE = 12;
 
@@ -67,11 +73,11 @@ export function createDriveEditTransfer(session: DriveEditStorage, scope: EditSc
 /** Host-private composition: identity was already pinned by the fixed provider host.
  * Canonical account UUIDs never rebind a Google credential receiver.
  */
-export function createBoundDriveEditTransfer(session: Omit<DriveEditStorage, 'bindAccount'>, scope: EditScope, folderId: string) {
-  return transferWithReceiver(async () => { await session.assertCurrent(); return session; }, scope, folderId);
+export function createBoundDriveEditTransfer(session: Omit<DriveEditStorage, 'bindAccount'>, scope: EditScope, folderId: string, received?: ReceivedDriveFiles) {
+  return transferWithReceiver(async () => { await session.assertCurrent(); return session; }, scope, folderId, received);
 }
 
-function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage, 'bindAccount'>>, scope: EditScope, folderId: string): EditTransferPort & {
+function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage, 'bindAccount'>>, scope: EditScope, folderId: string, received?: ReceivedDriveFiles): EditTransferPort & {
   uploadCheckpoint(checkpoint: RepositoryCheckpoint, objectId: string): Promise<void>; uploadDatasetManifest(manifest: DatasetManifest): Promise<void>;
 } {
   scope = Object.freeze({ ...scope });
@@ -80,12 +86,41 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
   const seen = new Map<string, { version?: string | null; digest: string; kind: string }>();
   const pending = new Map<string, Record<string, unknown>>();
   const references = new Map<string, { metadata: ResourceMetadata; blobIds: string[] }>();
+  const refer = (metadata: ResourceMetadata, blobId: string) => {
+    const reference = references.get(metadata.id) ?? { metadata, blobIds: [] };
+    if (canonicalJson(reference.metadata) !== canonicalJson(metadata)) throw new Error('resource-id-reused');
+    if (!reference.blobIds.includes(blobId)) reference.blobIds.push(blobId);
+    references.set(metadata.id, reference);
+  };
+  let recalled = !received;
+  /** What an earlier launch stored counts as seen, as far as Drive still lists it. A file with another version is read, and compared. */
+  const recall = async (listed: { id: string; version?: string | null }[]) => {
+    if (recalled) return;
+    try {
+      const before = new Map((await received!.load()).map(file => [file.id, file]));
+      for (const { id, version } of listed) {
+        const file = before.get(id); if (!file || seen.has(id)) continue;
+        if (file.kind === 'resource' && file.version === version) refer(file.metadata, file.blobId);
+        seen.set(id, { version: file.version, digest: file.digest, kind: file.kind });
+      }
+      recalled = true;
+    } catch { /* Read again, as without it. The next pull asks once more. */ }
+  };
+  /** Only what this device has stored: a file noted too early would never be read again. */
+  const keep = (id: string, data: Record<string, unknown>) => {
+    const file = seen.get(id); if (!received || typeof file?.version !== 'string') return [];
+    const anchor = { id, version: file.version, digest: file.digest };
+    return data.kind === 'edit-record' ? [{ ...anchor, kind: data.kind, batchId: (data.record as EditRecord).batch.id } as const]
+      : data.kind === 'resource' ? [{ ...anchor, kind: data.kind, metadata: data.metadata as ResourceMetadata, blobId: data.blobId as string } as const] : [];
+  };
+  const save = (files: ReceivedDriveFile[]) => { if (files.length) void received?.save(files).catch(() => undefined); };
   /** An own file need not be read back: its edit is stored here already. (Read again if Drive raises its version, and compared then.) */
-  const noteSent = async (file: { id: string; version?: string } | void, envelope: { kind: string }) => {
+  const noteSent = async (file: { id: string; version?: string } | void, envelope: { kind: 'edit-record'; record: EditRecord }) => {
     if (typeof file?.id !== 'string' || typeof file.version !== 'string') return;
     // As it would be read back, so that a later reading of the same file compares equal.
     const asRead: unknown = JSON.parse(JSON.stringify(envelope));
     seen.set(file.id, { version: file.version, digest: await resourceHash(new TextEncoder().encode(canonicalJson(asRead))), kind: envelope.kind });
+    save(keep(file.id, envelope));
   };
   return {
     async exchangeReading(device, payload) {
@@ -101,6 +136,7 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       const resources = new Map<string, ResourceMetadata>();
       // Earlier versions sent a receipt for every edit they received. Nothing uses them, and there are as many as of all the rest.
       const listed = (await session.sharedEditFiles(await namespace)).filter(file => file.kind !== 'import-receipt');
+      if (!options?.dataset) await recall(listed);
       const take = async (files: typeof listed) => {
         // A first pull reads every envelope, and each read costs a network round trip. Fetch the bodies a few at a time,
         // then validate and record them one by one in listing order exactly as before.
@@ -150,12 +186,8 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
           } else if (data?.kind === 'resource') {
             if (Object.keys(data).sort().join(',') !== 'blobId,kind,metadata' || typeof data.blobId !== 'string') throw new Error('invalid-resource-envelope');
             assertResourceMetadata(data.metadata);
-            const old = references.get(data.metadata.id)?.metadata;
-            if (old && canonicalJson(old) !== canonicalJson(data.metadata)) throw new Error('resource-id-reused');
+            refer(data.metadata, data.blobId);
             resources.set(data.metadata.id, data.metadata);
-            const reference = references.get(data.metadata.id) ?? { metadata: data.metadata, blobIds: [] };
-            if (!reference.blobIds.includes(data.blobId)) reference.blobIds.push(data.blobId);
-            references.set(data.metadata.id, reference);
           } else throw new Error('invalid-edit-envelope');
           seen.set(file.id, { version: file.version, digest: digest!, kind: data.kind });
           if (data.kind !== 'dataset-manifest' && data.kind !== 'repository-checkpoint') pending.set(file.id, data);
@@ -175,13 +207,14 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
     holdsResource: id => references.has(id),
     acknowledgePull: async (batchIds, receipts, resourceIds) => {
       await (await boundSession()).assertCurrent();
-      const batches = new Set(batchIds), imports = new Set(receipts), resources = new Set(resourceIds);
+      const batches = new Set(batchIds), imports = new Set(receipts), resources = new Set(resourceIds), stored: ReceivedDriveFile[] = [];
       for (const [id, data] of pending) {
         const handled = data.kind === 'edit-record' ? batches.has((data.record as EditRecord).batch.id)
           : data.kind === 'import-receipt' ? imports.has(`${data.batchId}:${data.peerId}`)
           : data.kind === 'resource' && resources.has((data.metadata as ResourceMetadata).id);
-        if (handled) pending.delete(id);
+        if (handled) { pending.delete(id); stored.push(...keep(id, data)); }
       }
+      save(stored);
     },
     uploadDatasetManifest: async manifest => {
       const stable = structuredClone(manifest);
@@ -201,7 +234,7 @@ function transferWithReceiver(boundSession: () => Promise<Omit<DriveEditStorage,
       const stable = structuredClone(record);
       const session = await boundSession();
       assertEditRecord(stable); if (stable.batch.libraryId !== scope.libraryId) throw new Error('batch-scope');
-      const envelope = { kind: 'edit-record', record: stable };
+      const envelope = { kind: 'edit-record' as const, record: stable };
       const made = await session.saveSharedEdit(await namespace, folderId, stable.batch.id, envelope);
       await session.assertCurrent();
       await noteSent(made, envelope);

@@ -34,6 +34,11 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
   await page.getByLabel('ページ番号', { exact: true }).fill('2');
   await page.getByLabel('ページ番号', { exact: true }).press('Enter');
   await page.locator('[data-rendered="true"] .react-pdf__Page[data-page-number="2"] canvas').waitFor();
+  // Pages turned before they are drawn leave nothing behind.
+  await page.evaluate(async () => { for (const name of ['次のページ', '次のページ', '次のページ', '前のページ', '前のページ', '前のページ']) {
+    document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click(); await new Promise(resolve => setTimeout(resolve, 40)); } });
+  await page.locator('[data-rendered="true"] .react-pdf__Page[data-page-number="2"] canvas').waitFor();
+  assert.equal(await page.locator('.react-pdf__Page').count(), 1);
   // Reading is first; the writing tools open with the pen, and 図形 picks the arrow.
   await page.getByRole('button', { name: '書き込みツール', exact: true }).click();
   await page.getByRole('button', { name: '図形', exact: true }).click();

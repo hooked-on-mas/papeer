@@ -65,6 +65,8 @@ export class ReadingShelf {
     const here = this.here(documentId);
     return mark && mark.time > (here?.time ?? 0) && !sameLocation(here, mark) ? mark : undefined;
   };
+  /** Opened here or on another device, as far back as the lists go. */
+  started = (documentId: string) => [this.local, this.remote].some(marks => marks.some(mark => mark.documentId === documentId));
   /** Renumber a book without claiming that someone read it again. Keep each device's timestamp. */
   reconcilePages(documentId: string, total: number, numberOf: (mark: ReadingMark) => number | null) {
     if (!total) return;

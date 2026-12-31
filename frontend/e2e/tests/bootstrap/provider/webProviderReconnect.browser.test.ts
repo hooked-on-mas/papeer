@@ -138,10 +138,12 @@ for (const engine of ['chromium', 'webkit'] as const) test(`an expired login kee
   const address = server.httpServer?.address(); assert.ok(address && typeof address !== 'string');
   const browser = engine === 'chromium' ? await chromium.launch({ channel: 'msedge', headless: true }) : await webkit.launch({ headless: true });
   t.after(() => browser.close());
-  const drive = createCompositionDrive(); let expired = false;
+  const drive = createCompositionDrive(); let expired = false, bodies: string[] = [];
   const context = await browser.newContext({ viewport: { width: 1000, height: 720 } });
   await installBrowserDriveBoundary(context, { ...drive, async request(input, client) {
     if (expired) { const headers = { ...input.headers }; delete headers.authorization; return drive.request({ ...input, headers }, client); }
+    const url = new URL(input.url);
+    if (url.searchParams.get('alt') === 'media') bodies.push(drive.files.get(url.pathname.split('/').pop()!)?.properties?.editKind ?? '');
     return drive.request(input, client);
   } }, 'only');
   const page = await context.newPage(), errors: string[] = [];
@@ -193,6 +195,18 @@ for (const engine of ['chromium', 'webkit'] as const) test(`an expired login kee
   await call(fixture => fixture.sync());
   assert.ok(drive.posts.length > posts, 'the edits made without a login are sent');
   assert.equal((await call(fixture => fixture.snapshot())).active?.pending.length, 0);
+  assert.equal((await call((fixture, id) => fixture.body(id), note))?.content, 'Written after a refused login');
+
+  // The next launch leaves the edits it has stored, and reads the one that came since.
+  await call(fixture => fixture.sync());
+  const edits = () => bodies.filter(kind => kind === 'edit-record').length; assert.ok(edits() > 0);
+  await page.reload({ waitUntil: 'domcontentloaded' }); bodies = []; await settled(true);
+  await call(fixture => fixture.sync()); assert.equal(edits(), 0, bodies.join(' '));
+  assert.equal((await call((fixture, id) => fixture.body(id), note))?.content, 'Written after a refused login');
+  // Without the note of them (its own database, thrown away here) they are read again, and nothing is lost.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => { const gone = indexedDB.deleteDatabase('papeer.drive-received.v1'); gone.onsuccess = () => resolve(); gone.onerror = () => reject(gone.error); }));
+  await page.reload({ waitUntil: 'domcontentloaded' }); bodies = []; await settled(true);
+  await call(fixture => fixture.sync()); assert.ok(edits() > 0);
   assert.equal((await call((fixture, id) => fixture.body(id), note))?.content, 'Written after a refused login');
   assert.deepEqual(errors, []);
 });

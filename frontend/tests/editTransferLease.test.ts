@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createDriveEditTransfer, type DriveEditStorage } from '../src/adapters/drive/editTransfer.ts';
+import { createBoundDriveEditTransfer, createDriveEditTransfer, type DriveEditStorage, type ReceivedDriveFile } from '../src/adapters/drive/editTransfer.ts';
 import { DriveSession } from '../src/web/drive.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/shared-edits.json', import.meta.url), 'utf8'));
@@ -33,6 +33,42 @@ test('poll skips dataset bodies, retries unacknowledged arrivals, then fetches o
   body = { ...body, record: { ...record, unexpected: true } };
   await assert.rejects(transfer.pull(), /immutable-drive-file-changed/);
   assert.equal(reads, 2, 'a changed Drive version cannot hide a changed payload');
+});
+
+test('a later launch leaves what this device has stored, reads what is new, and still finds the files of papers', async () => {
+  const [first, second] = fixture.editRecords, metadata = fixture.resource.metadata, blob = new Uint8Array([1]);
+  const bodies: Record<string, unknown> = { first: { kind: 'edit-record', record: first }, paper: { kind: 'resource', metadata, blobId: 'blob' } };
+  let files = [{ id: 'first', kind: 'edit-record', version: '1' }, { id: 'paper', kind: 'resource', version: '1' }], reads: string[] = [];
+  const storage: Omit<DriveEditStorage, 'bindAccount'> = {
+    assertCurrent() {}, sharedEditFiles: async () => structuredClone(files),
+    annotation: async id => { reads.push(id); return structuredClone(bodies[id]); },
+    saveSharedEdit: async (_namespace, _folder, _id, value) => { bodies.own = structuredClone(value); files = [...files, { id: 'own', kind: 'edit-record', version: '7' }]; return { id: 'own', version: '7' }; },
+    sharedResource: async (_namespace, _metadata, blobId) => { assert.equal(blobId, 'blob'); return blob; }, saveSharedResource: async () => undefined,
+  };
+  const kept = new Map<string, ReceivedDriveFile>(); let fail = false, stored = (_file: ReceivedDriveFile) => true;
+  const received = { load: async () => { if (fail) throw new Error('closed'); return [...kept.values()].filter(stored); },
+    save: async (rows: ReceivedDriveFile[]) => { for (const row of rows) kept.set(row.id, structuredClone(row)); } };
+  const launch = () => { reads = []; return createBoundDriveEditTransfer(storage, scope, 'folder', received); };
+
+  const before = launch(); assert.equal((await before.pull()).edits.length, 1);
+  assert.equal(kept.size, 0, 'a launch cut short before the edits are stored reads them again');
+  await before.acknowledgePull!([first.batch.id], [], [metadata.id]); await before.upload(second);
+  assert.deepEqual([...kept.keys()].sort(), ['first', 'own', 'paper']);
+
+  bodies.later = { kind: 'edit-record', record: fixture.editRecords[2] }; files = [...files, { id: 'later', kind: 'edit-record', version: '1' }];
+  const after = launch(), pulled = await after.pull();
+  assert.deepEqual(reads, ['later']); assert.deepEqual(pulled.edits.map(edit => edit.batch.id), [fixture.editRecords[2].batch.id]);
+  assert.equal(after.holdsResource!(metadata.id), true);
+  assert.deepEqual((await after.downloadResource(metadata)).bytes, blob);
+
+  // Not to be trusted: what the library no longer holds, and a list that cannot be read. The next pull asks for the list again.
+  stored = file => file.id !== 'first'; await launch().pull(); assert.deepEqual(reads.sort(), ['first', 'later']);
+  stored = () => true; fail = true; const without = launch(); await without.pull(); assert.equal(reads.length, 4);
+  // A file taken off Drive cannot be downloaded, whatever was kept of it.
+  fail = false; files = files.filter(file => file.id !== 'paper'); const gone = launch(); await gone.pull(); assert.equal(gone.holdsResource!(metadata.id), false);
+  // Another version is read, and compared with what was stored then.
+  files[0].version = '2'; const same = launch(); assert.equal((await same.pull()).edits.length, 2); assert.deepEqual(reads.sort(), ['first', 'later']);
+  bodies.first = { kind: 'edit-record', record: second }; await assert.rejects(launch().pull(), /immutable-drive-file-changed/);
 });
 
 test('Web account binding rejects A scope on B, invalidates old leases and rejects late responses', async t => {

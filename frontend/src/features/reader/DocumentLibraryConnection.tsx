@@ -40,6 +40,7 @@ import { useTranslationPdfImport } from './translation/useTranslationPdfImport';
 import { readerTranslationPages } from './readerSurfaceModel';
 import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
 import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../library/useLibraryItemTitle';
+import { useLibraryItemRead } from '../library/useLibraryItemRead';
 import type { AnnotationLocationRequest } from './navigation/annotationLocation';
 import { useDocumentPdfAsset } from './useDocumentPdfAsset';
 import type { DocumentLibraryView, DocumentSurfaceView, DocumentPdfSelectionController, DocumentPdfSelectionSurface } from './DocumentLibraryView';
@@ -90,7 +91,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const [title, setTitle] = useState('文書'), [loadError, setLoadError] = useState('');
   const [initiallyDeleted, setInitiallyDeleted] = useState(false);
   const displayedTitle = useLibraryItemTitle(binding, title);
-  const rename = useLibraryItemRename(binding);
+  const rename = useLibraryItemRename(binding), readState = useLibraryItemRead(binding);
   const deleted = useLibraryItemDeleted(binding, initiallyDeleted);
   useLayoutEffect(() => { if (deleted) reader.invalidateReference('reference-document-deleted'); }, [deleted, reader]);
   const [kind, setKind] = useState<'pdf' | 'notebook'>('pdf');
@@ -730,6 +731,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       if (candidateRef.current) setAnnotationCandidate(null);
       return true;
     } };
+  const neighbours = (surface: 'original' | 'translated') => navigationIndex < 0 ? []
+    : [navigationIds[navigationIndex + 1], navigationIds[navigationIndex - 1]].flatMap(id => (id ? reader.resolvePage(surface, id) : null) ?? []);
   const surfaceView = (surface: 'original' | 'translated'): DocumentSurfaceView => {
     const active = reading.activeSurface === surface;
     const targetPage = surface === 'original' ? originalPage : translatedPage;
@@ -742,7 +745,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
       inkGesture: surface === 'original' ? originalInkGesture : translatedInkGesture,
       inkGestureRef: surface === 'original' ? originalInkGestureRef : translatedInkGestureRef,
-      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null,
+      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null, neighbours: neighbours(surface),
       editable: active && targetInk.ready && !deleted, reportViewport: metrics => {
         if (active) reportViewport(metrics);
         else if (targetPage) companionPlace.viewportReady(`${targetPage.id}:${targetPage.backgroundRevision}`, metrics);
@@ -855,6 +858,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         const result = reader.jumpSurface(elsewhere.surface, elsewhere.pageId, elsewhere.place ?? undefined, elsewhere.revision, elsewhere.toEnd);
         if (result.status !== 'blocked') setIgnored(elsewhere.time);
       } } : undefined,
+    finished: readState && initialized && !deleted && pages.length > 0 ? { ...readState, atEnd: navigationIndex >= 0 && navigationIndex === navigationIds.length - 1 } : undefined,
     pdfLinks: {
       admit: source => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
         && session.canMoveView() && append.canLeave() && !nativeGestureActive.current && !hasPdfPointerContact(rootRef.current)

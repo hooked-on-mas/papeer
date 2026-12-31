@@ -40,7 +40,7 @@ export type DocumentPdfSelectionSurface = {
 };
 
 export type DocumentSurfaceView = Pick<DocumentLibraryView,
-  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'stack' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
+  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'stack' | 'neighbours' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
   surface: 'original' | 'translated'; active: boolean; status: 'ready' | 'missing' | 'ambiguous';
 };
 
@@ -73,6 +73,8 @@ export type DocumentLibraryView = {
   zoom: number; editor: InkEditor; state: DocumentEditState; editable: boolean;
   /** The document's pages one under another; null while they are shown one at a time. */
   stack: PageStackPort | null;
+  /** The pages before and after this one on the same surface, the next one first. */
+  neighbours?: readonly Page[];
   /** 縦に続けて表示: this device's choice. Absent where it cannot be kept; `possible` is false for a document that has to be shown a page at a time. */
   continuous?: { on: boolean; possible: boolean; change(on: boolean): void };
   annotation: CanonicalAnnotationFacade;
@@ -84,6 +86,8 @@ export type DocumentLibraryView = {
   pdfSearch: { asset?: import('./pdf/canonicalPdfResource').CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void };
   pdfSearchHit: PdfSearchHit | null;
   resumeReading?: { mark: import('./navigation/readingShelf').ReadingMark; dismiss(): void; open(): void };
+  /** A paper's reading state, offered to be changed at its end; absent for notes. */
+  finished?: { read: boolean; setRead(read: boolean): Promise<boolean>; atEnd: boolean };
   pdfLinks: { admit(page: Page): boolean; navigate(page: Page, physicalPage: number, y?: number): boolean };
   annotationCandidate: null | { edit(): void; cancel(): void };
   annotationRenderGeneration: number;

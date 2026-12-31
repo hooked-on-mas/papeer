@@ -1,26 +1,12 @@
 import type { EditScope } from '../../runtime/edits/ports.ts';
 import type { PdfTextStore } from '../../features/library/query/canonicalLibraryCorpus.ts';
+import { disposableDatabase } from './disposableDatabase.ts';
 
 /** Disposable local index. It contains PDF text only. An unavailable/full database never prevents a search. */
 export function createBrowserPdfTextStore(scope: EditScope, run: <T>(operation: () => Promise<T>) => Promise<T>): PdfTextStore {
   const key = (sha: string) => JSON.stringify([scope.accountId, scope.libraryId, scope.epoch, sha]);
   const prefix = JSON.stringify([scope.accountId, scope.libraryId, scope.epoch]).slice(0, -1) + ',';
-  let opening: Promise<IDBDatabase> | undefined;
-  const open = () => opening ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('papeer.pdf-text.v1', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('text');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => { db.close(); opening = undefined; };
-      db.onclose = () => { opening = undefined; };
-      resolve(db);
-    };
-  }).catch(error => {
-    // A temporary failure must not leave a rejected promise installed for the whole session.
-    opening = undefined;
-    throw error;
-  });
+  const open = disposableDatabase('papeer.pdf-text.v1', 'text');
   const store: PdfTextStore = {
     async read(sha) {
       const db = await open();

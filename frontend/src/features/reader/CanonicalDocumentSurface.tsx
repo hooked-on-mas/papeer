@@ -65,7 +65,7 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
       links={page && sameSurface ? { enabled: view.editor.tool === 'select' && view.annotation.mode === 'ink',
         admit: () => current.current.pdfLinks.admit(page), navigate: (physicalPage, y) => current.current.pdfLinks.navigate(page, physicalPage, y) } : undefined}
       onMetrics={view.reportViewport} onPdfTextSurface={receiveTextBinding} onDocumentObserved={onDocumentObserved}
-      stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
+      neighbours={view.neighbours} stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
         hit={view.pdfSearchHit?.pageId === other.id ? view.pdfSearchHit : null} />}
       renderOverlay={({ ratio, rasterReady, writable }) => <CanonicalPdfAnnotations view={view} ratio={ratio} drawn={rasterReady} ready={writable} />} />
   </div>;

@@ -226,6 +226,8 @@ function WorkspaceShell({
   // The desk lies over an open document, which stays mounted (and keeps its unsaved input) underneath.
   const [deskAsked, setDeskAsked] = useState(false);
   const deskShown = !binding || deskAsked && !focused;
+  // It belongs to the document, so the desk covers it too. It opens again with the document.
+  const panelShown = panelOpen && !focused && !deskShown;
   useEffect(() => {
     setDeskAsked(false);
     if (state.documentId) rememberRecent(base.recentItems, state.documentId);
@@ -320,7 +322,7 @@ function WorkspaceShell({
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
               <div ref={setStatusSlot} hidden={deskShown} className={deskShown ? 'hidden' : 'flex items-center pr-1'} />
-              <div className="relative">
+              <div hidden={deskShown} className={deskShown ? 'hidden' : 'relative'}>
                 <Button ref={panelButton} type="button" variant="ghost" size="default" aria-expanded={panelOpen}
                   className="px-2.5"
                   aria-controls="workspace-related-panel"
@@ -371,8 +373,8 @@ function WorkspaceShell({
             </div>}
           </div>
           <aside ref={panelRef} id="workspace-related-panel"
-            className={focused || !panelOpen ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,38%)]'} min-w-0 shrink-0`}
-            hidden={focused || !panelOpen} inert={focused || !panelOpen}>
+            className={!panelShown ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,38%)]'} min-w-0 shrink-0`}
+            hidden={!panelShown} inert={!panelShown}>
             <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow || tablet} onNoteShown={setNoteShown} />
           </aside>
         </div>

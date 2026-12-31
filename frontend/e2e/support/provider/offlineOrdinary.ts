@@ -219,7 +219,10 @@ export async function showOfflinePanel(page: Page) {
     await openedFromDevice(page);
     // Leaving is refused while the document that was open is still being read.
     const leave = page.getByRole('button', { name: 'ライブラリを切り替える', exact: true });
-    for (let tries = 0; await leave.isVisible() && tries < 25; tries++) { await leave.click(); await leave.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => undefined); }
+    for (let tries = 0; await leave.isVisible() && tries < 25; tries++) {
+      // An earlier press may only now be taking effect, and take the button away with it.
+      await leave.click({ timeout: 1_000 }).catch(() => undefined); await leave.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => undefined);
+    }
   }
   const link = page.getByRole('button', { name: 'オフラインで開く', exact: true });
   // A remembered Google Drive library starts on the Drive side; the way in is one step back.

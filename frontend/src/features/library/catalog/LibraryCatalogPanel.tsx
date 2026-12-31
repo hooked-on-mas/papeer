@@ -704,7 +704,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2.5 pb-1.5 text-xs">
       <div role="group" aria-label="表示する資料" className="mr-auto flex min-w-0 items-center gap-1">
         {([['all', 'すべて', null], ['unread', '未読', unreadCount]] as const).map(([read, label, count]) => (
-          <button key={read} type="button" aria-pressed={display.query.read === read} title={read === 'unread' ? '未読の資料だけを表示' : 'すべての資料を表示'}
+          <button key={read} type="button" aria-pressed={display.query.read === read} title={read === 'unread' ? '既読にしていない資料だけを表示' : 'すべての資料を表示'}
             className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors touch:h-9 ${display.query.read === read ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-foreground/6 hover:text-foreground'}`}
             onClick={() => { void library.query.setQuery({ read }); }}>
             {label}{!!count && <span className="tabular-nums opacity-75">{count}</span>}
@@ -956,7 +956,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
         const snippet = display.flat ? display.snippets[item.id] : undefined;
         // While a search lists the matches, the title shows which words matched.
         const titleQuery = display.flat ? display.query.text.trim() : '';
-        return <ArrivingPaperRow repository={binding.repository} resourceId={item.resourceId} level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
+        return <ArrivingPaperRow repository={binding.repository} resourceId={item.resourceId} itemId={item.id} shelf={binding.shelf} level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
           kind={item.kind} unread={!item.read && item.kind === 'pdf'} selecting={checkedIds.length > 0} expandable={!!row?.expandable} expanded={!!row?.expanded}
           onToggle={actions?.toggle}
           onContextMenu={event => openContextMenu(event, 'item', item.id, actions?.startMove)}

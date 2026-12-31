@@ -19,6 +19,7 @@ import { CanonicalPdfLinks } from './PdfLinksLayer';
 import { stackLayout } from '../stack/stackLayout';
 import { PageStack, type PageStackPort } from '../stack/PageStack';
 import { StackedPdfCanvas } from '../stack/StackedPdfCanvas';
+import { PagePicture, usePagePictures } from './usePagePictures';
 import type { Page } from '../../../runtime/edits/contracts';
 
 /** Writing needs verified page coordinates. Text selection and links need the finished rendering. */
@@ -48,14 +49,17 @@ export type PdfSurfaceProps = {
   renderOverlay(presentation: PdfSurfacePresentation): ReactNode;
   /** The other pages of the same PDF, shown above and below this one. */
   stack?: PageStackPort | null; renderStacked?(page: Page): ReactNode;
+  /** While it is shown a page at a time: the pages a turn would lead to, the likelier first. They are drawn ahead. */
+  neighbours?: readonly Page[];
 };
 
 const PADDING = 16, BORDER = 1;
+const NO_PAGES: readonly Page[] = [];
 const releaseCanvas = (canvas: HTMLCanvasElement | null) => { if (canvas) { canvas.width = 0; canvas.height = 0; } };
 
 /** Canonical raster/text/input presentation. ReaderSession owns all positions and commands. */
 export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneRef, scopeRef, pointer, onMetrics,
-  onPdfTextSurface, onDocumentObserved, renderOverlay, inputBundle, textSelection, textSelectionOverlay, onReferenceMeasurement, links, stack, renderStacked }: PdfSurfaceProps) {
+  onPdfTextSurface, onDocumentObserved, renderOverlay, inputBundle, textSelection, textSelectionOverlay, onReferenceMeasurement, links, stack, renderStacked, neighbours = NO_PAGES }: PdfSurfaceProps) {
   const documentObserver = useRef(onDocumentObserved); documentObserver.current = onDocumentObserved;
   const documentIdentities = useRef(new WeakMap<PDFDocumentProxy, object>());
   const container = useRef<HTMLDivElement>(null), surface = useRef<HTMLDivElement>(null), pageRef = useRef<HTMLDivElement>(null);
@@ -101,7 +105,7 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
   const pageWidth = pageWidthFor(zoom, fitWidth, fitHeight, ratio);
   const [drawnWidth, setDrawnWidth] = useState(0), [covering, setCovering] = useState(false);
   const stacked = !!stack;
-  const [rendered, setRendered] = useState<object | null>(null), [failed, setFailed] = useState<object | null>(null);
+  const [rendered, setRendered] = useState<{ source: object } | null>(null), [failed, setFailed] = useState<object | null>(null);
   const pixelRatio = cappedPixelRatio(deviceRatio, drawnWidth, drawnWidth * ratio);
   const [pictures, setPictures] = useState<ReadonlySet<string>>(() => new Set());
   const drawing = useMemo(() => ({ source, width: drawnWidth, pixelRatio, stacked, textLayout: createPdfTextLayoutState() }), [source, drawnWidth, pixelRatio, stacked]);
@@ -148,8 +152,8 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
   useLayoutEffect(() => {
     const another = widthPageId.current !== shownPageId; widthPageId.current = shownPageId;
     if (!room.width || !room.height || touchZooming || drawnWidth === pageWidth) return;
-    // Another page of a stack has nothing of its own to keep: it is drawn at its own width at once.
-    if (!drawnWidth || another && stacked) { setDrawnWidth(pageWidth); return; }
+    // Another page has nothing of its own to keep: it is drawn at its own width at once.
+    if (!drawnWidth || another) { setDrawnWidth(pageWidth); return; }
     // Keep the last raster during resize, then replace it once the width settles.
     const timer = setTimeout(() => {
       const canvas = pageRef.current?.querySelector('canvas'), snapshot = preview.current;
@@ -162,7 +166,7 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
       setDrawnWidth(pageWidth);
     }, 150);
     return () => clearTimeout(timer);
-  }, [room, touchZooming, drawnWidth, pageWidth, rendered, drawing, shownPageId, stacked]);
+  }, [room, touchZooming, drawnWidth, pageWidth, rendered, drawing, shownPageId]);
   const measurementGeneration = layoutRequest.current.generation;
   useLayoutEffect(() => {
     // Metadata alone cannot authorize ReaderSession's persistent zoom
@@ -252,6 +256,10 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
   const error = !!assetError || failed === drawing || failed === source || failed === resource;
   const pageKey = asset ? JSON.stringify([resourceKey, asset.binding, drawnWidth, pixelRatio]) : '';
   const picture = linkDocument?.resource === resource && inspectedDocument === resource ? linkDocument.value : null;
+  const beside = useMemo(() => neighbours.filter(({ background }) => background.kind === 'pdf' && background.resourceId === asset?.binding.resourceId
+    && background.sourceRevision === asset.binding.sourceRevision), [neighbours, asset]);
+  const pagePictures = usePagePictures({ document: stacked ? null : picture, resource, page: asset?.binding ?? null, neighbours: beside, ready: rasterReady,
+    pageRef, paneRef: container, widthOf: value => pageWidthFor(zoom, fitWidth, fitHeight, value), deviceRatio });
   const reading = asset && drawnWidth > 0 && <div className={stack ? 'relative border border-transparent' : 'relative border border-black/5 bg-white shadow-paper'}
     style={{ width: drawnWidth + 2, height: drawnWidth * ratio + 2, zoom: pageWidth === drawnWidth ? undefined : pageWidth / drawnWidth }}>
     <div ref={surface} data-pdf-surface className="relative" style={{ width: drawnWidth, height: drawnWidth * ratio }}>
@@ -262,6 +270,7 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
       onRenderSuccess={events.canvasRendered} onRenderError={events.failure} onLoadError={events.failure}
       onRenderTextLayerSuccess={events.textRendered} onRenderTextLayerError={events.failure} onGetTextError={events.failure}
       loading={<div style={{ width: drawnWidth, height: drawnWidth * ratio }} />} />
+    {!stack && rendered?.source !== source && <PagePicture key={`picture:${pageKey}`} pictures={pagePictures} pdfPage={asset.binding.pdfPage} width={drawnWidth} height={drawnWidth * ratio} />}
     <canvas ref={attachPreview} hidden={!covering} className="pointer-events-none absolute inset-0" style={{ width: drawnWidth, height: drawnWidth * ratio }} />
     {links && linkDocument?.resource === resource && linkPage?.source === source && rasterReady && <CanonicalPdfLinks key={`links:${pageKey}`} document={linkDocument.value} page={linkPage.value} {...links} />}
     <div className="pointer-events-none absolute inset-0 [&>div]:inset-0 [&>svg]:inset-0" style={{ width: drawnWidth, height: drawnWidth * ratio }}>
