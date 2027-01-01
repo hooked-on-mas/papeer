@@ -7,6 +7,7 @@ export type { LibrarySnippet } from './librarySnippet.ts';
 
 export type LibraryQuery = {
   text: string; scope: 'metadata' | 'content' | 'all'; tag: string;
+  /** Only papers are read or unread: either choice leaves notes out. */
   read: 'all' | 'read' | 'unread';
   /** 'matches': the more often the words are found the further up, whatever `descending` says. Without words it is 'position'. */
   sort: 'position' | 'title' | 'year' | 'author' | 'matches'; descending: boolean;
@@ -47,6 +48,8 @@ export function decodeLibraryQuery(raw: unknown): LibraryQuery {
   return { text: value.text, scope: value.scope as LibraryQuery['scope'], tag: value.tag, read: value.read as LibraryQuery['read'],
     sort: value.sort as LibraryQuery['sort'], descending: value.descending };
 }
+/** A paper of its own: what can be marked read. */
+export const isLibraryPaper = (item: Pick<LibraryItem, 'kind' | 'ownerId'>) => item.kind === 'pdf' && !item.ownerId;
 export const normalizeLibraryText = (text: string) => text.normalize('NFKC').toLowerCase();
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const metadataText = (item: LibraryItem) => [item.title, ...item.tags, ...Object.values(item.metadata)].join('\n');
@@ -131,7 +134,7 @@ export class LibraryQuerySession {
   }
   private filteredItems(query: Readonly<LibraryQuery>) {
     return this.items.filter(item => (!query.tag || item.tags.includes(query.tag))
-      && (query.read === 'all' || item.read === (query.read === 'read')));
+      && (query.read === 'all' || isLibraryPaper(item) && item.read === (query.read === 'read')));
   }
   private async run(typing = false) {
     const generation = ++this.generation; this.abort?.abort();

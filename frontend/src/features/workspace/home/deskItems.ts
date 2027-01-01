@@ -1,7 +1,7 @@
 import type { LibraryItem } from '../../../runtime/edits/contracts';
 import type { ReadingMark, ReadingShelf } from '../../reader/navigation/readingShelf';
 
-export type DeskItem = Pick<LibraryItem, 'id' | 'kind' | 'title' | 'read' | 'metadata' | 'tags'>;
+export type DeskItem = Pick<LibraryItem, 'id' | 'kind' | 'title' | 'metadata' | 'tags'>;
 
 export function latestReading(items: readonly LibraryItem[], shelf?: Pick<ReadingShelf, 'elsewhere'>) {
   let latest: { item: DeskItem; mark: ReadingMark } | undefined;
@@ -27,11 +27,6 @@ export function deskItems(items: readonly LibraryItem[], recentIds: readonly str
     if (recent.length >= limit) break;
   }
   return recent;
-}
-
-/** A paper's reading state. Only 既読 is stored; a paper opened before and not marked read is being read. Notes have none. */
-export function readingState(item: Pick<DeskItem, 'kind' | 'read'>, started: boolean): '未読' | '読みかけ' | '既読' | '' {
-  return item.kind !== 'pdf' ? '' : item.read ? '既読' : started ? '読みかけ' : '未読';
 }
 
 /** The running head of a paper: where and when it appeared. */

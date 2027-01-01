@@ -7,7 +7,7 @@ import type { LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
 import { RECEIVE_INTERRUPTED } from '../../library/firstReceive';
 import { useWorkspaceCommands, useWorkspaceFocusGuard } from '../WorkspaceCommandContext';
-import { deskItems, deskRunningHead, latestReading, readingState, type DeskItem } from './deskItems';
+import { deskItems, deskRunningHead, latestReading, type DeskItem } from './deskItems';
 import { readRecent } from './recentItems';
 
 function lastRead(time: number) {
@@ -19,18 +19,16 @@ function lastRead(time: number) {
 }
 
 /** The paper itself: titled the way a first page is, so a paper is recognised by its look and not only by its file name. */
-function Sheet({ item, disabled, onOpen, mark, started }: { mark?: ReadingMark; started: boolean; item: DeskItem; disabled: boolean; onOpen(): void }) {
+function Sheet({ item, disabled, onOpen, mark }: { mark?: ReadingMark; item: DeskItem; disabled: boolean; onOpen(): void }) {
   const head = deskRunningHead(item), author = item.metadata.author, title = item.title.replace(/\.pdf$/i, '');
-  const state = readingState(item, started);
   const progress = mark && [lastRead(mark.time), mark.number + ' / ' + mark.total + ' ページ',
     item.kind === 'pdf' ? mark.surface === 'translated' ? '訳文' : '原文' : ''].filter(Boolean).join('・');
-  return <button type="button" disabled={disabled} onClick={onOpen} title={progress ? item.title + '　' + progress : item.title} aria-label={`${item.title}を開く${state && `（${state}）`}${progress ? '　' + progress : ''}`}
+  return <button type="button" disabled={disabled} onClick={onOpen} title={progress ? item.title + '　' + progress : item.title} aria-label={`${item.title}を開く${progress ? '　' + progress : ''}`}
     className={cn('group/sheet relative flex aspect-[5/6] min-h-[12.5rem] w-full flex-col overflow-hidden rounded-[2px] bg-white px-4 pt-3.5 pb-3 text-[oklch(0.24_0.012_170)] shadow-paper transition-transform duration-150 ease-out',
       'hover:-translate-y-1 focus-visible:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:opacity-60 motion-reduce:hover:translate-y-0',
       item.kind === 'notebook' && 'bg-[linear-gradient(oklch(0.9_0.02_220)_1px,transparent_1px)] bg-[size:100%_1.375rem] bg-[position:0_2.5rem]')}>
     <span className="flex h-4 w-full items-center gap-2 text-[0.75rem] leading-4 text-[oklch(0.48_0.012_170)]">
       <span className="min-w-0 flex-1 truncate text-left">{head}</span>
-      {state && <span className={cn('shrink-0', state === '未読' ? 'text-[oklch(0.5_0.16_35)]' : state === '読みかけ' && 'text-[oklch(0.4_0.08_170)]')}>{state}</span>}
     </span>
     {item.kind === 'pdf'
       ? <span className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden pt-4 text-center font-paper">
@@ -55,7 +53,7 @@ function Sheets({ label, items, disabled, onOpen, shelf }: { shelf?: LibraryScop
   return <section aria-label={label} className="space-y-4">
     <h2 className="text-[0.9375rem] font-semibold">{label}</h2>
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(10.5rem,calc(50%-0.5rem)),1fr))] gap-x-4 sm:gap-x-5 gap-y-6">
-      {items.map(item => <li key={item.id} className="max-w-[13.5rem]"><Sheet item={item} mark={shelf?.here(item.id)} started={!!shelf?.started(item.id)} disabled={disabled} onOpen={() => onOpen(item)} /></li>)}
+      {items.map(item => <li key={item.id} className="max-w-[13.5rem]"><Sheet item={item} mark={shelf?.here(item.id)} disabled={disabled} onOpen={() => onOpen(item)} /></li>)}
     </ul>
   </section>;
 }

@@ -39,7 +39,8 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary metadata an
     await current.getByLabel('資料の読書状態', { exact: true }).selectOption('unread');
     await current.getByLabel('資料の並び順', { exact: true }).selectOption('title');
     await current.getByLabel('資料を降順に表示', { exact: true }).check();
-    await results(current, [a.id]);
+    // A note is neither read nor unread.
+    await results(current, []);
     assert.deepEqual(await ordinaryMarkdownSaved(current, a.id, 'needle-one saved content\n', 1), a.saved);
     assert.deepEqual(await ordinaryMarkdownSaved(current, b.id, 'other saved content\n', 1), b.saved);
     phase = 'restart'; current = await app.restartLibrary({ showCatalog: false });
@@ -47,8 +48,11 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary metadata an
     assert.equal(await current.getByLabel('資料の検索語', { exact: true }).inputValue(), 'needle-one');
     assert.equal(await current.getByLabel('資料の検索範囲', { exact: true }).inputValue(), 'content');
     assert.equal(await current.getByLabel('資料の読書状態', { exact: true }).inputValue(), 'unread');
+    await results(current, []);
     assert.equal(await current.getByLabel('資料の並び順', { exact: true }).inputValue(), 'title');
     assert.equal(await current.getByLabel('資料を降順に表示', { exact: true }).isChecked(), true);
+    await current.getByRole('button', { name: '未読の絞り込みを解除', exact: true }).click();
+    assert.equal(await current.getByLabel('資料の読書状態', { exact: true }).inputValue(), 'all');
     await results(current, [a.id]);
     phase = 'sort-and-clear';
     await current.getByLabel('資料の検索語', { exact: true }).fill('');

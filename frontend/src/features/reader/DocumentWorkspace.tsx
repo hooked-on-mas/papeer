@@ -5,7 +5,6 @@ import { SurfaceGestureGate } from './input/surfaceGestureGate';
 import { hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining } from './input/usePdfPointerInput';
 import { DocumentReferenceSurface } from './reference/DocumentReferenceSurface';
 import { CanonicalPdfOutline } from './pdf/CanonicalPdfOutline';
-import { FinishedPill } from './navigation/FinishedPill';
 import { ReaderBackPill } from './navigation/ReaderBackPill';
 
 /** One editor is placed in either column. A reference borrows only its read model. */
@@ -58,9 +57,8 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
   const backPill = !view.loading && view.pageCount > 0
     ? <ReaderBackPill key={view.documentId} back={view.back} pageNumber={view.pageIndex + 1} goBack={view.goBack} /> : null;
   // The back button sits over the pages, never over the outline.
-  const resume = view.resumeReading, finished = view.finished;
+  const resume = view.resumeReading;
   const reading = <div className="relative flex h-full min-h-0 min-w-0 flex-1">{panes}{backPill}
-    {finished && !resume && !view.loading && <FinishedPill key={`finished:${view.documentId}`} {...finished} raised={!!view.back} />}
     {resume && <div className="absolute inset-x-2 bottom-4 z-20 mx-auto flex w-fit max-w-full items-center gap-2 rounded-lg bg-popover py-1 pr-1 pl-3 text-xs text-popover-foreground shadow-float">
       <span>{resume.mark.device}で{resume.mark.surface === 'translated' ? '訳文の' : ''}{resume.mark.number}ページまで読みました</span>
       <button type="button" className="min-h-8 shrink-0 rounded-md bg-primary px-3 font-medium text-primary-foreground touch:min-h-10" onClick={resume.open}>続きから読む</button>

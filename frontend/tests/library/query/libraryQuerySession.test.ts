@@ -36,8 +36,8 @@ test('query preference write failure retains the exact query for retry and rejec
 });
 
 test('library query combines normalized AND metadata, exact tag/read filters and deterministic ordering without catalog mutation', async () => {
-  const values = [item('b', 'Ａlpha', { tags: ['Tag'], metadata: { author: 'SMITH', year: '2023' }, read: true }),
-    item('a', 'alpha', { tags: ['Tag'], metadata: { author: 'Smith', year: '2024' }, read: true }), item('c', 'other')];
+  const values = [item('b', 'Ａlpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'SMITH', year: '2023' }, read: true }),
+    item('a', 'alpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'Smith', year: '2024' }, read: true }), item('c', 'other')];
   const original = structuredClone(values), query = new LibraryQuerySession(); await query.setCatalog(values);
   await query.setQuery({ text: 'ａｌｐｈａ SMITH', tag: 'Tag', read: 'read', sort: 'title' });
   assert.deepEqual(query.getSnapshot().ids, ['a', 'b']);
@@ -45,6 +45,15 @@ test('library query combines normalized AND metadata, exact tag/read filters and
   await query.setQuery({ tag: 'tag' }); assert.deepEqual(query.getSnapshot().ids, []);
   await query.clear(); assert.equal(query.getSnapshot().flat, false); assert.deepEqual(query.getSnapshot().ids, ['a', 'b', 'c']);
   assert.deepEqual(values, original);
+});
+
+test('the reading state picks out papers only, whichever way it is set', async () => {
+  const query = new LibraryQuerySession();
+  await query.setCatalog([item('new', 'new', { kind: 'pdf' }), item('done', 'done', { kind: 'pdf', read: true }), item('note', 'note'),
+    item('marked', 'a note marked read before', { read: true }), item('book', 'book', { kind: 'notebook' }), item('file', 'file', { kind: 'attachment', ownerId: 'new' })]);
+  await query.setQuery({ read: 'unread' }); assert.deepEqual(query.getSnapshot().ids, ['new']); assert.equal(query.getSnapshot().flat, true);
+  await query.setQuery({ read: 'read' }); assert.deepEqual(query.getSnapshot().ids, ['done']);
+  await query.setQuery({ read: 'all' }); assert.equal(query.getSnapshot().ids.length, 6);
 });
 
 test('new query, clear and catalog replacement invalidate late corpus replies even when acquisition ignores abort', async () => {

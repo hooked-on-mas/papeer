@@ -35,9 +35,9 @@ export function LibraryFolderRowView({ level, selected = false, expanded, name, 
  * anything is selected, so an unselected list spends no width on empty boxes. What belongs to the title shares one
  * line below it, so that as many papers as possible are in sight.
  */
-export function LibraryPaperRowView({ level, selected = false, active = false, unread = false, started = false, expanded = false, expandable = false,
+export function LibraryPaperRowView({ level, selected = false, active = false, expanded = false, expandable = false,
   kind, away = false, checkbox, selecting = false, label, detail, tags, snippet, trailing, onToggle, className, style, ...props }: RowProps & {
-  active?: boolean; unread?: boolean; /** An unread paper that was opened before. */ started?: boolean; expanded?: boolean; expandable?: boolean; kind: "pdf" | "notebook" | "markdown" | "attachment";
+  active?: boolean; expanded?: boolean; expandable?: boolean; kind: "pdf" | "notebook" | "markdown" | "attachment";
   /** Its file has not reached this device yet. */ away?: boolean;
   checkbox?: ReactNode; /** Something in the list is selected, so every row offers its box. */ selecting?: boolean;
   label: ReactNode; detail?: ReactNode; tags?: ReactNode; /** Where a search found its words. */ snippet?: ReactNode; trailing?: ReactNode; onToggle?(): void;
@@ -49,8 +49,6 @@ export function LibraryPaperRowView({ level, selected = false, active = false, u
     style={{ paddingLeft: indent(level, 8), ...style }}>
     <span className="relative mt-px flex size-[1.125rem] shrink-0 items-center justify-center">
       <Icon className={cn("size-4", active ? "text-primary" : "text-muted-foreground", checkbox && (selecting ? "invisible" : "[@media(hover:hover)]:group-hover/row:invisible"))} />
-      {unread && <span role="img" className={cn("absolute -top-0.5 -left-1 size-[0.4375rem] rounded-full ring-2 ring-sidebar", started ? "bg-primary" : "bg-mark")}
-        title={started ? "読みかけ" : "未読"} aria-label={started ? "読みかけ" : "未読"} />}
       {away && <span className="absolute -right-1 -bottom-1 rounded-full bg-sidebar p-px text-muted-foreground" title="この端末にまだ受け取っていません" role="img" aria-label="未受信"><CloudDownload className="size-2.5" /></span>}
       {checkbox && <span className={cn("absolute inset-0 flex items-center justify-center",
         selecting ? "" : "opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:hover)]:group-hover/row:opacity-100 focus-within:opacity-100")}>{checkbox}</span>}

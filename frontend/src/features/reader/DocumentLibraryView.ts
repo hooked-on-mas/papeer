@@ -89,8 +89,6 @@ export type DocumentLibraryView = {
     /** Words the document was opened for: they are looked up and marked on that page. */ request?: { text: string; pageId: string } | null; accept?(): void };
   pdfSearchHit: PdfSearchHit | null;
   resumeReading?: { mark: import('./navigation/readingShelf').ReadingMark; dismiss(): void; open(): void };
-  /** A paper's reading state, offered to be changed at its end; absent for notes. */
-  finished?: { read: boolean; setRead(read: boolean): Promise<boolean>; atEnd: boolean };
   pdfLinks: { admit(page: Page): boolean; navigate(page: Page, physicalPage: number, y?: number): boolean };
   annotationCandidate: null | { edit(): void; cancel(): void };
   annotationRenderGeneration: number;

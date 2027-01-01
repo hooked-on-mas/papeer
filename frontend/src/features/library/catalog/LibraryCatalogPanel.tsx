@@ -41,6 +41,7 @@ import { useArrivals } from '../files/useFileArrivals';
 import { startIdlePdfPreparation } from '../query/idlePdfPreparation';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
 import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
+import { isLibraryPaper } from '../query/LibraryQuerySession';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
 
 /** 「p.3」。注釈の一致は「注釈 p.3」、翻訳側は「訳 p.3」。 */
@@ -510,7 +511,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     [state.items, display.query.tag],
   );
 
-  const unreadCount = useMemo(() => state.items.filter(item => item.kind === 'pdf' && !item.ownerId && !item.read).length, [state.items]);
+  // Only papers are marked read; notes picked along with them stay as they are.
+  const checkedPapers = checkedIds.filter(id => { const item = itemById.get(id); return !!item && isLibraryPaper(item); });
   const syncNow = () => {
     const sync = replication.suspended ? Promise.resolve() : binding.replication.flush().catch(() => undefined);
     if (!replication.suspended) void sync.then(() => binding.shelf?.flush());
@@ -561,9 +563,9 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     </DropdownMenuItem>
     {awaiting && <DropdownMenuItem onClick={() => { void receiveFirst([item.id]); }}>PDFなどを先に受け取る</DropdownMenuItem>}
     <DropdownMenuSeparator />
-    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
+    {isLibraryPaper(item) && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
       {item.read ? '未読にする' : '既読にする'}
-    </DropdownMenuItem>
+    </DropdownMenuItem>}
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setRenaming({ itemId: item.id, title: item.title, expectedTitle: item.title })}>改名</DropdownMenuItem>
     <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => editTags('replace', [item.id])}>タグを編集</DropdownMenuItem>
     {item.kind === 'pdf' && !item.ownerId && (
@@ -704,14 +706,11 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     </div>
 
     <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2.5 pb-1.5 text-xs">
-      <div role="group" aria-label="表示する資料" className="mr-auto flex min-w-0 items-center gap-1">
-        {([['all', 'すべて', null], ['unread', '未読', unreadCount]] as const).map(([read, label, count]) => (
-          <button key={read} type="button" aria-pressed={display.query.read === read} title={read === 'unread' ? '既読にしていない資料だけを表示' : 'すべての資料を表示'}
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors touch:h-9 ${display.query.read === read ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-foreground/6 hover:text-foreground'}`}
-            onClick={() => { void library.query.setQuery({ read }); }}>
-            {label}{!!count && <span className="tabular-nums opacity-75">{count}</span>}
-          </button>
-        ))}
+      <div className="mr-auto flex min-w-0 items-center gap-1">
+        {display.query.read !== 'all' && <button type="button" aria-label={`${display.query.read === 'read' ? '既読' : '未読'}の絞り込みを解除`} title="読書状態の絞り込みを解除"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-accent pr-1.5 pl-2.5 font-medium touch:h-9" onClick={() => { void library.query.setQuery({ read: 'all' }); }}>
+          {display.query.read === 'read' ? '既読' : '未読'}<X className="size-3 shrink-0" />
+        </button>}
         {display.query.tag && <button type="button" aria-label={`タグ「${display.query.tag}」の絞り込みを解除`} title="タグの絞り込みを解除"
           className="inline-flex h-7 min-w-0 items-center gap-1 rounded-full bg-accent pr-1.5 pl-2.5 font-medium touch:h-9" onClick={() => { void library.query.setQuery({ tag: '' }); }}>
           <span className="truncate">{display.query.tag}</span><X className="size-3 shrink-0" />
@@ -769,8 +768,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
         </div>
         <div className="flex flex-wrap gap-1">
           {awaiting && <Button type="button" variant="outline" size="xs" onClick={() => { void receiveFirst(checkedIds); }}>先に受け取る</Button>}
-          <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => { void library.setRead(checkedIds, true); }}>既読にする</Button>
-          <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => { void library.setRead(checkedIds, false); }}>未読にする</Button>
+          <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen || !checkedPapers.length} onClick={() => { void library.setRead(checkedPapers, true); }}>既読にする</Button>
+          <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen || !checkedPapers.length} onClick={() => { void library.setRead(checkedPapers, false); }}>未読にする</Button>
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => editTags('add', checkedIds)}>タグを追加</Button>
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen} onClick={() => editTags('remove', checkedIds)}>タグを削除</Button>
           <Button type="button" variant="outline" size="xs" disabled={!canEdit || formOpen || checkedIds.some(id => !!itemById.get(id)?.ownerId)}
@@ -963,8 +962,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
         const snippet = display.flat ? display.snippets[item.id] : undefined;
         // While a search lists the matches, the title shows which words matched.
         const titleQuery = display.flat ? display.query.text.trim() : '';
-        return <ArrivingPaperRow repository={binding.repository} resourceId={item.resourceId} itemId={item.id} shelf={binding.shelf} level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
-          kind={item.kind} unread={!item.read && item.kind === 'pdf'} selecting={checkedIds.length > 0} expandable={!!row?.expandable} expanded={!!row?.expanded}
+        return <ArrivingPaperRow repository={binding.repository} resourceId={item.resourceId} level={(row?.depth ?? 0) + 1} active={isCurrent} selected={isChecked}
+          kind={item.kind} selecting={checkedIds.length > 0} expandable={!!row?.expandable} expanded={!!row?.expanded}
           onToggle={actions?.toggle}
           onContextMenu={event => openContextMenu(event, 'item', item.id, actions?.startMove)}
           onClick={() => { if (enabled && !opening && (!selected.busy || navigation.isRestoring()) && !formOpen) void open(item.id); }}
@@ -976,7 +975,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
                 setChecked(values => nextSelected ? values.includes(item.id) ? values : [...values, item.id] : values.filter(value => value !== item.id)); }} />
           }
           label={
-            <button type="button" className={`w-full text-left ${item.read || item.kind !== 'pdf' ? 'font-medium text-foreground/85' : 'font-semibold text-foreground'}`}
+            <button type="button" className="w-full text-left font-medium text-foreground/85"
               title={item.title}
               disabled={!enabled || opening || selected.busy && !navigation.isRestoring() || formOpen}
               aria-current={isCurrent ? 'page' : undefined}
