@@ -12,7 +12,7 @@ import { pageExpectation } from '../../runtime/edits/documentPages';
 import { notebookInsert, notebookDuplicate, notebookMove, notebookRemove, notebookApplyPaper } from '../notebooks/canonicalNotebookPages';
 import { ReaderSession, type ReaderViewport } from './ReaderSession';
 import { projectReferenceAnnotations, referenceTarget } from './reference/readerReference';
-import { useDocumentReadingPlace } from './navigation/useDocumentReadingPlace';
+import { measureReaderPane, useDocumentReadingPlace } from './navigation/useDocumentReadingPlace';
 import { useDocumentReferencePlace } from './reference/useDocumentReferencePlace';
 import { useDocumentCompanionPlace } from './navigation/useDocumentCompanionPlace';
 import { ReadingLanding } from './ReadingLanding';
@@ -42,7 +42,7 @@ import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
 import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../library/useLibraryItemTitle';
 import { useLibraryItemRead } from '../library/useLibraryItemRead';
 import type { AnnotationLocationRequest } from './navigation/annotationLocation';
-import { useDocumentPdfAsset } from './useDocumentPdfAsset';
+import { useDocumentPdfAsset, useOtherSidePdf } from './useDocumentPdfAsset';
 import type { DocumentLibraryView, DocumentSurfaceView, DocumentPdfSelectionController, DocumentPdfSelectionSurface } from './DocumentLibraryView';
 export type { DocumentLibraryView, DocumentSurfaceView } from './DocumentLibraryView';
 
@@ -68,6 +68,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   // The "added" notice dismisses itself from the mounted view; leaving the document must not leave it to reappear on return.
   useEffect(() => () => { const now = append.getSnapshot(); if (now.phase === 'accepted' && !now.error) append.dismiss(); }, [append]);
   const [includeInk, setIncludeInk] = useState(true);
+  const [pdfSearchRequest, setPdfSearchRequest] = useState<{ text: string; pageId: string } | null>(null);
   const [pdfSearchHit, setPdfSearchHit] = useState<import('./pdf/pdfTextSearch').PdfSearchHit | null>(null);
   const registry = useSyncExternalStore(binding.sessions.subscribe, binding.sessions.getSnapshot, binding.sessions.getSnapshot);
   const replication = useSyncExternalStore(binding.replication.subscribe, binding.replication.getSnapshot, binding.replication.getSnapshot);
@@ -204,6 +205,12 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     active: () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active && binding.sessions.getSnapshot().ready,
     inputBlocked: () => nativeGestureActive.current || hasPdfPointerContact(rootRef.current) || isPdfPointerDraining(rootRef.current) || !append.canLeave() || !translationCanLeave() });
   notebookImportGuard.current = notebookImport.canLeave;
+  // The import holds the view until it has finished, so the page it replaced is taken over only then.
+  const importing = notebookImport.state.phase !== 'idle';
+  useLayoutEffect(() => {
+    if (!importing && state.document) reader.reconcileDocument(state.document, draftPageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- every other change is taken over by the effect above
+  }, [importing]);
   const preferences = useWorkspacePreferences();
   const continuous = useSyncExternalStore(preferences?.subscribe ?? noSubscription, () => preferences?.getSnapshot().value.continuousPages === true);
   const documentModel = reader.documentModel, stackSurface = reading.activeSurface, stackFilter = reading.translatedOnly;
@@ -318,6 +325,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     capturePlace();
     const result = reader.jumpSurface(citation.target.surface, resolved.page.id, citation.target.reading?.place ?? resolved.place ?? undefined, citation.target.backgroundRevision, citation.target.reading?.toEnd);
     if (citation.target.reading && result.status !== 'blocked') setIgnored(citation.target.reading.time);
+    if (citation.target.find && result.status !== 'blocked') setPdfSearchRequest({ text: citation.target.find, pageId: resolved.page.id });
     navigation.completeCitation(citation.id, result.status === 'blocked' ? result.reason : undefined);
   }, [navigation, citation, initialized, state.ready, state.document, session, reader, binding.repository.scope.libraryId, capturePlace]);
   useEffect(() => {
@@ -464,6 +472,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const [referenceAttempt, setReferenceAttempt] = useState(0);
   const referenceAsset = useDocumentPdfAsset(binding.repository, placement === 'right' ? referencePage : null, referenceAttempt);
   const asset = reading.activeSurface === 'translated' ? translatedAsset : originalAsset;
+  // What the pane shows after 「原文」/「訳文」 is pressed; in 左右 both are shown already.
+  const otherSidePage = reading.display === 'split' ? null : companionPage;
+  const otherSidePdf = useOtherSidePdf(binding.repository, otherSidePage, asset.asset);
+  const otherSide = useMemo(() => otherSidePdf && otherSidePage ? { pdf: otherSidePdf, page: otherSidePage } : null, [otherSidePdf, otherSidePage]);
   const selectionAssets = useRef({ original: originalAsset.asset, translated: translatedAsset.asset });
   selectionAssets.current = { original: originalAsset.asset, translated: translatedAsset.asset };
   const assetError = originalAsset.error || translatedAsset.error;
@@ -750,7 +762,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
       inkGesture: surface === 'original' ? originalInkGesture : translatedInkGesture,
       inkGestureRef: surface === 'original' ? originalInkGestureRef : translatedInkGestureRef,
-      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null, neighbours: neighbours(surface),
+      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null, neighbours: neighbours(surface), otherSide: active ? otherSide : null,
       editable: active && targetInk.ready && !deleted, reportViewport: metrics => {
         if (active) reportViewport(metrics);
         else if (targetPage) companionPlace.viewportReady(`${targetPage.id}:${targetPage.backgroundRevision}`, metrics);
@@ -883,13 +895,18 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         return reader.jumpSurface(current.activeSurface, target.id, y === undefined ? undefined : { x: .5, y }, target.backgroundRevision).status !== 'blocked';
       },
     },
-    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null), navigate: hit => {
+    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null),
+      request: pdfSearchRequest, accept: () => setPdfSearchRequest(null), navigate: (hit, arriving) => {
       if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canMoveView() || !append.canLeave()) return false;
       const surface = reading.activeSurface;
       const current = surface === 'translated' ? session.getSnapshot().document?.translation?.pages : session.getSnapshot().document?.pages;
       if (!current?.some(value => value.id === hit.pageId && value.backgroundRevision === hit.backgroundRevision)) return false;
       capturePlace();
-      const result = reader.jumpSurface(surface, hit.pageId, hit.y === undefined ? undefined : { x: .5, y: hit.y }, hit.backgroundRevision);
+      // The search floats over the top of the page: words that are marked stay clear of it, but in view however large the page.
+      const view = paneRef.current && measureReaderPane(paneRef.current);
+      const lift = view && view.page.height > 0 ? Math.min(.15, .3 * view.clientHeight / view.page.height) : .15;
+      const y = hit.y !== undefined && hit.rects ? Math.max(0, hit.y - lift) : hit.y;
+      const result = reader.jumpSurface(surface, hit.pageId, y === undefined ? undefined : { x: .5, y }, hit.backgroundRevision, false, !arriving);
       if (result.status !== 'blocked') setPdfSearchHit(hit);
       return result.status !== 'blocked';
     } },

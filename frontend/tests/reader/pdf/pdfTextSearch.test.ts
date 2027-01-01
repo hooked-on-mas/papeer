@@ -8,6 +8,12 @@ test('search returns original UTF-16 offsets for normalized graphemes and expans
   assert.deepEqual(findPdfTextMatches('😀 Cafe\u0301 Ａ ﬃ', 'ffi').matches, [{ start: 11, end: 12 }]);
 });
 
+test('words are found together where a line ends between them, at their places in the page', () => {
+  const text = 'a wheel \nloader and  a ﬁne\r\nwheel loader';
+  assert.deepEqual(findPdfTextMatches(text, 'wheel  loader').matches.map(({ start, end }) => text.slice(start, end)), ['wheel \nloader', 'wheel loader']);
+  assert.deepEqual(findPdfTextMatches(text, 'fine wheel').matches.map(({ start, end }) => text.slice(start, end)), ['ﬁne\r\nwheel']);
+});
+
 test('successive words in the same PDF page keep the original character positions', async () => {
   const { searchPdfPages } = await import('../../../src/features/reader/pdf/pdfTextSearch.ts');
   const source = { text: 'ﬃ 研究 Cafe\u0301', anchors: [] };

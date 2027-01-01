@@ -12,4 +12,5 @@ export function PdfDocument({ options, ...props }: ComponentProps<typeof Documen
   return <Document {...props} suspense={false} options={resolved} />;
 }
 
-export { Page as PdfPage };
+/** With `pdf` it needs no PdfDocument around it. */
+export function PdfPage(props: ComponentProps<typeof Page>) { return <Page suspense={false} {...props} />; }

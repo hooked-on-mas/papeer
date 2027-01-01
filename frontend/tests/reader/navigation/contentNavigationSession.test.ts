@@ -232,6 +232,15 @@ test('citations are cloned, validated and completed by exact request identity', 
   nav.completeCitation(request.id, 'landing-failed'); assert.equal(nav.getSnapshot().citation, null); assert.equal(nav.getSnapshot().error, 'landing-failed');
 });
 
+test('words to look up go along with the way there, not with the way back', async () => {
+  const { doc, note, target, create } = await setup(); const nav = create(); nav.registerCurrent(doc.id, clean());
+  assert.equal((await nav.openCitation(target, 'wheel loader')).status, 'applied');
+  assert.equal(nav.getSnapshot().citation!.target.find, 'wheel loader'); nav.completeCitation(nav.getSnapshot().citation!.id);
+  await nav.openDocument(note.id); nav.registerCurrent(note.id, clean());
+  assert.equal((await nav.back()).status, 'applied');
+  assert.deepEqual(nav.getSnapshot().citation!.target, target);
+});
+
 test('catalog deletion, ambiguous catalog and read failure retain the source', async () => {
   for (const failure of ['deleted', 'heads', 'read'] as const) {
     const { repository, scope, doc, note, create } = await setup();

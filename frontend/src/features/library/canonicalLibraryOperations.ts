@@ -352,6 +352,13 @@ export function normalizeBibliographyField(field: LibraryBibliographyField, valu
   throw new EditRejected('library-bibliography-unsupported');
 }
 
+/** What of these a person could have typed in as well; the rest is dropped. */
+export function validBibliography(values: LibraryBibliographyValues): Record<string, string> {
+  return Object.fromEntries(BIBLIOGRAPHY_FIELDS.flatMap(field => {
+    try { const value = normalizeBibliographyField(field, values[field] ?? ''); return value ? [[field, value]] : []; } catch { return []; }
+  }));
+}
+
 export function updateLibraryBibliography(snapshot: LibrarySnapshot, itemId: string, values: LibraryBibliographyValues,
   expectedMetadata?: Readonly<Partial<Record<LibraryBibliographyField, string>>>): LibraryChange[] {
   const item = liveItems(snapshot, [itemId])[0];

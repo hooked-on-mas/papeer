@@ -9,6 +9,7 @@ import { LibraryCatalogPanel } from '../library/catalog/LibraryCatalogPanel';
 import { useFirstReceive } from '../library/useFirstReceive';
 import { AnnotationBrowserConnection } from '../library/annotations/AnnotationBrowserConnection';
 import { resolveLibraryContentKind } from './libraryContentKind';
+import { openPdfs } from './pdf/openPdfs';
 import { AttachmentLibraryView } from './AttachmentLibraryView';
 import { WorkspaceCommandSession } from '../workspace/WorkspaceCommandSession';
 import { WorkspaceCommandContext, useWorkspaceFocusGuard } from '../workspace/WorkspaceCommandContext';
@@ -108,6 +109,8 @@ function NavigableLibraryContent(props: {
   const binding = useMemo<DocumentLibraryBinding | null>(() => state.documentId === null ? null : ({ ...base, get replication() { return base.replication; }, documentId: state.documentId, catalogVersion: state.catalogVersion ?? undefined }),
     [base, state.documentId, state.catalogVersion]);
   useEffect(() => { void base.sessions.initialize(); }, [base.sessions]);
+  // The papers read last stay open while their library is.
+  useEffect(() => openPdfs.keepFor(repository), [repository]);
   useLayoutEffect(() => {
     const show = () => navigation.setAvailable(true), hide = () => navigation.setAvailable(false);
     show(); window.addEventListener('pageshow', show); window.addEventListener('pagehide', hide);

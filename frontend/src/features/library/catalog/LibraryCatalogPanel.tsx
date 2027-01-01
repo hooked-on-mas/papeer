@@ -57,8 +57,12 @@ const selectRenameTarget = (input: HTMLInputElement) => {
   input.setSelectionRange(0, end > 0 ? end : value.length);
 };
 
+/** Conditions that change what the list shows. The order by matches does so only together with words. */
+const narrowed = ({ text, scope, tag, read, sort, descending }: LibraryQuery) => scope !== 'metadata' || tag !== '' || read !== 'all'
+  || (sort === 'matches' ? !!text.trim() : sort !== 'position' || descending);
+
 const readLibraryPdfText: LibraryPdfTextExtractor = async (...args) => (await import('../query/libraryPdfText')).readLibraryPdfText(...args);
-const guessPdfTitle = async (bytes: Uint8Array, fileName: string) => (await import('../pdfTitleReader')).guessPdfTitle(bytes, fileName);
+const readPdfDetails = async (bytes: Uint8Array, fileName: string) => (await import('../pdfDetailsReader')).readPdfDetails(bytes, fileName);
 
 /** The same catalog and creation authority surrounds both host-specific rendering adapters. */
 export function LibraryCatalogPanel({ binding, navigation, selection, receiving, onItemOpen }: {
@@ -80,8 +84,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const showSuspended = replication.suspended && !replication.starting && !localOnly;
   const selected = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
   const [createDraft, setCreateDraft] = useState<{ title: string; kind: LibraryCreateInput['kind'] } | null>(null);
-  const [filtersOpen, setFiltersOpen] = useState(() => display.query.scope !== 'metadata' || display.query.tag !== ''
-    || display.query.read !== 'all' || display.query.sort !== 'position' || display.query.descending);
+  const [filtersOpen, setFiltersOpen] = useState(() => narrowed(display.query));
   const [opening, setOpening] = useState(false);
   // 本文も検索 widens one search only; clearing the words goes back to the quick name search.
   const widened = useRef(false);
@@ -249,8 +252,8 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   useEffect(() => {
     if (enabled && replication.received && active.current) void library.refresh();
   }, [enabled, replication.received, library]);
-  // place: the page of a text match; if that page cannot be shown, the item still opens as usual.
-  const open = async (id: string, place?: LibraryCorpusPlace) => {
+  // place: the page of a text match, and the words to mark on it; if that page cannot be shown, the item still opens as usual.
+  const open = async (id: string, place?: LibraryCorpusPlace, find?: string) => {
     if (!enabled || opening || formOpen) return;
     setOpening(true);
     try {
@@ -259,7 +262,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       if (!item) return;
       if (place) {
         const result = await navigation.openCitation({ libraryId: binding.repository.scope.libraryId, documentId: id,
-          pageId: place.pageId, backgroundRevision: place.backgroundRevision, surface: place.surface });
+          pageId: place.pageId, backgroundRevision: place.backgroundRevision, surface: place.surface }, find);
         if (result.status !== 'blocked') { if (navigation.getSnapshot().documentId === id) onItemOpen?.(); return; }
       }
       const version = catalog.heads.length > 1 ? catalog.selectedVersion ?? undefined : undefined;
@@ -361,7 +364,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
   const importPdf = async (file: File) => {
     const folderId = selectedFolder?.id ?? null;
     revealFolder(folderId);
-    const saved = await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) });
+    const saved = await library.importPdf({ name: file.name, folderId, inspect: bytes => readPdfDetails(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) });
     const id = library.getSnapshot().createdId; if (saved && id) await open(id);
   };
   // Imports in order and opens the last one; a failure stops the rest.
@@ -372,7 +375,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     try {
       for (const [index, file] of files.entries()) {
         if (files.length > 1) setImportProgress(`PDFを取り込み中（${index + 1} / ${files.length}） ${file.name}`);
-        if (!await library.importPdf({ name: file.name, folderId, inferTitle: bytes => guessPdfTitle(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
+        if (!await library.importPdf({ name: file.name, folderId, inspect: bytes => readPdfDetails(bytes, file.name), read: async () => new Uint8Array(await file.arrayBuffer()) })) break;
         last = library.getSnapshot().createdId ?? last;
       }
     } finally { setImportProgress(''); }
@@ -501,8 +504,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     checkedIds.every(id => { const item = itemById.get(id); return item?.kind === 'pdf' && !item.ownerId; })
     || (checkedIds.length === 1 && (() => { const item = itemById.get(checkedIds[0]); return !!item && !item.ownerId && (item.kind === 'markdown' || item.kind === 'notebook'); })())
   );
-  const hasActiveFilters = display.query.scope !== 'metadata' || display.query.tag !== '' || display.query.read !== 'all'
-    || display.query.sort !== 'position' || display.query.descending;
+  const hasActiveFilters = narrowed(display.query);
   const allTags = useMemo(
     () => [...new Set([...state.items.flatMap(item => item.tags), ...(display.query.tag ? [display.query.tag] : [])])].sort(),
     [state.items, display.query.tag],
@@ -674,12 +676,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
           <span className="text-muted-foreground">並び順</span>
           <NativeSelect aria-label="資料の並び順" className="h-8 text-xs" value={display.query.sort}
             onChange={event => { void library.query.setQuery({ sort: event.target.value as LibraryQuery['sort'] }); }}>
-            <option value="position">手動の並び順</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option>
+            <option value="position">手動の並び順</option><option value="title">名前</option><option value="year">出版年</option><option value="author">筆頭著者</option><option value="matches">検索語の一致が多い順</option>
           </NativeSelect>
         </label>
         <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1 pb-1">
           <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-            <input type="checkbox" aria-label="資料を降順に表示" checked={display.query.descending}
+            <input type="checkbox" aria-label="資料を降順に表示" checked={display.query.descending && display.query.sort !== 'matches'} disabled={display.query.sort === 'matches'}
               onChange={event => { void library.query.setQuery({ descending: event.target.checked }); }} />降順
           </label>
           <Button type="button" variant="ghost" size="xs" className="whitespace-nowrap" onClick={() => { void library.query.clear(); }}>表示条件を解除</Button>
@@ -818,7 +820,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
           <span className="font-medium text-foreground">{display.ids.length}件一致</span>
           <span>本文を検索中…{display.progress && ' ' + display.progress.done + ' / ' + display.progress.total + '件'}</span>
         </p>}
-        {display.flat && !display.loading && <p role="status" className="text-muted-foreground">{display.ids.length}件の資料が一致</p>}
+        {display.flat && !display.loading && <p role="status" className="text-muted-foreground">{display.ids.length}件の資料が一致
+          {/* Most useful for the text of the papers, where nearly every one has the word somewhere. */}
+          {display.query.text.trim() && display.query.scope !== 'metadata' && display.ids.length > 1 && <> <Button type="button" variant="link" size="xs" className="h-auto px-0"
+            onClick={() => { void library.query.setQuery(display.query.sort === 'matches' ? { sort: 'position', descending: false } : { sort: 'matches' }); }}>
+            {display.query.sort === 'matches' ? '手動の並び順に戻す' : '一致の多い順に並べる'}</Button></>}
+        </p>}
         {display.query.scope === 'metadata' && display.query.text && !display.loading && <p className="text-muted-foreground">
           名前・タグ・書誌情報を検索しています。<Button type="button" variant="link" size="xs" className="h-auto px-0"
             onClick={() => { widened.current = true; void library.query.setQuery({ scope: 'all' }); }}>本文も検索</Button>
@@ -986,11 +993,12 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
             aria-label={snippet.place ? `「${item.title}」の${snippetPlaceLabel(snippet)}の一致箇所を開く` : `「${item.title}」の一致箇所を開く`}
             className="mt-1 block w-full rounded border-l-2 border-input py-0.5 pl-2 text-left text-xs leading-[1.4] text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-60"
             onPointerDown={event => event.stopPropagation()}
-            onClick={event => { event.stopPropagation(); void open(item.id, snippet.place); }}>
-            <span className="line-clamp-2 break-words">
+            onClick={event => { event.stopPropagation(); void open(item.id, snippet.place, snippet.kind === 'body' ? snippet.hit : undefined); }}>
+            <span className="line-clamp-3 break-words">
               {snippet.place && <span className="mr-1 font-medium tabular-nums text-foreground/70">{snippetPlaceLabel(snippet)}</span>}
+              {/* Before the text, which may be cut off. */}
+              {snippet.more > 0 && <span className="mr-1 whitespace-nowrap tabular-nums">ほか{snippet.more}件{snippet.apart && '（語は別々）'}</span>}
               {snippet.before}<mark className="rounded-sm bg-warning/25 px-0.5 text-foreground">{snippet.hit}</mark>{snippet.after}
-              {snippet.more > 0 && <span className="ml-1 whitespace-nowrap">ほか{snippet.more}件</span>}
             </span>
           </button>}
           tags={item.tags.length > 0 && item.tags.map(tag => <TagChip key={tag} name={tag} compact tabIndex={-1} onClick={() => { void library.query.setQuery({ tag }); }} />)}

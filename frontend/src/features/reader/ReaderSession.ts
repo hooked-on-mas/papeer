@@ -430,7 +430,8 @@ export class ReaderSession {
     }
     return { status: 'applied' };
   }
-  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string, toEnd = false): ReaderSurfaceResult {
+  /** `recordHistory` is off for the last part of a jump that is in the history already. */
+  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string, toEnd = false, recordHistory = true): ReaderSurfaceResult {
     if (!this.canNavigate()) return { status: 'blocked', reason: 'reader-input-active' };
     if (!['original', 'translated'].includes(surface) || !validId(actualPageId) || at !== undefined && !place(at))
       return { status: 'blocked', reason: 'reader-location' };
@@ -447,7 +448,7 @@ export class ReaderSession {
     if (current.pageId === pageId && this.state.activeSurface === surface && (current.place || current.toEnd === target.toEnd)
       && current.backgroundRevision === target.backgroundRevision && JSON.stringify(current.place) === JSON.stringify(target.place)
       && (!this.state.translatedOnly || this.navigationPageIds.includes(pageId))) return { status: 'unchanged' };
-    this.navigate(target);
+    this.navigate(target, recordHistory);
     if (this.state.display !== 'split' && this.state.display !== surface) this.update({ display: surface }, true, true);
     return { status: 'applied' };
   }

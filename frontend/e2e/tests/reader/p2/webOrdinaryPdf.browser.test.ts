@@ -187,4 +187,12 @@ for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one unde
     if (await mark.isVisible()) { const page = await reopened.locator('[data-pdf-surface]').boundingBox(); assert.ok(page); await reopened.mouse.click(page.x + page.width - 5, page.y + page.height / 2); }
     await mark.waitFor({ state: 'detached' });
   }
+  // A page that is replaced is shown at once, not only after the next change to the document.
+  const heading = reopened.locator('.react-pdf__Page__textContent').filter({ hasText: 'Adaptive Control' });
+  await heading.waitFor();
+  await reopened.getByLabel('差し替える原文PDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures', title));
+  await reopened.getByRole('button', { name: 'PDFページを適用', exact: true }).click();
+  await heading.waitFor({ state: 'detached' });
+  // Closing the form lays the page out anew, which empties its words for a moment.
+  await reopened.waitForTimeout(1000); assert.equal(await heading.count(), 0);
 });

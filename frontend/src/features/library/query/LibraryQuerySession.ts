@@ -1,13 +1,15 @@
 import type { LibraryItem } from '../../../runtime/edits/contracts.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
 import type { EditScope } from '../../../runtime/edits/ports.ts';
-import { findLibrarySnippet, type LibrarySnippet } from './librarySnippet.ts';
+import { countLibraryMatches, findLibrarySnippet, type LibrarySnippet } from './librarySnippet.ts';
 
 export type { LibrarySnippet } from './librarySnippet.ts';
 
 export type LibraryQuery = {
   text: string; scope: 'metadata' | 'content' | 'all'; tag: string;
-  read: 'all' | 'read' | 'unread'; sort: 'position' | 'title' | 'year' | 'author'; descending: boolean;
+  read: 'all' | 'read' | 'unread';
+  /** 'matches': the more often the words are found the further up, whatever `descending` says. Without words it is 'position'. */
+  sort: 'position' | 'title' | 'year' | 'author' | 'matches'; descending: boolean;
 };
 export interface LibraryQueryPreferencePort { readonly scope: EditScope; read(): unknown; write(value: LibraryQuery): void }
 /** Where a piece of text sits, in the form a citation link needs. number is 1-based within its surface. */
@@ -16,7 +18,7 @@ export type LibraryCorpusPlace = { pageId: string; backgroundRevision: string; s
 export type LibraryCorpusSegment = { text: string; kind: 'body' | 'annotation' | 'note'; place?: LibraryCorpusPlace };
 export type LibraryCorpusEntry = { itemId: string; text: string; segments?: readonly LibraryCorpusSegment[]; status: 'complete' | 'partial' | 'missing' | 'unsupported' };
 export type ReuseResult = (itemId: string, revision: string) => boolean;
-type Match = { revision: string; metadata: string; found: boolean; snippet?: LibrarySnippet };
+type Match = { revision: string; metadata: string; found: number; snippet?: LibrarySnippet };
 /** Read-only, scoped acquisition. Matching, filtering and ordering never belong to a host adapter. */
 export interface LibraryCorpusPort {
   read(items: readonly LibraryItem[], signal: AbortSignal, report?: (entry: LibraryCorpusEntry) => void): Promise<readonly LibraryCorpusEntry[]>;
@@ -40,7 +42,7 @@ export function decodeLibraryQuery(raw: unknown): LibraryQuery {
     || typeof value.text !== 'string' || value.text.length > 1000 || typeof value.tag !== 'string' || Array.from(value.tag).length > 200
     || typeof value.scope !== 'string' || !['metadata', 'content', 'all'].includes(value.scope)
     || typeof value.read !== 'string' || !['all', 'read', 'unread'].includes(value.read)
-    || typeof value.sort !== 'string' || !['position', 'title', 'year', 'author'].includes(value.sort)
+    || typeof value.sort !== 'string' || !['position', 'title', 'year', 'author', 'matches'].includes(value.sort)
     || typeof value.descending !== 'boolean') throw new Error('library-query-invalid');
   return { text: value.text, scope: value.scope as LibraryQuery['scope'], tag: value.tag, read: value.read as LibraryQuery['read'],
     sort: value.sort as LibraryQuery['sort'], descending: value.descending };
@@ -143,23 +145,33 @@ export class LibraryQuerySession {
     const query = this.state.query, tokens = normalizeLibraryText(query.text).split(/\s+/u).filter(Boolean);
     const items = this.filteredItems(query);
     const content = tokens.length > 0 && query.scope !== 'metadata';
-    const flat = tokens.length > 0 || !!query.tag || query.read !== 'all' || query.sort !== 'position' || query.descending;
+    const byMatches = query.sort === 'matches';
+    const flat = tokens.length > 0 || !!query.tag || query.read !== 'all' || !byMatches && (query.sort !== 'position' || query.descending);
     const alive = () => generation === this.generation && !controller.signal.aborted && (!content || this.active());
-    const matched = new Set<string>(), snippets: Record<string, LibrarySnippet> = {};
-    const matches = (item: LibraryItem, body = '') => {
-      const haystack = normalizeLibraryText([query.scope === 'content' ? '' : metadataText(item), body].join('\n'));
-      return tokens.every(token => haystack.includes(token));
+    const matched = new Map<string, number>(), snippets: Record<string, LibrarySnippet> = {};
+    /** 0 without every word. With the words together as typed it is always more than without. */
+    const matches = (item: LibraryItem, entry?: LibraryCorpusEntry) => {
+      const name = query.scope === 'content' ? '' : metadataText(item), haystack = normalizeLibraryText([name, entry?.text ?? ''].join('\n'));
+      if (!tokens.every(token => haystack.includes(token))) return 0;
+      const snippet = findLibrarySnippet(entry?.segments, tokens), side = snippet?.place?.surface;
+      if (snippet) snippets[item.id] = Object.freeze(snippet);
+      // Counted on the side the excerpt is from, as the row says: a translation says the same again.
+      const own = entry?.segments?.filter(segment => !side || !segment.place || segment.place.surface === side);
+      const { together, words } = countLibraryMatches(own && own.length < entry!.segments!.length
+        ? normalizeLibraryText([name, ...own.map(segment => segment.text)].join('\n')) : haystack, tokens);
+      return together ? 1e9 + together : Math.max(1, words);
     };
     const ordered = [...items].sort((a, b) => {
       const order = query.sort === 'title' ? compare(normalizeLibraryText(a.title), normalizeLibraryText(b.title))
         : query.sort === 'year' || query.sort === 'author' ? compare(normalizeLibraryText(a.metadata[query.sort] ?? ''), normalizeLibraryText(b.metadata[query.sort] ?? '')) : a.position - b.position;
-      return (query.descending ? -order : order) || compare(a.id, b.id);
+      return (query.descending && !byMatches ? -order : order) || compare(a.id, b.id);
     });
-    if (query.scope !== 'content' || !content) for (const item of items) if (matches(item)) matched.add(item.id);
+    if (query.scope !== 'content' || !content) for (const item of items) { const found = matches(item); if (found) matched.set(item.id, found); }
     const published = new Set<string>();
     const results = (finished = false) => {
       // Preserve row positions while the user can already open a hit. Apply the chosen sort once at completion.
       const ids = ordered.filter(item => matched.has(item.id)).map(item => item.id);
+      if (byMatches && (finished || !content)) ids.sort((a, b) => matched.get(b)! - matched.get(a)!);
       if (!finished) for (const id of ids) published.add(id);
       return { ids: Object.freeze(finished ? ids : [...published]), snippets: Object.freeze({ ...snippets }) };
     };
@@ -192,7 +204,7 @@ export class LibraryQuerySession {
       revisions.set(id, revision);
       if (!prior || !item || prior.revision !== revision || prior.metadata !== metadata(item)) return false;
       byId.set(id, 'complete'); next.set(id, prior);
-      if (prior.found) matched.add(id);
+      if (prior.found) matched.set(id, prior.found);
       if (prior.snippet) snippets[id] = prior.snippet;
       changed(); return true;
     };
@@ -200,14 +212,11 @@ export class LibraryQuerySession {
       if (!alive() || byId.has(entry.itemId)) return;
       const item = catalog.get(entry.itemId); if (!item) return;
       byId.set(item.id, entry.status);
-      if (matches(item, entry.text)) {
-        matched.add(item.id);
-        const snippet = findLibrarySnippet(entry.segments, tokens);
-        if (snippet) snippets[item.id] = Object.freeze(snippet);
-      }
+      const found = matches(item, entry);
+      if (found) matched.set(item.id, found);
       const revision = revisions.get(item.id);
       if (entry.status === 'complete' && revision) next.set(item.id, {
-        revision, metadata: metadata(item), found: matched.has(item.id), snippet: snippets[item.id],
+        revision, metadata: metadata(item), found: matched.get(item.id) ?? 0, snippet: snippets[item.id],
       });
       changed();
     };

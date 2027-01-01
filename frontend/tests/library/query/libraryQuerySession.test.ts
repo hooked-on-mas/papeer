@@ -192,6 +192,37 @@ test('content matches carry a one-line excerpt with its page; name-only matches 
   await query.setQuery({ scope: 'metadata' }); assert.deepEqual(query.getSnapshot().snippets, {});
 });
 
+test('ordering by matches counts the words, puts them as typed first, and settles once everything has been read', async () => {
+  const body = (itemId: string, ...texts: string[]): LibraryCorpusEntry => ({ itemId, status: 'complete', text: texts.join('\n'), segments: texts.map(text => ({ text, kind: 'body' })) });
+  const entries = [body('few', 'path planning'), body('apart', 'path path path path, then planning'), body('many', 'a path', 'planning of a path\nplanning, path planning'), body('none', 'path')];
+  let finish = () => {};
+  const query = new LibraryQuerySession({ read: async (_, __, report) => { for (const entry of entries) report!(entry); await new Promise<void>(resolve => { finish = resolve; }); return []; } });
+  await query.setCatalog(entries.map(({ itemId }, position) => item(itemId, itemId, { position })));
+  // Descending belongs to the other orders: the most matches are always at the top.
+  const work = query.setQuery({ scope: 'content', text: 'Path planning', sort: 'matches', descending: true });
+  await new Promise(resolve => setTimeout(resolve, 130));
+  assert.deepEqual(query.getSnapshot().ids, ['few', 'apart', 'many'], 'rows do not move while results still come in');
+  finish(); await work; assert.deepEqual(query.getSnapshot().ids, ['many', 'few', 'apart']);
+  // The excerpt is from where the words stand together, and says how often they do elsewhere.
+  const { hit, more } = query.getSnapshot().snippets.many; assert.deepEqual([hit, more], ['path planning', 1]);
+  assert.deepEqual([query.getSnapshot().snippets.apart.more, query.getSnapshot().snippets.apart.apart], [4, true]);
+  await query.setQuery({ text: '' }); assert.equal(query.getSnapshot().flat, false); assert.deepEqual(query.getSnapshot().ids, ['few', 'apart', 'many', 'none']);
+  assert.equal(decodeLibraryQuery({ ...query.getSnapshot().query }).sort, 'matches');
+});
+
+test('a word the translation keeps is counted once, on the side the excerpt is from', async () => {
+  const part = (text: string, surface: 'original' | 'translated') => ({ text, kind: 'body' as const, place: { pageId: surface, backgroundRevision: 'rev', surface, number: 1 } });
+  const entry = (itemId: string, ...segments: ReturnType<typeof part>[]): LibraryCorpusEntry => ({ itemId, status: 'complete', text: segments.map(segment => segment.text).join('\n'), segments });
+  const query = new LibraryQuerySession({ read: async () => [entry('translated', part('PPO and PPO', 'original'), part('PPO と PPO を使う', 'translated')), entry('plain', part('PPO, PPO, PPO', 'original'))] });
+  await query.setCatalog([item('translated', 'A', { position: 0 }), item('plain', 'B', { position: 1 })]);
+  await query.setQuery({ scope: 'content', text: 'PPO', sort: 'matches' });
+  const { ids, snippets } = query.getSnapshot();
+  assert.deepEqual(ids, ['plain', 'translated']); assert.deepEqual([snippets.translated.more, snippets.plain.more], [1, 2]);
+  await query.setQuery({ text: '使う' }); assert.deepEqual([query.getSnapshot().snippets.translated.place?.surface, query.getSnapshot().snippets.translated.more], ['translated', 0]);
+  // Found only across the two sides, it is still found.
+  await query.setQuery({ text: 'and 使う' }); assert.deepEqual(query.getSnapshot().ids, ['translated']);
+});
+
 test('widening keeps titles available while body results come in, and ignores a cancelled scan', async () => {
   const gate = deferred<readonly LibraryCorpusEntry[]>();
   let deliver!: (entry: LibraryCorpusEntry) => void;
