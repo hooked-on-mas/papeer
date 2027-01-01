@@ -98,6 +98,7 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
   const resource = useMemo(() => ({ key: resourceKey }), [resourceKey]);
   const source = useMemo(() => ({ asset, resource }), [asset, resource]);
   const [linkDocument, setLinkDocument] = useState<{ resource: object; value: PDFDocumentProxy } | null>(null);
+  const translation = useRef<{ resource: object; info: Promise<Map<string, unknown> | null> } | null>(null);
   const [linkPage, setLinkPage] = useState<{ source: object; value: PDFPageProxy } | null>(null);
   const [inspectedDocument, setInspectedDocument] = useState<object | null>(null);
   const [inspectedPage, setInspectedPage] = useState<object | null>(null);
@@ -131,19 +132,10 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
   const text = useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, stacked, pageRef, settled, onPdfTextSurface, refitAfterFonts });
   useLayoutEffect(() => {
     const binding = text.binding;
-    if (!binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
+    if (translated || !binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
     let active = true;
-    if (!translated) {
-      void bindSourceFormulaTex(binding.textLayer, binding.textContent, linkPage.value, pdfjs.OPS,
-        () => active && binding.isCurrent()).catch(() => { /* Some PDFs have no usable font data. */ });
-      return () => { active = false; };
-    }
-    void linkDocument.value.getMetadata().then(({ info }) => {
-      if (!active || !binding.isCurrent()) return;
-      const custom = (info as { Custom?: unknown }).Custom;
-      if (custom instanceof Map) bindFormulaTex(binding.textLayer, binding.textContent,
-        custom.get('PapeerMathV1Page' + linkPage.value.pageNumber));
-    }).catch(() => { /* Optional metadata. Plain copy still works. */ });
+    void bindSourceFormulaTex(binding.textLayer, binding.textContent, linkPage.value, pdfjs.OPS,
+      () => active && binding.isCurrent()).catch(() => { /* Some PDFs have no usable font data. */ });
     return () => { active = false; };
   }, [translated, text.binding, linkDocument, linkPage, resource, source]);
   const rasterReady = settled && rendered === drawing && failed !== drawing && failed !== resource;
@@ -240,7 +232,17 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
           documentObserver.current(Object.freeze({ resourceKey: resource.key, instance, numPages: document.numPages }));
         }
         if (active.current?.resource !== resource || !asset) return;
-        try { assertCanonicalPdfDocument(asset.binding, asset.metadata, document.numPages); setInspectedDocument(resource); setLinkDocument({ resource, value: document }); onDocumentLoad(document); }
+        try {
+          assertCanonicalPdfDocument(asset.binding, asset.metadata, document.numPages);
+          if (translated) {
+            const info = document.getMetadata().then(({ info }) => {
+              const custom = (info as { Custom?: unknown }).Custom;
+              return custom instanceof Map ? custom : null;
+            }).catch(() => null);
+            translation.current = { resource, info };
+          }
+          setInspectedDocument(resource); setLinkDocument({ resource, value: document }); onDocumentLoad(document);
+        }
         catch {
           invalidatePdfTextLayerCompletion(pageFacts.current);
           setInspectedDocument(null); setFailed(resource);
@@ -268,13 +270,18 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
         try { assertCanonicalPdfPage(asset.binding, page); setRendered(drawing); setCovering(false); releaseCanvas(preview.current); onCanvasRendered(); }
         catch { failure(); setInspectedPage(null); setFailed(source); }
       },
-      textRendered() {
+      async textRendered() {
         if (!current()) return;
         const layer = translated && pageRef.current?.querySelector<HTMLElement>('.textLayer');
         const facts = pageFacts.current;
-        if (layer && facts.text && !facts.notified) {
-          const ordered = orderTranslatedFormulas(layer, facts.text);
+        if (layer && facts.text && !facts.notified && translation.current?.resource === resource) {
+          const custom = await translation.current.info;
+          if (!current() || facts !== pageFacts.current || facts.notified || !facts.text
+            || pageRef.current?.querySelector('.textLayer') !== layer) return;
+          const number = asset?.binding.pdfPage;
+          const ordered = orderTranslatedFormulas(layer, facts.text, custom?.get('PapeerOrderV1Page' + number));
           if (ordered !== facts.text) { facts.text = ordered; onTextContent(ordered); }
+          bindFormulaTex(layer, ordered, custom?.get('PapeerMathV1Page' + number));
         }
         recordPdfTextLayerRendered(facts, pageRef.current);
         tryCompleteText();

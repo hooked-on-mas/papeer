@@ -2,8 +2,9 @@ import json
 
 import pymupdf as fitz
 
-from papeer.pdf.inline_tex import Glyph, copy_page_math, inline_tex, recover_formula
+from papeer.pdf.inline_tex import Glyph, _negated_equal, copy_page_math, inline_tex, recover_formula
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf
+from papeer.pdf.pdf_typography import searchable_text
 from test_math_layout import make_math_pdf
 
 
@@ -61,6 +62,16 @@ def test_source_page_follows_the_formula_across_a_paragraph_break():
         assert recover_formula(doc, 1, dict(formula, extra_ink=[[0, 0, 1, 1]]), indexes) == ("z", None)
 
 
+def test_search_spelling_and_mathtime_negation_match_the_visible_formula():
+    assert searchable_text("µ  …  μ") == "μ ⋯ μ"
+    row = [glyph("t", 0), glyph("\u0338", 3, face="MTSY"), glyph("=", 4, face="MTSY"), glyph("s", 12)]
+    text, recovered = _negated_equal("t\u0338 = s", row)
+    assert searchable_text(text) == "t ≠ s"
+    assert inline_tex(recovered, 30, []) == r"t\ne s"
+    row[2] = glyph("=", 9, face="MTSY")
+    assert _negated_equal("t\u0338 = s", row)[1] == row
+
+
 def test_mathtime_capitals_from_subset_encoding_survive_translation(tmp_path):
     source, output = tmp_path / "source.pdf", tmp_path / "output.pdf"
     with fitz.open() as pdf:
@@ -102,13 +113,46 @@ def test_translated_page_keeps_plain_text_and_separate_tex_when_renumbered(tmp_p
         [entry] = json.loads(pdf.xref_get_key(-1, "Info/PapeerMathV1Page1")[1])
         x, y, plain, tex = entry
         assert plain == "x k" and tex == "x_{k}"
+        order = json.loads(pdf.xref_get_key(-1, "Info/PapeerOrderV1Page1")[1])
+        assert order[1][1] == [x, y, plain]
+        after = fitz.Point(order[1][0]) * pdf[0].transformation_matrix
+        assert any(after in r + (-.1, -.1, .1, .1) for r in pdf[0].search_for("は"))
         start = fitz.Point(x, y) * pdf[0].transformation_matrix
         assert any(start in r + (-.1, -.1, .1, .1) for r in pdf[0].search_for(plain))
         retained.new_page()
         retained.insert_pdf(pdf)
         copy_page_math(pdf, 1, retained, 2)
         assert json.loads(retained.xref_get_key(-1, "Info/PapeerMathV1Page2")[1]) == [entry]
+        assert json.loads(retained.xref_get_key(-1, "Info/PapeerOrderV1Page2")[1]) == order
         info = int(pdf.xref_get_key(-1, "Info")[1].split()[0])
         pdf.xref_set_key(info, "PapeerMathV1Page1", "(invalid)")
         copy_page_math(pdf, 1, retained, 1)
         assert retained.xref_get_key(-1, "Info/PapeerMathV1Page1")[0] == "null"
+        assert json.loads(retained.xref_get_key(-1, "Info/PapeerOrderV1Page1")[1]) == order
+
+
+def test_display_and_unresolved_inline_positions_follow_the_generated_page(tmp_path):
+    source, output = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    make_math_pdf(source)
+    document = extract_pdf(source)
+    blocks = document["blocks"]
+    state = next(b for b in blocks if b["text"].startswith("The state"))
+    energy = next(b for b in blocks if b["text"].startswith("The energy"))
+    display = next(b for b in blocks if b["kind"] == "formula")
+    [formula] = state["formulas"]
+    formula["extra_ink"] = [formula["bbox"]]
+    build_translated_pdf(source, document, {
+        state["id"]: "状態 " + formula["token"] + " を考える。",
+        energy["id"]: "エネルギーは次式で定める。",
+    }, output)
+    with fitz.open(output) as pdf:
+        assert pdf.xref_get_key(-1, "Info/PapeerMathV1Page1")[0] == "null"
+        first, inline, preserved, last = json.loads(pdf.xref_get_key(-1, "Info/PapeerOrderV1Page1")[1])
+        page = pdf[0]
+        for point, word in ((first, "状態"), (inline[0], "を考える"), (preserved[0], "エネルギー")):
+            pos = fitz.Point(point) * page.transformation_matrix
+            assert any(pos in r + (-.1, -.1, .1, .1) for r in page.search_for(word))
+        assert inline[1][2] == "x k"
+        [box] = preserved[1]
+        assert fitz.Rect(box) * page.transformation_matrix & fitz.Rect(display["bbox"])
+        assert last[0] is None

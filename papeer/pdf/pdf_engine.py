@@ -16,7 +16,7 @@ from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_lock import PDF_LOCK
-from papeer.pdf.inline_tex import GREEK_CAPITALS, recover_formula, write_page_math
+from papeer.pdf.inline_tex import GREEK_CAPITALS, display_slots, formula_order, recover_formula, write_page_math
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_math_labels import draw_math_labels
@@ -955,13 +955,14 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
     math_text = "".join(searchable_text(formula.get("text", "")) for block in document["blocks"]
                         if block["id"] in translations for formula in block.get("formulas", []))
     # Greek capitals decoded from source font encodings are absent from the cached text.
-    subsets = font_subsets("".join(translations.values()) + math_text + GREEK_CAPITALS) if translations else ()
+    subsets = font_subsets("".join(translations.values()) + math_text + GREEK_CAPITALS + "≠") if translations else ()
     with PDF_LOCK, fitz.open(source) as pdf, fitz.open(source) as original:
         fonts = fitz.Archive()
         for face in subsets:
             fonts.add(face)
         math_font = fitz.Font(fontbuffer=subsets[0][0]) if subsets else None
         page_math = {}
+        page_order = {}
         by_page: dict[int, list] = {}
         for block in document["blocks"]:
             if block["id"] in translations and block.get("kind") not in {"formula", "table", "reference", "figure", "algorithm"}:
@@ -1223,7 +1224,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 by_token = {}
                 for formula in formulas:
                     by_token.setdefault(formula["token"], []).append(formula)
-                planned.append((placement, markup, archive,
+                planned.append((block["id"], placement, markup, archive,
                                 [by_token[token].pop(0) for token in MATH_TOKEN.findall(text)], flow_pdf))
             if planned:
                 page.apply_redactions(images=0, graphics=0, text=0)
@@ -1265,14 +1266,19 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                     page, page_blocks, translations, math_font, painted_rects, obstacles,
                     restored_from=original[number] if restore_rects else None, background=background.color))
             if planned:
-                # Image boxes on the page so far (each listing costs a text page); only markup
-                # with formulas adds images.
-                images_before: set[tuple] | None = None
+                slots = display_slots(page_blocks, painted_ids, ~page.transformation_matrix)
+                events = []
+                start = len(page.get_bboxlog())
+                # A bbox log walks all earlier drawing operations, including
+                # clipped forms. Reuse the last offset across adjacent blocks.
+                offset = start
                 math_indexes = {}
                 search_layer = None
-                for rect, markup, archive, formulas, flow_pdf in planned:
-                    if formulas and images_before is None:
-                        images_before = {tuple(img['bbox']) for img in page.get_image_info()}
+                for block_id, rect, markup, archive, formulas, flow_pdf in planned:
+                    if offset is None and (formulas or block_id in slots):
+                        offset = len(page.get_bboxlog())
+                    if block_id in slots:
+                        events.append((offset, slots[block_id]))
                     if flow_pdf:
                         with fitz.open(stream=flow_pdf, filetype='pdf') as flow:
                             page.show_pdf_page(bounds, flow, 0)
@@ -1281,13 +1287,14 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                         remaining, _ = page.insert_htmlbox(rect, markup, archive=archive, css=FONT_CSS, scale_low=0)
                     if remaining < 0:
                         raise RuntimeError("訳文の描画に失敗しました。未完成のPDFは保存していません。")
-                    if formulas and images_before is not None and math_font:
+                    if formulas and math_font:
                         if search_layer is None:
                             page.insert_font(fontname="PapeerInlineMath", fontbuffer=subsets[0][0])
                             search_layer = page.new_shape()
-                        images_after = page.get_image_info()
-                        new_images = [img for img in images_after if tuple(img['bbox']) not in images_before]
-                        images_before = {tuple(img['bbox']) for img in images_after}
+                        log = page.get_bboxlog()
+                        new_images = [{"bbox": box, "seqno": i} for i, (kind, box)
+                                      in enumerate(log[offset:], offset) if kind == "fill-image"]
+                        offset = len(log)
                         for img, formula in zip(_reading_order(new_images), formulas):
                             text, tex = formula["text"], None
                             if len(new_images) == len(formulas):
@@ -1297,9 +1304,17 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                                     logger.warning("Could not read inline math on page %d", number + 1, exc_info=True)
                             plain = searchable_text(text)
                             origin = _search_text(search_layer, math_font, fitz.Rect(img['bbox']), plain)
-                            if origin is not None and tex:
+                            if origin is not None:
                                 point = origin * ~page.transformation_matrix
-                                page_math.setdefault(number + 1, []).append([round(point.x, 3), round(point.y, 3), plain, tex])
+                                label = [round(point.x, 3), round(point.y, 3), plain]
+                                events.append((img["seqno"], label))
+                                if tex:
+                                    page_math.setdefault(number + 1, []).append([*label, tex])
+                    else:
+                        offset = None
+                if None in slots:
+                    events.append((offset if offset is not None else len(page.get_bboxlog()), slots[None]))
+                page_order[number + 1] = formula_order(page, start, events)
                 if search_layer is not None:
                     search_layer.commit()
             draw_table_cells(page, page_blocks, translations, subsets)
@@ -1309,7 +1324,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
         restore_navigation(original, pdf, document["blocks"], translations, selected, translate_page_numbers)
         pdf.set_metadata({"title": document["title"] + " - 日本語訳", "creator": "Papeer"})
         for output_number, source_number in enumerate(sorted(selected), 1):
-            write_page_math(pdf, output_number, page_math.get(source_number, []))
+            write_page_math(pdf, output_number, page_math.get(source_number, []), page_order.get(source_number))
         with atomic_output(output) as temporary:
             pdf.save(temporary, garbage=4, deflate=True)
         return {"overflow_blocks": 0, "pages": pdf.page_count, "supplements": [],

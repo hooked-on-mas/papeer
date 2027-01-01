@@ -126,7 +126,9 @@ def searchable_text(text: str) -> str:
         else:
             replacement = _MATH_STAND_INS.get(character) or unicodedata.normalize("NFKC", character)
             kept.extend(c for c in replacement if ord(c) in available)
-    return "".join(kept).strip()
+    # Use one spelling for the font subset, its PDF text and the positions
+    # recorded for the reader. These pairs can share a glyph in the serif.
+    return " ".join("".join(kept).split()).replace("µ", "μ").replace("…", "⋯")
 
 
 @dataclass(frozen=True)

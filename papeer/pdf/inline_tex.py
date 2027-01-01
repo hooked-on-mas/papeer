@@ -6,6 +6,7 @@ the ordinary PDF search/copy text intact.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, replace
 import json
@@ -224,6 +225,22 @@ def inline_tex(glyphs: list[Glyph], baseline: float, rules: list[fitz.Rect]) -> 
         return None
 
 
+def _negated_equal(text: str, glyphs: list[Glyph]) -> tuple[str, list[Glyph]]:
+    # MathTime draws a negation slash over the following equals sign. Dropping
+    # the unsupported combining mark from search text would reverse the claim.
+    if "\u0338" not in text:
+        return text, glyphs
+    pairs = [(i, a, b) for i, (a, b) in enumerate(zip(glyphs, glyphs[1:])) if a.text == "\u0338" and b.text == "="]
+    if not pairs or len(pairs) != len(re.findall(r"\u0338\s*=", text)) or not all(
+            a.face == b.face == "MTSY" and abs(a.y - b.y) < .1 and abs(a.x - b.x) < .3 * b.size
+            for _, a, b in pairs):
+        return text, glyphs
+    merged = glyphs.copy()
+    for i, _, equals in reversed(pairs):
+        merged[i:i + 2] = [replace(equals, text="≠")]
+    return re.sub(r"\u0338\s*=", " ≠", text), merged
+
+
 class PageFormulas:
     """Index raw glyphs once, using the same unrotated origins as math_layout."""
     def __init__(self, page: fitz.Page):
@@ -261,6 +278,7 @@ class PageFormulas:
                       for g in glyphs]
             chars = iter(g.text for g in glyphs)
             text = "".join(c if _spacing(c) else next(chars) for c in text)
+        text, glyphs = _negated_equal(text, glyphs)
         if formula.get("extra_ink") or formula.get("baseline") is None:
             return text, None
         return text, inline_tex(glyphs, formula["baseline"], self.rules)
@@ -275,25 +293,70 @@ def recover_formula(original: fitz.Document, number: int, formula: dict, indexes
     return indexes[source_number].recover(formula)
 
 
+def display_slots(blocks: list[dict], painted: set[str], matrix: fitz.Matrix) -> dict:
+    """Keep consecutive source equation fragments together before the next translated block."""
+    slots, pending = {}, []
+    for block in blocks:
+        if block["id"] in painted:
+            if pending:
+                slots[block["id"]], pending = pending, []
+        elif block.get("kind") == "formula":
+            pending.append([round(v, 3) for v in fitz.Rect(block["bbox"]) * matrix])
+    if pending:
+        slots[None] = pending
+    return slots
+
+
+def formula_order(page: fitz.Page, start: int, events: list) -> list:
+    """Map each preserved equation or inline image to the next typeset word.
+
+    MuPDF numbers images and text in the same draw sequence. PDF.js can split
+    a word differently, so address it by its first glyph, not by a span index.
+    A null destination means the equation ends the page.
+    """
+    if not events:
+        return []
+    matrix = ~page.transformation_matrix
+    positions, points = [], []
+    for span in page.get_texttrace():
+        if span["seqno"] < start:
+            continue
+        for code, _, origin, _ in span["chars"]:
+            if 0 <= code <= 0x10FFFF and not chr(code).isspace():
+                positions.append(span["seqno"])
+                points.append([round(v, 3) for v in fitz.Point(origin) * matrix])
+                break
+    if not points:
+        return []
+    order = [points[0]]
+    for index, source in events:
+        pos = bisect_left(positions, index)
+        order.append([points[pos] if pos < len(points) else None, source])
+    return order
+
+
 # Page-numbered custom Info strings travel with the translated PDF on both hosts.
-# Positions are the invisible search text's PDF-space origins, as returned by PDF.js.
-def write_page_math(pdf: fitz.Document, page_number: int, entries: list) -> None:
-    if not entries:
+def write_page_math(pdf: fitz.Document, page_number: int, entries: list, order: list | None = None) -> None:
+    if not entries and not order:
         return
     if pdf.xref_get_key(-1, "Info")[0] != "xref":
         pdf.set_metadata(pdf.metadata)
     info = int(pdf.xref_get_key(-1, "Info")[1].split()[0])
-    data = json.dumps(entries, ensure_ascii=True, separators=(",", ":"))
-    pdf.xref_set_key(info, f"PapeerMathV1Page{page_number}", fitz.get_pdf_str(data))
+    for key, rows in (("Math", entries), ("Order", order)):
+        if rows:
+            data = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
+            pdf.xref_set_key(info, f"Papeer{key}V1Page{page_number}", fitz.get_pdf_str(data))
 
 
 def copy_page_math(source: fitz.Document, source_number: int, target: fitz.Document, target_number: int) -> None:
-    kind, value = source.xref_get_key(-1, f"Info/PapeerMathV1Page{source_number}")
-    if kind != "string" or len(value) > 1_000_000:
-        return
-    try:
-        entries = json.loads(value)
-    except (ValueError, RecursionError):
-        return
-    if isinstance(entries, list) and len(entries) <= 2000:
-        write_page_math(target, target_number, entries)
+    def read(key):
+        kind, value = source.xref_get_key(-1, f"Info/Papeer{key}V1Page{source_number}")
+        if kind != "string" or len(value) > 1_000_000:
+            return []
+        try:
+            rows = json.loads(value)
+        except (ValueError, RecursionError):
+            return []
+        return rows if isinstance(rows, list) and len(rows) <= 2000 else []
+
+    write_page_math(target, target_number, read("Math"), read("Order"))
