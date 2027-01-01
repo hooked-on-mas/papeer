@@ -136,7 +136,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
     durableBatch: batch.id, resourceRenderedAfterColdRestart: true }));
 });
 
-for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one under another follow the scrolling and take a stroke where the pen comes down (${engine})`, { timeout: 120_000 }, async t => {
+for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one under another follow the scrolling and take a stroke where the pen comes down (${engine})`, { timeout: 180_000 }, async t => {
   const app = await ordinaryWeb(t, engine), page = app.page, title = 'shared-coordinate-pages.pdf';
   await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.resolve(import.meta.dirname, '../../../../../tests/fixtures', title));
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
@@ -163,6 +163,21 @@ for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one unde
   await page.waitForFunction(() => document.querySelectorAll('[data-ink-id]').length === 1);
   const written = await inks(page), saved = await durable(page, documentId, written.map(value => value.id), 1), batch = saved.edits[0].batch;
   assert.ok(batch.kind === 'page'); assert.equal(batch.expected.pageId, published.root.pages[1].id);
+  // Zooming on and on keeps the point under the pointer and the page, also where the next frame is late to come.
+  await number.fill('3'); await number.press('Enter'); await page.waitForTimeout(800);
+  const third = page.locator(`[data-stacked-page="${published.root.pages[2].id}"]`), under = async () => { const at = (await third.boundingBox())!; return (500 - at.y) / at.height; };
+  await page.mouse.wheel(0, -200); await page.waitForTimeout(800);
+  const point = await under(), { height } = (await third.boundingBox())!; assert.ok(point > 0 && point < 1);
+  const release = await page.evaluateHandle(() => { const frame = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => frame(() => { setTimeout(() => callback(performance.now()), 500); }); return () => { window.requestAnimationFrame = frame; }; });
+  await page.mouse.move(box.x + box.width / 2, 500); await page.keyboard.down('Control');
+  for (const [amount, scale] of [[-100, 1.8], [100, 1]]) {
+    for (let turn = 0; turn < 3; turn++) { await page.mouse.wheel(0, amount); await page.waitForTimeout(250); }
+    await page.waitForTimeout(1200);
+    const now = (await third.boundingBox())!.height; assert.ok(Math.abs(now / height - scale) < .1, `zoomed ${now / height} times`);
+    assert.ok(Math.abs(await under() - point) * now < 8, `${point} became ${await under()}`); assert.equal(await number.inputValue(), '3');
+  }
+  await page.keyboard.up('Control'); await release.evaluate(restore => restore());
   for (let turn = 0; turn < 40 && await number.inputValue() !== '5'; turn++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(150); }
   assert.equal(await number.inputValue(), '5');
   await stage.waitFor();

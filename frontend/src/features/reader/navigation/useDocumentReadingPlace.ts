@@ -28,10 +28,32 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
   const held = useRef<ReaderPlace | null>(null), intent = useRef(false), pending = useRef(false);
   const ready = useRef<{ pageId: string; surfaceKey: string; pane: HTMLElement; width: number; height: number; fitWidth: number; fitPageWidth: number } | null>(null);
   const frame = useRef<number | undefined>(undefined);
-  const zoomAnchors = useRef<{ pane: HTMLElement; anchor: ZoomAnchor; width: number }[]>([]);
+  const zoomAnchors = useRef<{ pane: HTMLElement; pageId: string; anchor: ZoomAnchor; width: number }[]>([]);
   const settledPanes = useRef(new Set<HTMLElement>());
   const followed = useRef<number | null>(null);
   const latest = useRef({ pageId, surfaceKey, landing }); latest.current = { pageId, surfaceKey, landing };
+  /** Puts the point a zoom is anchored at back where it was in the view. */
+  const settleZoom = useCallback((pane: HTMLElement) => {
+    zoomAnchors.current = zoomAnchors.current.filter(held => {
+      if (!held.pane.isConnected) return false;
+      const surface = held.pane.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
+      if (!surface) return true;
+      const rect = surface.getBoundingClientRect();
+      if (rect.width === held.width) return !settledPanes.current.has(held.pane); // Wait only while this pane is rasterizing.
+      const delta = scrollDeltaForZoomAnchor(held.anchor, rect);
+      held.pane.scrollLeft += delta.left; held.pane.scrollTop += delta.top;
+      return false;
+    });
+    const next = measure(pane), at = next && readingPlace(next);
+    held.current = at && stamp(at, latest.current.pageId, latest.current.surfaceKey);
+  }, []);
+  // Together with the zoom, not a frame later: until then the view stands on another page, which the stack would take
+  // for the one being read, and the next turn of the wheel would be anchored there.
+  useLayoutEffect(() => {
+    const [zoomed] = zoomAnchors.current; if (!zoomed || pending.current || zoomed.pageId !== pageId || zoomed.pane !== paneRef.current) return;
+    const surface = zoomed.pane.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
+    if (surface && surface.getBoundingClientRect().width !== zoomed.width) settleZoom(zoomed.pane);
+  });
   const restore = useCallback(() => {
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
@@ -47,18 +69,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       }
       const view = measure(pane); if (!view || !(view.page.width > 0 && view.page.height > 0)) return;
       if (!pending.current && zoomAnchors.current.length) {
-        zoomAnchors.current = zoomAnchors.current.filter(held => {
-          if (!held.pane.isConnected) return false;
-          const surface = held.pane.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
-          if (!surface) return true;
-          const rect = surface.getBoundingClientRect();
-          if (rect.width === held.width) return !settledPanes.current.has(held.pane); // Wait only while this pane is rasterizing.
-          const delta = scrollDeltaForZoomAnchor(held.anchor, rect);
-          held.pane.scrollLeft += delta.left; held.pane.scrollTop += delta.top;
-          return false;
-        });
-        const next = measure(pane), at = next && readingPlace(next);
-        held.current = at && stamp(at, current.pageId, current.surfaceKey);
+        settleZoom(pane);
         return;
       }
       if (!pending.current) return;
@@ -68,7 +79,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       pane.scrollTop = scroll.top; pane.scrollLeft = scroll.left;
       pending.current = false;
     });
-  }, [paneRef]);
+  }, [paneRef, settleZoom]);
   const capturePlace = useCallback(() => {
     const pane = paneRef.current, id = latest.current.pageId;
     if (!pane || !id || pending.current) return;
@@ -107,7 +118,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       if (!(rect.width > 0 && rect.height > 0)) continue;
       const within = point && point.x >= frame.left && point.x <= frame.right && point.y >= frame.top && point.y <= frame.bottom;
       const x = within ? point.x : frame.left + pane.clientWidth / 2, y = within ? point.y : Math.max(frame.top, rect.top);
-      zoomAnchors.current.push({ pane, width: rect.width,
+      zoomAnchors.current.push({ pane, pageId: latest.current.pageId, width: rect.width,
         anchor: { x: (x - rect.left) / rect.width, y: (y - rect.top) / rect.height, atX: x, atY: y } });
     }
   }, [paneRef]);
