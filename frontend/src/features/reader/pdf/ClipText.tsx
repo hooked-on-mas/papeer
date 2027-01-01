@@ -28,8 +28,8 @@ export function ClipText({ clip, preference, disabled, copy, quote }: {
   return <>
     {parts && preview ? <>
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-muted-foreground">数式プレビュー</span>
+        <div className="flex min-h-9 items-center justify-between touch:min-h-11">
+          <span className="text-sm font-medium">数式プレビュー</span>
           <div className="flex gap-1">
             {editing && <Button variant="ghost" size="icon-sm" aria-label="元のTeXに戻す" title="元のTeXに戻す"
               disabled={!Object.keys(changes).length} onClick={() => setChanges({})}><RotateCcw /></Button>}
@@ -40,6 +40,7 @@ export function ClipText({ clip, preference, disabled, copy, quote }: {
           </div>
         </div>
         <div aria-label="数式プレビュー" className={'max-h-[28dvh] overflow-auto rounded-md bg-muted/50 px-4 py-3 leading-loose whitespace-pre-wrap select-text [&_.katex-display]:my-1 ' +
+          (editing ? '' : 'md:max-h-[clamp(10rem,calc(100dvh-18rem),65dvh)] ') +
           (standalone ? 'text-center text-[1.375rem]' : 'text-sm break-words')}>{preview.content}</div>
         {clip.math?.partial && <p role="status" className="text-xs text-muted-foreground">
           一部の数式を復元できませんでした。その部分はPDFの文字のまま残ります。
@@ -67,7 +68,7 @@ export function ClipText({ clip, preference, disabled, copy, quote }: {
         </NativeSelect>
       </label>
     </> : <>
-      <p className="max-h-[28dvh] overflow-auto rounded-md bg-muted/50 p-3 text-sm break-words whitespace-pre-wrap select-text">{clip.text}</p>
+      <p className="max-h-[28dvh] overflow-auto rounded-md bg-muted/50 p-3 text-sm break-words whitespace-pre-wrap select-text md:max-h-[60dvh]">{clip.text}</p>
       {clip.missingMathInfo && <p role="status" className="text-xs text-muted-foreground">
         この訳文PDFにはTeX情報がありません。原文で切り抜くか、TeX情報付きの訳文PDFに差し替えてください。
       </p>}

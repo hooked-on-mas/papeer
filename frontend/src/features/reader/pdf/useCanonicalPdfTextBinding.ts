@@ -178,7 +178,7 @@ export function useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, rota
       const renderToken = Object.freeze({ asset: source.asset, drawnWidth: drawing.drawnWidth, pixelRatio: drawing.pixelRatio,
         rotation: renderViewport.rotation, pageElement, textLayer, canvas, epoch });
       const binding: CanonicalPdfTextBinding = Object.freeze({ asset: source.asset, renderToken,
-        pageElement, textLayer, canvas, textContent: fixedText, naturalViewport, renderViewport,
+        pageElement, textLayer, canvas, pdfPage: source.page, textContent: fixedText, naturalViewport, renderViewport,
         drawnWidth: drawing.drawnWidth, pixelRatio: drawing.pixelRatio,
         isCurrent: () => active.current === drawing && drawing.epoch === epoch && isSettled.current
           && pageRef.current === pageElement && pageElement.isConnected && source.error === null

@@ -25,7 +25,7 @@ export function ClipTable({ rows, copy }: { rows: string[][]; copy(text: string)
       </Button>
     </div>
     {suspect && <p role="status" className="text-xs text-muted-foreground">数字や記号が正しく読み取れていない可能性があります。元の表と照らし合わせてください。</p>}
-    <div className="max-h-[30dvh] overflow-auto rounded-md border">
+    <div className="max-h-[30dvh] overflow-auto rounded-md border md:max-h-[clamp(10rem,calc(100dvh-20rem),60dvh)]">
       <table className="w-full border-collapse text-left text-xs whitespace-nowrap select-text" aria-label="取り出した表">
         <tbody>{cells.map((row, r) =>
           <tr key={r} className="border-b last:border-none even:bg-muted/50">

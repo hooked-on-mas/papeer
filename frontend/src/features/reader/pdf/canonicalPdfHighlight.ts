@@ -1,4 +1,4 @@
-import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
+import type { PDFPageProxy, TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { Point } from '../../../runtime/edits/contracts.ts';
 import { pdfRangeText } from '../../../lib/pdfSelection.ts';
 import { assertCanonicalPdfResource, type CanonicalPdfAsset, type CanonicalPdfResourceBinding } from './canonicalPdfResource.ts';
@@ -20,6 +20,7 @@ export type CanonicalPdfTextBinding = Readonly<{
   pageElement: HTMLElement;
   textLayer: HTMLElement;
   canvas: HTMLCanvasElement;
+  pdfPage?: Pick<PDFPageProxy, 'getViewport' | 'render'>;
   textContent: TextContent;
   naturalViewport: PdfHighlightViewport;
   renderViewport: PdfHighlightViewport;

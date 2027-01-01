@@ -58,7 +58,15 @@ test('clipping a PDF offers text and TeX for the rectangle only', { timeout: 120
     await dialog.getByRole('button', { name: /^文字/ }).click();
   };
   await selectBox(44, 610, 202);
-  assert.ok(await dialog.locator('canvas').evaluate(canvas => {
+  const preview = dialog.locator('canvas');
+  const image = await preview.boundingBox(), result = await dialog.getByLabel('数式プレビュー').boundingBox();
+  assert.ok(image && result && image.height > 200 && image.x + image.width <= result.x,
+    'the selected PDF is large enough to read alongside the rendered math');
+  await dialog.getByRole('button', { name: '画像を拡大' }).click();
+  assert.ok((await preview.boundingBox())!.width > image.width);
+  await dialog.getByRole('button', { name: '画像を標準の大きさに戻す' }).click();
+  assert.ok(Math.abs((await preview.boundingBox())!.width - image.width) < 1);
+  assert.ok(await preview.evaluate(canvas => {
     if (!(canvas instanceof HTMLCanvasElement)) return false;
     const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
     return data.some((byte, i) => i % 4 === 3 && byte > 0 && data[i - 1] < 160);
@@ -100,6 +108,9 @@ test('clipping a PDF offers text and TeX for the rectangle only', { timeout: 120
   await dialog.getByRole('button', { name: '表を編集' }).click();
   await dialog.getByLabel('2行2列').fill('1,200');
   await dialog.getByLabel('表のコピー形式').selectOption('CSV');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const compact = await preview.boundingBox(), table = await dialog.getByRole('table').boundingBox();
+  assert.ok(compact && table && compact.y + compact.height <= table.y, 'a narrow screen stacks the preview above the table');
   await dialog.getByRole('button', { name: 'CSVでコピー' }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Name,Value\r?\nData,"1,200"$/);
