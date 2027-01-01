@@ -5,6 +5,8 @@ import { assertCanonicalPdfDocument, assertCanonicalPdfPage, type CanonicalPdfAs
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
 import { orderTranslatedFormulas } from './translatedFormulaOrder';
 import { bindFormulaTex } from './translatedFormulaTex';
+import { bindSourceFormulaTex } from './sourceFormulaTex';
+import { pdfjs } from './pdfRendering';
 import { useCanonicalPdfTextBinding } from './useCanonicalPdfTextBinding';
 import { createPdfTextLayoutState, fitCanonicalPdfTextLayer } from './pdfTextLayout';
 import { cappedPixelRatio, snapshotSize } from '../canvasBudget';
@@ -129,8 +131,13 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
   const text = useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, stacked, pageRef, settled, onPdfTextSurface, refitAfterFonts });
   useLayoutEffect(() => {
     const binding = text.binding;
-    if (!translated || !binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
+    if (!binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
     let active = true;
+    if (!translated) {
+      void bindSourceFormulaTex(binding.textLayer, binding.textContent, linkPage.value, pdfjs.OPS,
+        () => active && binding.isCurrent()).catch(() => { /* Some PDFs have no usable font data. */ });
+      return () => { active = false; };
+    }
     void linkDocument.value.getMetadata().then(({ info }) => {
       if (!active || !binding.isCurrent()) return;
       const custom = (info as { Custom?: unknown }).Custom;

@@ -32,24 +32,35 @@ export type FormulaPart = string | { tex: string };
  * Cloning a Range omits the common ancestor and can truncate its edge spans. */
 export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] } | null {
   if (typeof range.cloneContents !== 'function') return null;
-  const formulas: string[] = [];
+  const candidates: { start: number; plain: string; tex: string; trailing?: string }[] = [];
   const marker = '\uFFFC';
-  const walk = (node: Node): string => {
-    if (node.nodeType === 3) return node.nodeValue ?? '';
-    if (node.nodeName === 'BR') return '\n';
+  let raw = '';
+  const walk = (node: Node): void => {
+    if (node.nodeType === 3) { raw += node.nodeValue ?? ''; return; }
+    if (node.nodeName === 'BR') { raw += '\n'; return; }
     const data = (node as HTMLElement).dataset;
-    if (data?.pdfTex && data.pdfPlain === node.textContent) {
-      formulas.push(data.pdfTex);
-      return marker;
+    if (data?.pdfTex && data.pdfPlain && data.pdfPlain === node.textContent) {
+      candidates.push({ start: raw.length, plain: data.pdfPlain + (data.pdfContinuation ?? ''), tex: data.pdfTex, trailing: data.pdfTrailing });
     }
-    return Array.from(node.childNodes, walk).join('');
+    for (const child of Array.from(node.childNodes)) walk(child);
   };
   const common = range.commonAncestorContainer;
   const parent = common.nodeType === 3 ? common.parentElement : common as HTMLElement;
   const complete = parent?.dataset?.pdfTex && parent.dataset.pdfPlain === range.toString();
-  const raw = walk(complete ? parent : range.cloneContents());
+  walk(complete ? parent : range.cloneContents());
+  const formulas: string[] = [];
+  let marked = '', cursor = 0;
+  for (const { start, plain, tex, trailing } of candidates) {
+    // A source formula may span several PDF.js nodes. Never include a
+    // script or punctuation beyond the user's selection.
+    if (start < cursor || !raw.startsWith(plain, start)) continue;
+    const move = trailing && start > cursor && raw[start - 1] === trailing;
+    marked += raw.slice(cursor, move ? start - 1 : start) + marker + (move ? trailing : '');
+    formulas.push(tex);
+    cursor = start + plain.length;
+  }
   if (!formulas.length) return null;
-  const prose = cleanPdfSelection(raw).split(marker);
+  const prose = cleanPdfSelection(marked + raw.slice(cursor)).split(marker);
   if (prose.length !== formulas.length + 1) return null;
   const parts: FormulaPart[] = [prose[0]];
   formulas.forEach((tex, i) => {
