@@ -3,7 +3,7 @@ import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 // Only commands emitted by inline_tex.py. A PDF can be imported from anywhere;
 // its metadata must never inject Markdown, links or arbitrary KaTeX commands.
 const commands = new Set((
-  'alpha beta gamma delta epsilon varepsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega ' +
+  'alpha beta gamma delta epsilon varepsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma varsigma tau upsilon phi varphi chi psi omega ' +
   'Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega vartheta in notin subset subseteq supset supseteq approx equiv nabla partial ' +
   'le ge to gets infty sim ast star otimes sum odot cdot times pm circ cdots ldots forall exists leqslant geqslant wedge vee propto mid ' +
   'simeq cong Vert top langle rangle ne Leftarrow Rightarrow mathcal mathbb mathsf mathrm mathbf boldsymbol hat overline frac'
@@ -41,11 +41,14 @@ export function bindFormulaTex(layer: HTMLElement, content: TextContent, data: u
     if (!Array.isArray(row) || row.length !== 4) continue;
     const [x, y, plain, tex] = row;
     if (!Number.isFinite(x) || !Number.isFinite(y) || typeof plain !== 'string' || typeof tex !== 'string' || !supported(tex)) continue;
+    // Fractional CropBox tops can offset the invisible text baseline by
+    // a fraction of a point. Still require the same label, x, and a unique hit.
     const hits = byText.get(plain)?.filter(i =>
-      Math.abs(items[i].transform[4] - x) < .05 && Math.abs(items[i].transform[5] - y) < .05);
+      Math.abs(items[i].transform[4] - x) < .05 && Math.abs(items[i].transform[5] - y) < .5);
     if (hits?.length !== 1) continue;
     const span = spans[hits[0]];
     if (span.textContent !== plain) continue;
+    delete span.dataset.pdfUnresolved;
     span.dataset.pdfPlain = plain;
     span.dataset.pdfTex = tex;
   }

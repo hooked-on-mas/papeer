@@ -15,7 +15,7 @@ function segments(text: string, granularity: 'grapheme' | 'word'): Segment[] | n
   }
   return Array.from(new Constructor(undefined, { granularity }).segment(text));
 }
-export function mapPdfCaretText(layer: HTMLElement): PdfCaretMap | null {
+function readCaretSource(layer: HTMLElement) {
   if (!layer.isConnected || !layer.classList.contains('textLayer')) return null;
   const entries: PdfCaretEntry[] = [];
   const breaks: Element[] = [];
@@ -33,13 +33,26 @@ export function mapPdfCaretText(layer: HTMLElement): PdfCaretMap | null {
     if (pendingBreaks) { text += '\n'.repeat(pendingBreaks); pendingBreaks = 0; }
     entries.push({ node, text: node.data, start: text.length }); text += node.data;
   }
-  const graphemes = segments(text, 'grapheme');
-  if (!entries.length || !graphemes) return null;
-  const representable = (offset: number) => entries.some(entry => offset >= entry.start && offset <= entry.start + entry.text.length);
-  return { layer, entries, text, breaks, boundaries: [...graphemes.map(segment => segment.index), text.length].filter(representable) };
+  return entries.length ? { layer, entries, text, breaks } : null;
+}
+export function mapPdfCaretText(layer: HTMLElement): PdfCaretMap | null {
+  const source = readCaretSource(layer);
+  if (!source) return null;
+  const graphemes = segments(source.text, 'grapheme');
+  if (!graphemes) return null;
+  // Both lists are ordered. Skip offsets inside synthetic line breaks in
+  // one pass, even when a translated page has thousands of search spans.
+  const boundaries: number[] = [];
+  let i = 0;
+  for (const { index } of graphemes) {
+    while (index > source.entries[i].start + source.entries[i].text.length) i++;
+    if (index >= source.entries[i].start) boundaries.push(index);
+  }
+  boundaries.push(source.text.length);
+  return { ...source, boundaries };
 }
 export function isCurrentPdfCaretMap(map: PdfCaretMap): boolean {
-  const current = mapPdfCaretText(map.layer);
+  const current = readCaretSource(map.layer);
   return !!current && current.text === map.text && current.entries.length === map.entries.length
     && current.entries.every((entry, index) => entry.node === map.entries[index].node && entry.text === map.entries[index].text)
     && current.breaks.length === map.breaks.length && current.breaks.every((element, index) => element === map.breaks[index]);

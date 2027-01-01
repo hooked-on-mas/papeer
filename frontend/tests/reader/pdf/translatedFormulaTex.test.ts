@@ -33,7 +33,7 @@ test('repeated search strings on one line use the formula at their own PDF posit
   assert.equal(pdfRangeTex(only)?.text, '$f_{\\mathrm{ICNN}}$');
   const partial = { ...span('ICNN'), dataset: spans[0].dataset };
   assert.equal(pdfRangeTex(range(partial)), null);
-  assert.equal(pdfRangeTex(range(partial, spans[1], spans[2]))?.text, 'ICNNから$\\hat{f}_{\\mathrm{ICNN}}$');
+  assert.equal(pdfRangeTex(range(partial, spans[1], spans[2])), null);
 });
 
 test('missing, malformed, displaced or unsafe PDF metadata leaves plain copy alone', () => {
@@ -46,4 +46,27 @@ test('missing, malformed, displaced or unsafe PDF metadata leaves plain copy alo
     assert.equal(pdfRangeTex(range(...spans)), null);
     assert.equal(pdfRangeText(range(...spans)), 'fICNNからfICNN');
   }
+});
+
+test('an unbound formula in the selection prevents a partial TeX copy', () => {
+  const { layer, spans, content } = example();
+  spans[0].dataset.pdfUnresolved = spans[2].dataset.pdfUnresolved = 'true';
+  bindFormulaTex(layer, content, JSON.stringify([[0, 715, 'fICNN', 'f_{ICNN}']]));
+  assert.equal(pdfRangeTex(range(...spans)), null);
+  assert.equal(pdfRangeTex(range(spans[0]))?.text, '$f_{ICNN}$');
+  assert.equal(pdfRangeText(range(...spans)), 'fICNNからfICNN');
+});
+
+test('a fractional CropBox offset is accepted only for a unique search label', () => {
+  const { layer, spans, content } = example();
+  const data = JSON.stringify([[0, 714.701, 'fICNN', 'f_{ICNN}']]);
+  bindFormulaTex(layer, content, data);
+  assert.equal(pdfRangeTex(range(spans[0]))?.text, '$f_{ICNN}$');
+  const ambiguous = example();
+  const duplicate = ambiguous.content.items[2];
+  assert.ok('transform' in duplicate);
+  duplicate.transform[4] = 0;
+  duplicate.transform[5] = 714.65;
+  bindFormulaTex(ambiguous.layer, ambiguous.content, data);
+  assert.equal(pdfRangeTex(range(...ambiguous.spans)), null);
 });

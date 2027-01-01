@@ -13,7 +13,8 @@ function example(items: TextItem[]) {
   const spans = items.map(item => ({ nodeType: 1, dataset: {}, textContent: item.str,
     childNodes: [{ nodeType: 3, nodeValue: item.str }] }));
   const layer = { querySelectorAll: () => spans } as unknown as HTMLElement;
-  const page = { commonObjs: new Map([['greek', { name: 'ABCDEF+MMGreekItalic' }], ['roman', { name: 'Times-Roman' }]]),
+  const page = { commonObjs: new Map([['greek', { name: 'ABCDEF+MMGreekItalic' }], ['roman', { name: 'Times-Roman' }],
+    ['italic', { name: 'CMMI10' }], ['bold', { name: 'MinionPro-BoldIt' }], ['set', { name: 'MSBM10' }]]),
     async getOperatorList() {
       return { fnArray: [ops.setFont, ops.setTextMatrix, ops.showText, ops.setTextMatrix, ops.showText],
         argsArray: [['greek', 1], [[7.65, 0, 0, 7.65, 35, 72]], [[{ unicode: 't', width: 613 }]],
@@ -46,4 +47,64 @@ test('a script needs compatible positions and size, and ordinary Latin text is n
   assert.equal(pdfRangeTex(range()), null);
   await bind();
   assert.equal(pdfRangeTex(range())?.text, 'tw t w$x^{2}$ or $\\rho_{\\theta}$');
+});
+
+test('keep the whole offset in the index and the subscript on the last factor', async () => {
+  const { bind, range } = example([
+    run('x', 0, 5, 9, 72, 'italic'), run('i', 5, 2, 6, 70), run('+', 7, 5, 6, 70), run('1', 12, 3, 6, 70),
+    run(' ', 15, 2, 0), run('=', 17, 6), run(' ', 23, 2, 0),
+    run('Ax', 25, 11, 9, 72, 'italic'), run('i', 36, 2, 6, 70), run('+', 40, 6),
+    run('Bu', 48, 11, 9, 72, 'italic'), run('i', 59, 2, 6, 70),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range())?.text, '$x_{i+1}=Ax_{i}+Bu_{i}$');
+  assert.equal(pdfRangeText(range()), 'xi+1 = Axi+Bui');
+  assert.equal(pdfRangeTex(range(0, 4))?.text, '$x_{i+1}$');
+  assert.equal(pdfRangeTex(range(7, 9))?.text, '$Ax_{i}$');
+  assert.equal(pdfRangeTex(range(0, 2)), null);
+  assert.equal(pdfRangeTex(range(0, 3)), null);
+});
+
+test('a line drawn in font order can omit operands even when a selection looks complete', async () => {
+  const { bind, range } = example([
+    run('vector ', 0, 28), run('i', 28, 4, 8, 72, 'greek'), run(' is Gaussian: ', 32, 47),
+    run('Normal ( , )', 94, 42), run('b C', 112, 17), run('+', 84, 7),
+  ]);
+  await bind();
+  assert.equal(pdfRangeText(range(0, 4)), 'vector i is Gaussian: Normal ( , )');
+  assert.equal(pdfRangeTex(range(0, 4)), null);
+});
+
+test('reject stacked and unresolved scripts without losing independent simple subscripts', async () => {
+  const { bind, range } = example([
+    run('χ', 0, 5, 9), run('2', 6, 3, 6, 75), run('n', 5, 3, 6, 69, 'italic'), run('x', 8, 2, 5, 68),
+    run('R', 20, 7, 9, 72, 'set'), run('ell', 27, 6, 6, 75),
+    run('n', 44, 5, 9, 72, 'italic'), run('x', 49, 4, 6, 70),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range(0, 4)), null);
+  assert.equal(pdfRangeTex(range(4, 6)), null);
+  assert.equal(pdfRangeTex(range(6))?.text, '$n_{x}$');
+});
+
+test('a function on the right of an equation retains its argument', async () => {
+  const { bind, range } = example([
+    run('x', 0, 5), run('0', 5, 3, 6, 70), run('=', 10, 7), run('x', 19, 5, 9, 72, 'italic'),
+    run('(', 24, 3), run('k', 27, 4), run(')', 31, 3),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range())?.text, '$x_{0}=x(k)$');
+  assert.equal(pdfRangeTex(range(0, 4)), null);
+});
+
+test('keep vector and set typefaces, reject damaged or unresolved equations', async () => {
+  const { bind, range } = example([
+    run('x', 0, 5, 9, 72, 'bold'), run('k', 5, 3, 6, 70), run('∈', 10, 6),
+    run('R', 18, 7, 9, 72, 'set'), run('n', 25, 4, 6, 75),
+    run('\x14', 31, 6), run('σ', 39, 6), run(' ∼ N (0, σ2)', 45, 35),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range(0, 5))?.text, '$\\boldsymbol{x}_{k}\\in \\mathbb{R}^{n}$');
+  assert.equal(pdfRangeTex(range(0, 6)), null);
+  assert.equal(pdfRangeTex(range(6)), null);
 });

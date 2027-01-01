@@ -37,7 +37,7 @@ function translatedFormulaPlacements(items: TextItem[]) {
       // at the left of the image but can be shorter than the image.
       const boundary = !gap || !gap.str || (side === 'after' ? line : gap).hasEOL
         || Math.abs(gap.transform[5] - line.transform[5]) > em;
-      const slack = side === 'after' ? .5 * em : Math.min(3 * em, em + formula.width * .25);
+      const slack = side === 'after' ? .5 * em : Math.min(3 * em, em + formula.width * .5);
       if (boundary && Math.max(after, before) <= slack) position = { index: j, side };
     }
     if (position) placements.set(i, position);
@@ -64,6 +64,8 @@ export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent
   if (cursor !== spans.length) return content;
   const groups = new Map<number, number[]>();
   for (const [i, { index }] of placements) {
+    // Search labels are flattened. Only a verified TeX binding can restore them.
+    nodes.get(i)!.dataset.pdfUnresolved = 'true';
     const group = groups.get(index) ?? [];
     group.push(i);
     groups.set(index, group);

@@ -293,7 +293,7 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     };
     // Formula metadata can arrive after the user has finished selecting text.
     const mutation = new MutationObserver(actions.refresh);
-    mutation.observe(layer, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-pdf-tex'] });
+    mutation.observe(layer, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-pdf-tex', 'data-pdf-unresolved'] });
     const fonts = document.fonts;
     const onCopy = (event: Event) => actions.copy(event as ClipboardEvent);
     const onContextMenu = (event: MouseEvent) => actions.contextMenu(event);

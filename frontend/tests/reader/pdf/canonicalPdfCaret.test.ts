@@ -37,6 +37,17 @@ test('actual UTF-16 caret is snapped to Intl boundaries, never a character count
   assert.equal(pdfCaretFromPoint(map, 12, 34), 1);
   assert.equal(input.fallbackCalls(), 0);
 });
+test('line break gaps have no synthetic caret, but both real endpoints stay selectable', () => {
+  const input = fixture(['x', '文']);
+  const br = () => ({ nodeType: 1, tagName: 'BR', closest: () => null } as unknown as Text);
+  input.nodes.splice(1, 0, br(), br());
+  const map = mapPdfCaretText(input.layer)!;
+  assert.equal(map.text, 'x\n\n文');
+  assert.deepEqual(map.boundaries, [0, 1, 3, 4]);
+  assert.equal(isCurrentPdfCaretMap(map), true);
+  input.nodes.splice(1, 1);
+  assert.equal(isCurrentPdfCaretMap(map), false);
+});
 test('existing caretRangeFromPoint fallback is accepted only for current in-layer Text', () => {
   const input = fixture(['選択']), map = mapPdfCaretText(input.layer)!;
   input.setPoint(null); input.setFallback({ startContainer: input.nodes[0], startOffset: 1 });

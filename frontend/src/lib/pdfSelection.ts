@@ -32,15 +32,18 @@ export type FormulaPart = string | { tex: string };
  * Cloning a Range omits the common ancestor and can truncate its edge spans. */
 export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] } | null {
   if (typeof range.cloneContents !== 'function') return null;
-  const candidates: { start: number; plain: string; tex: string; trailing?: string }[] = [];
+  const candidates: { start: number; plain: string; tex: string; trailing?: string; join?: string }[] = [];
   const marker = '\uFFFC';
   let raw = '';
+  let incomplete = false;
   const walk = (node: Node): void => {
     if (node.nodeType === 3) { raw += node.nodeValue ?? ''; return; }
     if (node.nodeName === 'BR') { raw += '\n'; return; }
     const data = (node as HTMLElement).dataset;
+    if (data?.pdfUnresolved || (data?.pdfTex && data.pdfPlain !== node.textContent)) incomplete = true;
     if (data?.pdfTex && data.pdfPlain && data.pdfPlain === node.textContent) {
-      candidates.push({ start: raw.length, plain: data.pdfPlain + (data.pdfContinuation ?? ''), tex: data.pdfTex, trailing: data.pdfTrailing });
+      candidates.push({ start: raw.length, plain: data.pdfPlain + (data.pdfContinuation ?? ''), tex: data.pdfTex,
+        trailing: data.pdfTrailing, join: data.pdfJoin });
     }
     for (const child of Array.from(node.childNodes)) walk(child);
   };
@@ -48,19 +51,28 @@ export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] 
   const parent = common.nodeType === 3 ? common.parentElement : common as HTMLElement;
   const complete = parent?.dataset?.pdfTex && parent.dataset.pdfPlain === range.toString();
   walk(complete ? parent : range.cloneContents());
+  if (incomplete || !candidates.length) return null;
   const formulas: string[] = [];
   let marked = '', cursor = 0;
-  for (const { start, plain, tex, trailing } of candidates) {
+  for (const { start, plain, tex, trailing, join } of candidates) {
     // A source formula may span several PDF.js nodes. Never include a
     // script or punctuation beyond the user's selection.
-    if (start < cursor || !raw.startsWith(plain, start)) continue;
+    if (start < cursor || !raw.startsWith(plain, start)) return null;
+    if (join !== undefined && formulas.length) {
+      if (!/^ *[+−=<>∈≤≥-]? *$/u.test(raw.slice(cursor, start))) return null;
+      formulas[formulas.length - 1] += join + tex;
+      cursor = start + plain.length;
+      continue;
+    }
     const move = trailing && start > cursor && raw[start - 1] === trailing;
     marked += raw.slice(cursor, move ? start - 1 : start) + marker + (move ? trailing : '');
     formulas.push(tex);
     cursor = start + plain.length;
   }
-  if (!formulas.length) return null;
   const prose = cleanPdfSelection(marked + raw.slice(cursor)).split(marker);
+  // A recognized fragment next to a leftover operator, a control glyph or
+  // an unconverted Greek letter does not make the selection safe to quote.
+  if (prose.some(text => /[\p{Sm}\p{Script=Greek}\p{Cc}$]/u.test(text))) return null;
   if (prose.length !== formulas.length + 1) return null;
   const parts: FormulaPart[] = [prose[0]];
   formulas.forEach((tex, i) => {

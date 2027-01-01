@@ -10,7 +10,7 @@ function run(str: string, x: number, y: number, width: number, height = 10, hasE
 function layerFor(items: TextItem[]) {
   type Span = { textContent: string; replaceWith(...others: Span[]): void; before(...others: Span[]): void; after(...others: Span[]): void };
   const nodes: Span[] = items.filter(item => item.str).map(item => ({
-    textContent: item.str,
+    textContent: item.str, dataset: {},
     replaceWith(...others: typeof nodes) { move(this, 0, 1, others); },
     before(...others: typeof nodes) { move(this, 0, 0, others); },
     after(...others: typeof nodes) { move(this, 1, 0, others); },
@@ -46,6 +46,15 @@ test('equations at both edges stay on the line they belong to', () => {
   const result = orderTranslatedFormulas(layer, content);
   assert.equal(nodes.map(node => node.textContent).join(''), 'xのときy次の行');
   assert.equal((result.items[2] as TextItem).hasEOL, true);
+});
+
+test('a line-leading equation can be much wider than its flattened search label', () => {
+  const { layer, content, nodes } = layerFor([
+    run('と異なる。', 10, 60, 50, 9, true), run('である。', 71, 48, 36, 9, true),
+    run('z(k + 1) = z1', 10, 47, 36, 7),
+  ]);
+  orderTranslatedFormulas(layer, content);
+  assert.equal(nodes.map(node => node.textContent).join(''), 'と異なる。z(k + 1) = z1である。');
 });
 
 test('leave in-order text, unrelated lines and a mismatched layer alone', () => {

@@ -30,6 +30,21 @@ def test_simple_fraction_requires_a_rule_and_both_sides():
     assert inline_tex(row, 30, []) is None
 
 
+def test_greek_encoding_and_shallow_scripts_are_read_from_the_original_faces():
+    def greek(text, x, y=30, size=7.65):
+        return glyph(text, x, y, size, "MMGreekItalic")
+
+    row = [greek("t", 0), glyph("w", 5, 30.69, 5.58, "PalatinoLTStd-Italic"),
+           glyph(",", 9, size=9), greek("t", 16), greek("w", 21, 30.69, 4.74)]
+    assert inline_tex(row, 30, []) == r"\rho_{w},\rho_{\varsigma}"
+    assert inline_tex([greek("t", 0), greek("i", 5, 30.69, 4.74)], 30, []) == r"\rho_{\theta}"
+    assert inline_tex([greek("p", 0)], 30, []) == r"\xi"
+    assert inline_tex([greek("n", 0)], 30, []) == r"\mu"
+    assert inline_tex([glyph("p", 0)], 30, []) == "p"
+    assert inline_tex([greek("q", 0)], 30, []) is None
+    assert inline_tex([glyph("x", 0), glyph("!", 6, face="MMRelation")], 30, []) is None
+
+
 def test_unsupported_or_partial_equations_stay_plain():
     for text in ("x=", "(x", "√x", "max", "x$y"):
         assert inline_tex([glyph(c, i * 5) for i, c in enumerate(text)], 30, []) is None

@@ -31,8 +31,12 @@ _COMMANDS.update({
     "…": "ldots", "∀": "forall", "∃": "exists", "⩽": "leqslant", "⩾": "geqslant",
     "∧": "wedge", "∨": "vee", "∝": "propto", "∣": "mid", "≃": "simeq", "≅": "cong",
     "∥": "Vert", "‖": "Vert", "⊤": "top", "⟨": "langle", "⟩": "rangle", "≠": "ne",
-    "⇐": "Leftarrow", "⇒": "Rightarrow",
+    "⇐": "Leftarrow", "⇒": "Rightarrow", "ς": "varsigma",
 })
+
+# MMGreekItalic stores Latin character codes for the Greek glyphs. Keep in
+# sync with sourceFormulaTex.ts. Do not guess unmapped symbols from the code.
+_MM_GREEK = dict(zip("abdfhilmnprtvwz{}", "αβδεηθκλμξπρσςϕφψ", strict=True))
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,12 @@ def _symbol(g: Glyph) -> str:
     if g.fraction:
         return g.fraction
     char, face = g.text, g.face.upper()
+    if face == "MMGREEKITALIC":
+        char = _MM_GREEK.get(char, char)
+        if char not in _COMMANDS:
+            raise ValueError("unknown Greek glyph")
+    elif face in {"MMRELATION", "MMVARIABLE", "MMETC"}:
+        raise ValueError("unknown math encoding")
     if face.startswith("CMEX"):
         raise ValueError("extension glyph")
     # Some STIX subsets map a mathematical character to its low 16 bits.
@@ -93,13 +103,18 @@ def _symbol(g: Glyph) -> str:
 def _row(glyphs: list[Glyph], baseline: float, em: float, bars: list[fitz.Rect], depth=0) -> str:
     if depth > 2 or em <= 0:
         raise ValueError("complex layout")
-    base = sorted((g for g in glyphs if abs(g.y - baseline) < .105 * em), key=lambda g: g.x)
+    # A small Palatino subscript can be displaced by just .07 em. Keep
+    # baseline jitter of full-sized letters separate from reduced scripts.
+    def on_line(g):
+        return abs(g.y - baseline) < (.06 if g.size < .94 * em else .105) * em
+
+    base = sorted((g for g in glyphs if on_line(g)), key=lambda g: g.x)
     if not base:
         raise ValueError("missing base")
     scripts = [defaultdict(list) for _ in base]
     hats = set()
     for g in glyphs:
-        if abs(g.y - baseline) < .105 * em:
+        if on_line(g):
             continue
         if g.text in ("ˆ", "̂", "^") or g.face.startswith("CMEX") and g.text == "b":
             index = min(range(len(base)), key=lambda i: abs(base[i].x - g.x))
