@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
-import { pdfRangeText } from '../../../lib/pdfSelection';
+import { pdfRangeTex, pdfRangeText } from '../../../lib/pdfSelection';
 import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfCaretRange,
   pdfWordAt, snapPdfRangeToWords, restorePdfSelectionBodyFocus, type PdfCaretMap } from './canonicalPdfCaret';
 import { pdfHandleMotion, type PdfTextEndpoint, type PdfTextPointerPort } from './pdfTextGesture';
@@ -259,11 +259,15 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         if (!read || !event.clipboardData) return;
         event.clipboardData.setData('text/plain', pdfRangeText(read.range)); event.preventDefault();
       },
-      async copySelection() {
+      async copySelection(format: 'plain' | 'tex' = 'plain') {
         const read = readSelection(); if (!read) return false;
         const clipboard = read.binding.textLayer.ownerDocument.defaultView?.navigator.clipboard;
         if (!clipboard) return false;
-        try { await clipboard.writeText(pdfRangeText(read.range)); return true; } catch { return false; }
+        try {
+          const tex = format === 'tex' ? pdfRangeTex(read.range) : null;
+          await clipboard.writeText(tex?.text ?? pdfRangeText(read.range));
+          return true;
+        } catch { return false; }
       },
     };
   }, [identity]);

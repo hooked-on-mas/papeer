@@ -16,6 +16,7 @@ from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_lock import PDF_LOCK
+from papeer.pdf.inline_tex import recover_page_math, write_page_math
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_math_labels import draw_math_labels
@@ -660,7 +661,7 @@ def _fit_around_images(placement, markup, archive, bounds, images):
     return 0, scale, stream.getvalue()
 
 
-def _search_text(writer: fitz.TextWriter, font: fitz.Font | None, rect: fitz.Rect, text: str) -> None:
+def _search_text(writer: fitz.TextWriter, font: fitz.Font | None, rect: fitz.Rect, text: str) -> fitz.Point | None:
     """Invisible text over a formula image, so that the formula can be found and copied:
     one line of the bundled serif (searchable_text), as large as fits in the image's box."""
     if font is None or not text or rect.is_empty:
@@ -671,6 +672,7 @@ def _search_text(writer: fitz.TextWriter, font: fitz.Font | None, rect: fitz.Rec
     size = min(rect.height / height, rect.width / width)
     baseline = rect.y0 + (rect.height - height * size) / 2 + font.ascender * size
     writer.append((rect.x0, baseline), text, font=font, fontsize=size)
+    return fitz.Point(rect.x0, baseline)
 
 
 def _restore_source_region(page: fitz.Page, source: fitz.Page, rect: fitz.Rect) -> None:
@@ -951,6 +953,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
         for face in subsets:
             fonts.add(face)
         math_font = fitz.Font(fontbuffer=subsets[0][0]) if subsets else None
+        page_math = {}
         by_page: dict[int, list] = {}
         for block in document["blocks"]:
             if block["id"] in translations and block.get("kind") not in {"formula", "table", "reference", "figure", "algorithm"}:
@@ -1258,6 +1261,7 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 # Image boxes on the page so far (each listing costs a text page); only markup
                 # with formulas adds images.
                 images_before: set[tuple] | None = None
+                pending_math = []
                 for rect, markup, archive, formulas, flow_pdf in planned:
                     if formulas and images_before is None:
                         images_before = {tuple(img['bbox']) for img in page.get_image_info()}
@@ -1274,15 +1278,26 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                         new_images = [img for img in images_after if tuple(img['bbox']) not in images_before]
                         images_before = {tuple(img['bbox']) for img in images_after}
                         for img, formula in zip(_reading_order(new_images), formulas):
-                            _search_text(search_layer, math_font, fitz.Rect(img['bbox']), searchable_text(formula["text"]))
+                            plain = searchable_text(formula["text"])
+                            origin = _search_text(search_layer, math_font, fitz.Rect(img['bbox']), plain)
+                            if origin is not None and len(new_images) == len(formulas):
+                                point = origin * ~page.transformation_matrix
+                                pending_math.append((point, plain, formula))
                 if not search_layer.text_rect.is_empty:
                     search_layer.write_text(page, render_mode=3)
+                if pending_math:
+                    try:
+                        page_math[number + 1] = recover_page_math(original, number + 1, pending_math)
+                    except (RuntimeError, ValueError, TypeError, LookupError):
+                        logger.warning("Could not read inline math on page %d", number + 1, exc_info=True)
             draw_table_cells(page, page_blocks, translations, subsets)
             page.set_rotation(rotation)
         if page_numbers is not None:
             pdf.select([number - 1 for number in sorted(selected)])
         restore_navigation(original, pdf, document["blocks"], translations, selected, translate_page_numbers)
         pdf.set_metadata({"title": document["title"] + " - 日本語訳", "creator": "Papeer"})
+        for output_number, source_number in enumerate(sorted(selected), 1):
+            write_page_math(pdf, output_number, page_math.get(source_number, []))
         with atomic_output(output) as temporary:
             pdf.save(temporary, garbage=4, deflate=True)
         return {"overflow_blocks": 0, "pages": pdf.page_count, "supplements": [],

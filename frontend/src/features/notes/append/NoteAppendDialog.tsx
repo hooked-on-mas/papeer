@@ -11,6 +11,7 @@ export type NoteAppendActions = {
   state: NoteAppendState; canCancel: boolean;
   submit(noteId: string): void; retry(): void; cancel(): void; dismiss(): void; openTarget(): void;
   createAndSubmit?(input: { title: string }): void;
+  setQuoteTex?(enabled: boolean): void;
   defaultNoteTitle?: string; suggestedNoteId?: string | null;
   /** The source paper; its only attached note is preselected. */
   sourceId?: string;
@@ -109,7 +110,17 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
       <div className="text-base font-semibold">引用をノートへ追加</div>
       <p className="text-muted-foreground">{state.request.input.kind === 'annotations' ? `一覧の注釈 ${state.request.input.result.rows.length}件と出典を追加します。`
         : state.request.input.kind === 'quote' ? '選択した文章を引用として追加します。' : '選択範囲の画像と出典を追加します。'}</p>
-      {state.request.input.kind === 'quote' && <blockquote className="line-clamp-3 border-l-2 border-mark/60 pl-3 font-paper text-sm leading-relaxed break-words">{state.request.input.text}</blockquote>}
+      {state.request.input.kind === 'quote' && <>
+        {state.request.input.math && append.setQuoteTex && <label className="flex min-h-10 cursor-pointer items-center gap-2">
+          <input type="checkbox" className="size-4 accent-primary" checked={state.request.input.useTex !== false}
+            disabled={state.busy || state.phase !== 'choosing' || !!state.destinationId || !!state.creation}
+            onChange={event => append.setQuoteTex?.(event.target.checked)} />
+          数式をTeX形式で追加
+        </label>}
+        <blockquote className="line-clamp-3 border-l-2 border-mark/60 pl-3 font-paper text-sm leading-relaxed break-words">
+          {state.request.input.useTex !== false && state.request.input.math ? state.request.input.math.text : state.request.input.text}
+        </blockquote>
+      </>}
       {createFirst ? <>
         {createBlock}
         {state.candidates.length > 0 && <div className="space-y-2 border-t pt-3">

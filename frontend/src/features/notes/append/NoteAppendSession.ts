@@ -1,4 +1,5 @@
 import type { ContentRepository } from '../../../runtime/edits/ports.ts';
+import type { FormulaPart } from '../../../lib/pdfSelection.ts';
 import { EditGraph } from '../../../runtime/edits/editGraph.ts';
 import { sharedGraph } from '../../../runtime/edits/sharedGraph.ts';
 import { assertAnnotation, canonicalJson } from '../../../runtime/edits/editModel.ts';
@@ -10,7 +11,8 @@ import type { AnnotationNoteCreation, NoteAppendDraftPort, SavedAnnotationAppend
 export type { NoteAppendDraftPort, SavedAnnotationAppend } from './NoteAppendDraftPort.ts';
 
 export type NoteAppendInput = ({ target: CitationTarget; label?: string } & (
-  { kind: 'quote'; text: string } | { kind: 'image'; bytes: () => Promise<Uint8Array>; mediaType: string; alt?: string }))
+  { kind: 'quote'; text: string; math?: { text: string; parts: FormulaPart[] }; useTex?: boolean }
+  | { kind: 'image'; bytes: () => Promise<Uint8Array>; mediaType: string; alt?: string }))
   | { kind: 'annotations'; result: AnnotationBrowserExport };
 export type NoteAppendState = {
   request: { id: string; input: NoteAppendInput } | null;
@@ -160,7 +162,8 @@ export class NoteAppendSession {
       if (input.kind !== 'quote' && input.kind !== 'image' || input.kind === 'quote' && typeof input.text !== 'string'
         || input.kind === 'image' && (typeof input.bytes !== 'function' || typeof input.mediaType !== 'string')) throw new Error('append-input-invalid');
       if (target.anchor) Object.freeze(target.anchor); Object.freeze(target);
-      copy = Object.freeze({ ...input, target });
+      copy = input.kind === 'quote' && input.math ? immutable({ ...input, target, math: structuredClone(input.math) })
+        : Object.freeze({ ...input, target });
       }
     } catch (error) { this.update({ error: String(error) }); return false; }
     // A new request may start before the previous notice was dismissed; its destination still counts as the last one.
@@ -171,6 +174,11 @@ export class NoteAppendSession {
     this.update({ request: Object.freeze({ id: this.makeId(), input: copy }), destinationId: null, candidates: Object.freeze([]), phase: 'choosing', error: '', creation: null });
     if (!this.saveDraft()) return false;
     return this.loadCandidates();
+  };
+  setQuoteTex = (enabled: boolean) => {
+    const { request, phase, busy, destinationId, creation } = this.state;
+    if (request?.input.kind !== 'quote' || !request.input.math || phase !== 'choosing' || busy || destinationId || creation) return;
+    this.update({ request: immutable({ ...request, input: { ...request.input, useTex: enabled } }) });
   };
   private async candidates() {
     const read = await this.repository.read(this.repository.scope.libraryId);
@@ -216,7 +224,8 @@ export class NoteAppendSession {
       const input = request.input;
       if (target.appendStatus(request.id) !== 'accepted') {
         if (input.kind === 'quote' || input.kind === 'annotations') {
-          const text = input.kind === 'annotations' ? `\n\n${input.result.markdown}` : `\n\n${markdownQuote(input.text, input.target, input.label)}\n`;
+          const text = input.kind === 'annotations' ? `\n\n${input.result.markdown}`
+            : `\n\n${markdownQuote(input.text, input.target, input.label, input.useTex === false ? undefined : input.math?.parts)}\n`;
           if (input.kind === 'annotations' && target.appendStatus(request.id) === 'unseen') {
             this.appendStarted = true;
             if (!this.saveDraft()) return false;

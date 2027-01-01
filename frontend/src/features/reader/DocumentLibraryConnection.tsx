@@ -30,6 +30,7 @@ import { useContentNavigation } from './navigation/ContentNavigationContext';
 import { resolveCitationLocation } from './navigation/citationLocation';
 import { resolveAnnotationLocation } from './navigation/annotationLocation';
 import { selectCanonicalPdfText } from './pdf/canonicalPdfSelection';
+import { pdfRangeTex } from '../../lib/pdfSelection';
 import { captureCanonicalPdfHighlight, canonicalPdfHighlightCaptureProblem } from './pdf/canonicalPdfHighlight';
 import { canonicalPdfResourceBinding } from './pdf/canonicalPdfResource';
 import { hasPdfPointerContact, hasOtherPdfPointerContact, getPdfPointerOwner, isPdfPointerDraining, consumeTerminalSwipe, mayTakeOverPage } from './input/usePdfPointerInput';
@@ -625,7 +626,8 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     && before.range.endContainer === after.range.endContainer && before.range.endOffset === after.range.endOffset;
   // With a remembered note a quote goes straight there; the chooser only appears for the first one or after a failure.
   const beginAppend = (input: NoteAppendInput) => {
-    const remembered = append.lastDestinationId();
+    // Always offer the format choice for a mathematical quote, even on repeat appends.
+    const remembered = input.kind === 'quote' && input.math ? null : append.lastDestinationId();
     if (remembered) setQuickAppend(true);
     void append.begin(input).then(async started => {
       const now = append.getSnapshot();
@@ -639,14 +641,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     }
     const chosen = selectCanonicalPdfText({ range: selected.range, textLayer: selected.binding.textLayer, page: selected.source, target: quoteTarget(selected.source) });
     if (!chosen || !sameSelection(selected, readActivePdfSelection()) || !append.canLeave()) { setCommandError('PDF内の文章を選び直してください。'); return; }
-    setCommandError(''); beginAppend({ kind: 'quote', ...chosen, label: quoteLabel(selected.source) });
+    const math = pdfRangeTex(selected.range) ?? undefined;
+    setCommandError(''); beginAppend({ kind: 'quote', ...chosen, math, label: quoteLabel(selected.source) });
   };
-  const copyPdfSelection = () => {
+  const copyPdfSelection = (format: 'plain' | 'tex') => {
     const selected = readActivePdfSelection();
     if (!selected) { setCommandError('先に本文の文章を選択してください。'); return; }
     const generation = lifetime.current.generation;
     const alive = () => lifetime.current.active && lifetime.current.generation === generation && pdfSelections.current.get(selected.surface) === selected.registration;
-    void selected.registration.controller.copySelection().then(copied => {
+    void selected.registration.controller.copySelection(format).then(copied => {
       if (alive()) setCommandError(copied ? '' : '選択した文章をコピーできませんでした。選び直してもう一度お試しください。');
     }).catch(() => { if (alive()) setCommandError('選択した文章をコピーできませんでした。もう一度お試しください。'); });
   };
@@ -945,7 +948,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     allowTouch: () => settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive, capture: bounds => { if (!deleted) capture(bounds); }, output,
     noteAppend: page?.background.kind !== 'pdf' && !appendState.request ? null : {
       state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canMoveView() && append.canLeave(), includeInk,
-      changeIncludeInk: setIncludeInk, quoteSelection, startCapture,
+      changeIncludeInk: setIncludeInk, quoteSelection, startCapture, setQuoteTex: append.setQuoteTex,
       submit: id => { void append.submit(id); }, retry: () => { void append.retry(); },
       // The new note belongs to this document, so it appears under it and in its 付属 panel.
       createAndSubmit: input => { void append.createAndSubmit({ title: input.title, ownerId: binding.documentId }); },

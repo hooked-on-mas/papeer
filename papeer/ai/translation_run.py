@@ -30,6 +30,7 @@ from papeer.layout.ocr_pages import needs_ocr_message, ocr_markdown_note
 from papeer.layout.reading_flow import (expand_pages, join_unit_translations, materialize_flows, resolve_unit_joins,
                                         translation_blocks, unit_pages)
 from papeer.pdf.pdf_engine import PDF_LOCK, batches, build_translated_pdf, translation_units
+from papeer.pdf.inline_tex import copy_page_math
 from papeer.pdf.pdf_navigation import replace_page_contents, restore_retained_navigation
 from papeer.pdf.pdf_outline import OUTLINE_LIMIT
 from papeer.pdf.pdf_typography import fonts_need_conversion, prepare_fonts_in_background
@@ -271,6 +272,7 @@ class TranslationRun:
                     except (ValueError, RuntimeError, IndexError):
                         self.retained_toc = []
                 single.insert_pdf(previous, from_page=index, to_page=index)
+                copy_page_math(previous, index + 1, single, 1)
                 single.save(destination)
         files = self.files
         self.previous_markdown = files.translation_md.read_text("utf-8") if files.translation_md.exists() else ""
@@ -515,6 +517,7 @@ class TranslationRun:
                 for number in sorted(retained):
                     with fitz.open(preview_page(folder, preview, number)) as previous:
                         replace_page_contents(assembled, number, previous)
+                        copy_page_math(previous, 1, assembled, number)
                 restore_retained_navigation(original, assembled, self.document["blocks"], retained, self.retained_toc)
                 merged = staged.with_name("merged.pdf")
                 assembled.save(merged)

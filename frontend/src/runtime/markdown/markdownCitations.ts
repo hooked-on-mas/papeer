@@ -61,8 +61,12 @@ function escapeText(text: string): string {
 export function markdownCitationLink(target: CitationTarget, label = '出典'): string {
   return `[${escapeText(label.replace(/[\r\n]+/g, ' '))}](${formatMarkdownCitationUri(target)})`;
 }
-export function markdownQuote(text: string, target: CitationTarget, label = '出典'): string {
-  const quote = text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${escapeText(line)}`).join('\n');
+export function markdownQuote(text: string, target: CitationTarget, label = '出典',
+  parts?: readonly (string | { tex: string })[]): string {
+  // Only the formulas matched to the PDF search layer may introduce math.
+  // Literal dollars and links in prose stay escaped.
+  const quote = parts ? '> ' + parts.map(part => typeof part === 'string' ? escapeText(part) : '$' + part.tex + '$').join('')
+    : text.replace(/\r\n?/g, '\n').split('\n').map(line => `> ${escapeText(line)}`).join('\n');
   return `${quote}\n\n${markdownCitationLink(target, label)}`;
 }
 export function appendMarkdownQuote(content: string, text: string, target: CitationTarget, label = '出典'): string {

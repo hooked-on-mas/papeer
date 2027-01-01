@@ -38,6 +38,19 @@ async function setup() {
   return { repository, root, markdown, append, input, quota: (value: boolean) => { quota = value; }, active: (value: boolean) => { active = value; } };
 }
 
+test('math quotes default to TeX and can be switched to ordinary escaped text before submit', async () => {
+  for (const useTex of [true, false]) {
+    const { append, markdown, root, input } = await setup();
+    const math = { text: '価格$5と$x_{k}$', parts: ['価格$5と', { tex: 'x_{k}' }] };
+    assert.equal(await append.begin({ ...input, text: '価格$5とx k', math }), true);
+    if (!useTex) append.setQuoteTex(false);
+    assert.equal(await append.submit(root.id), true);
+    const saved = markdown.getSnapshot().content;
+    assert.ok(saved.includes(useTex ? '> 価格&#36;5と$x_{k}$' : '> 価格&#36;5とx k'));
+    assert.ok(saved.includes('[source](papeer:'));
+  }
+});
+
 test('dirty destination keeps its input and appends one immutable citation request', async () => {
   const { append, markdown, root, input } = await setup(); markdown.editText('unfinished');
   assert.equal(await append.begin(input), true); const id = append.getSnapshot().request!.id;

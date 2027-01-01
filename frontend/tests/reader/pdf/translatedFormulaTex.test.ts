@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { TextContent } from 'pdfjs-dist/types/src/display/api';
+import { bindFormulaTex } from '../../../src/features/reader/pdf/translatedFormulaTex.ts';
+import { pdfRangeTex, pdfRangeText } from '../../../src/lib/pdfSelection.ts';
+
+const text = (value: string) => ({ nodeType: 3, nodeValue: value });
+function span(value: string) {
+  return { nodeType: 1, textContent: value, dataset: {} as Record<string, string>, childNodes: [text(value)] };
+}
+function range(...childNodes: unknown[]) {
+  return { commonAncestorContainer: { nodeType: 1 }, cloneContents: () => ({ childNodes }) } as unknown as Range;
+}
+function example() {
+  const spans = [span('fICNN'), span('から'), span('fICNN')];
+  const layer = { querySelectorAll: () => spans } as unknown as HTMLElement;
+  const content: TextContent = { lang: 'ja', styles: {}, items: spans.map((node, i) => ({
+    str: node.textContent, dir: 'ltr', transform: [10, 0, 0, 10, i * 40, 715], height: 10, width: 30, fontName: 'serif', hasEOL: false,
+  })) };
+  return { spans, layer, content };
+}
+
+test('repeated search strings on one line use the formula at their own PDF position', () => {
+  const { layer, spans, content } = example();
+  bindFormulaTex(layer, content, JSON.stringify([
+    [80.0002, 715, 'fICNN', '\\hat{f}_{\\mathrm{ICNN}}'], [0, 715, 'fICNN', 'f_{\\mathrm{ICNN}}'],
+  ]));
+  const selection = range(...spans, text('を'), { nodeName: 'BR' }, text('得る'));
+  assert.equal(pdfRangeText(selection), 'fICNNからfICNNを得る');
+  assert.equal(pdfRangeTex(selection)?.text, '$f_{\\mathrm{ICNN}}$から$\\hat{f}_{\\mathrm{ICNN}}$を得る');
+  const only = { commonAncestorContainer: { nodeType: 3, parentElement: spans[0] },
+    toString: () => 'fICNN', cloneContents: () => ({ childNodes: [text('fICNN')] }) } as unknown as Range;
+  assert.equal(pdfRangeTex(only)?.text, '$f_{\\mathrm{ICNN}}$');
+  const partial = { ...span('ICNN'), dataset: spans[0].dataset };
+  assert.equal(pdfRangeTex(range(partial)), null);
+  assert.equal(pdfRangeTex(range(partial, spans[1], spans[2]))?.text, 'ICNNから$\\hat{f}_{\\mathrm{ICNN}}$');
+});
+
+test('missing, malformed, displaced or unsafe PDF metadata leaves plain copy alone', () => {
+  const { layer, spans, content } = example();
+  for (const data of [undefined, 'bad json', '{}', JSON.stringify([
+    [0, 715, 'wrong', 'x'], [10, 715, 'fICNN', 'y'], [0, 720, 'fICNN', 'z'],
+    [0, 715, 'fICNN', 'x$[link](url)$'], [0, 715, 'fICNN', '\\href{a}{b}'], [0, 715, 'fICNN', 'x_{a'],
+  ])]) {
+    bindFormulaTex(layer, content, data);
+    assert.equal(pdfRangeTex(range(...spans)), null);
+    assert.equal(pdfRangeText(range(...spans)), 'fICNNからfICNN');
+  }
+});

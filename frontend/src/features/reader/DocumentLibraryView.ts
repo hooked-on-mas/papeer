@@ -25,7 +25,7 @@ import type { PageStackPort } from './stack/PageStack';
 /** Ephemeral read-only controller registration, never an editing or position authority. */
 export type DocumentPdfSelectionController = {
   readSelection(): { binding: CanonicalPdfTextBinding; range: Range } | null;
-  copySelection(): Promise<boolean>;
+  copySelection(format?: 'plain' | 'tex'): Promise<boolean>;
   clearSelection(): void;
   selectionKeyPort: ReaderSelectionKeyPort;
   readKeyEvidence(): ReadonlyArray<{ key: string; trusted: boolean; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; intent: string; result: string; anchor: number | null; focus: number | null; collapsed: boolean | null; quote: string | null; keyCurrent: boolean | null }>;
@@ -82,7 +82,7 @@ export type DocumentLibraryView = {
   inkGesture: PdfInkGestureReadPort;
   inkGestureRef: RefObject<PdfInkGestureReadPort | null>;
   pointerLifetimeKey: unknown;
-  pdfTextCommands: { canBegin: boolean; copy(): void; highlight(): void };
+  pdfTextCommands: { canBegin: boolean; copy(format: 'plain' | 'tex'): void; highlight(): void };
   pdfSearch: { asset?: import('./pdf/canonicalPdfResource').CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void };
   pdfSearchHit: PdfSearchHit | null;
   resumeReading?: { mark: import('./navigation/readingShelf').ReadingMark; dismiss(): void; open(): void };
@@ -107,6 +107,7 @@ export type DocumentLibraryView = {
     state: NoteAppendState; canCancel: boolean; canBegin: boolean; includeInk: boolean;
     changeIncludeInk(value: boolean): void;
     quoteSelection(): void; startCapture(): void; submit(noteId: string): void; retry(): void;
+    setQuoteTex(enabled: boolean): void;
     cancel(): void; dismiss(): void; openTarget(): void;
     createAndSubmit(input: { title: string }): void; defaultNoteTitle: string; suggestedNoteId: string | null; sourceId: string;
     changeDestination(): void; quiet: boolean;

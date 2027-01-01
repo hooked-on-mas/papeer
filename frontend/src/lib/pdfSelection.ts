@@ -26,6 +26,38 @@ export function pdfRangeText(range: Range): string {
   return cleanPdfSelection(typeof range.cloneContents === "function" ? walk(range.cloneContents()) : range.toString());
 }
 
+export type FormulaPart = string | { tex: string };
+
+/** Keep prose separate so a quote can still escape any Markdown in the PDF.
+ * Cloning a Range omits the common ancestor and can truncate its edge spans. */
+export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] } | null {
+  if (typeof range.cloneContents !== 'function') return null;
+  const formulas: string[] = [];
+  const marker = '\uFFFC';
+  const walk = (node: Node): string => {
+    if (node.nodeType === 3) return node.nodeValue ?? '';
+    if (node.nodeName === 'BR') return '\n';
+    const data = (node as HTMLElement).dataset;
+    if (data?.pdfTex && data.pdfPlain === node.textContent) {
+      formulas.push(data.pdfTex);
+      return marker;
+    }
+    return Array.from(node.childNodes, walk).join('');
+  };
+  const common = range.commonAncestorContainer;
+  const parent = common.nodeType === 3 ? common.parentElement : common as HTMLElement;
+  const complete = parent?.dataset?.pdfTex && parent.dataset.pdfPlain === range.toString();
+  const raw = walk(complete ? parent : range.cloneContents());
+  if (!formulas.length) return null;
+  const prose = cleanPdfSelection(raw).split(marker);
+  if (prose.length !== formulas.length + 1) return null;
+  const parts: FormulaPart[] = [prose[0]];
+  formulas.forEach((tex, i) => {
+    parts.push({ tex }, prose[i + 1] || (i + 1 < formulas.length ? ' ' : ''));
+  });
+  return { parts, text: parts.map(part => typeof part === 'string' ? part : '$' + part.tex + '$').join('') };
+}
+
 /** Non-space characters in comparable form (NFKC undoes ligatures), each mapped to its span in `text`. */
 function comparable(text: string): { chars: string; starts: number[]; ends: number[] } {
   let chars = "";

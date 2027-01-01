@@ -4,6 +4,7 @@ import { PdfDocument, PdfPage } from './PdfDocument';
 import { assertCanonicalPdfDocument, assertCanonicalPdfPage, type CanonicalPdfAsset } from './canonicalPdfResource';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
 import { orderTranslatedFormulas } from './translatedFormulaOrder';
+import { bindFormulaTex } from './translatedFormulaTex';
 import { useCanonicalPdfTextBinding } from './useCanonicalPdfTextBinding';
 import { createPdfTextLayoutState, fitCanonicalPdfTextLayer } from './pdfTextLayout';
 import { cappedPixelRatio, snapshotSize } from '../canvasBudget';
@@ -126,6 +127,18 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
       fitCanonicalPdfTextLayer(drawing.textLayout, layer, content, drawnWidth, viewport);
     }), [resource, drawing, drawnWidth]);
   const text = useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, stacked, pageRef, settled, onPdfTextSurface, refitAfterFonts });
+  useLayoutEffect(() => {
+    const binding = text.binding;
+    if (!translated || !binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
+    let active = true;
+    void linkDocument.value.getMetadata().then(({ info }) => {
+      if (!active || !binding.isCurrent()) return;
+      const custom = (info as { Custom?: unknown }).Custom;
+      if (custom instanceof Map) bindFormulaTex(binding.textLayer, binding.textContent,
+        custom.get('PapeerMathV1Page' + linkPage.value.pageNumber));
+    }).catch(() => { /* Optional metadata. Plain copy still works. */ });
+    return () => { active = false; };
+  }, [translated, text.binding, linkDocument, linkPage, resource, source]);
   const rasterReady = settled && rendered === drawing && failed !== drawing && failed !== resource;
   // Once the actual PDF page dimensions match, the canvas and ink SVG share the same
   // scaled rectangle. Keep the pen (and its pointer capture) live while the first
