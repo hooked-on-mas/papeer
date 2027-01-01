@@ -24,6 +24,8 @@ import { useLocalOnlyLibrary } from '../workspace/LocalOnlyLibrary';
 import { useWorkspacePreferences } from '../workspace/WorkspacePreferences';
 import { SHAPE_KINDS } from '../ink/inkGeometry';
 import type { PageStackPort } from './stack/PageStack';
+import { nearestPage, stackedPages } from './stack/stackedPages';
+import { useLevelStacks } from './stack/useLevelStacks';
 import { appendAllowsFocusChange } from '../notes/append/appendAllowsFocusChange';
 import type { NoteAppendInput } from '../notes/append/NoteAppendSession';
 import { useContentNavigation } from './navigation/ContentNavigationContext';
@@ -212,19 +214,22 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   }, [importing]);
   const preferences = useWorkspacePreferences();
   const continuous = useSyncExternalStore(preferences?.subscribe ?? noSubscription, () => preferences?.getSnapshot().value.continuousPages === true);
-  const documentModel = reader.documentModel, stackSurface = reading.activeSurface, stackFilter = reading.translatedOnly;
-  /** The pages that can stand one under another: all of one PDF, or all paper. */
+  const split = reading.display === 'split';
+  const documentModel = reader.documentModel, stackDisplay = split ? 'split' : reading.activeSurface, stackFilter = reading.translatedOnly;
+  /** The pages that can stand one under another, on the side that is shown or on both. */
   const stackable = useMemo(() => {
     if (!documentModel) return null;
-    const entries = reader.navigationPageIds.flatMap(id => { const page = reader.resolvePage(stackSurface, id); return page ? [{ id, page }] : []; });
-    const first = entries[0]?.page.background;
-    return first && entries.every(({ page: { background } }) => background.kind === 'paper' ? first.kind === 'paper'
-      : first.kind === 'pdf' && background.resourceId === first.resourceId && background.sourceRevision === first.sourceRevision) ? entries : null;
-  }, [reader, documentModel, stackSurface, stackFilter]); // eslint-disable-line react-hooks/exhaustive-deps -- the filter decides reader.navigationPageIds
-  const stackEntries = continuous && reading.display !== 'split' && stackable && stackable.length > 1
-    && stackable.some(entry => entry.id === reading.pageId) ? stackable : null;
+    const translations = readerTranslationPages(documentModel);
+    return stackedPages(reader.navigationPageIds.map(id => ({ id, original: reader.resolvePage('original', id), translated: reader.resolvePage('translated', id),
+      missing: translations.get(id)?.status === 'ambiguous' ? '対応する訳文が複数あるため、このページは表示できません。' : 'このページの訳文はまだありません。' })), stackDisplay);
+  }, [reader, documentModel, stackDisplay, stackFilter]); // eslint-disable-line react-hooks/exhaustive-deps -- the filter decides reader.navigationPageIds
+  const activeEntries = stackable?.[reading.activeSurface];
+  const stacks = continuous && activeEntries && activeEntries.length > 1 && activeEntries.some(entry => entry.id === reading.pageId) ? stackable : null;
+  /** What stands ready in the translation's stack while the page being read has no translation. */
+  const held = split && !translatedPage && stacks?.translated ? nearestPage(stacks.translated, reading.pageId) : null;
+  const translatedShown = held ? displayedPage(held.page, 'translated') : translatedPage;
   const primaryPlace = useDocumentReadingPlace({ reader, paneRef, pageId: page?.id ?? '',
-    surfaceKey: `${page?.id}:${page?.backgroundRevision}`, placement, landing, stacked: !!stackEntries });
+    surfaceKey: `${page?.id}:${page?.backgroundRevision}`, placement, landing, stacked: !!stacks });
   const referencePlace = useDocumentReferencePlace(reader, referencePaneRef, referenceLease,
     () => initializedRef.current && lifetime.current.active && !deletedRef.current && binding.sessions.getSnapshot().active
       && binding.sessions.getSnapshot().ready && session.canMoveView() && append.canLeave() && !isPdfPointerDraining(rootRef.current));
@@ -232,13 +237,15 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const companionPlace = useDocumentCompanionPlace({ reader, reading, page: companionPage, activePage: page,
     activePaneRef: paneRef,
     paneRef: reading.activeSurface === 'translated' ? originalPaneRef : translatedPaneRef,
-    enabled: reading.display === 'split', placement });
-  const { viewportReady } = primaryPlace;
+    enabled: split && !stacks, placement });
+  const levelStacks = useLevelStacks({ reader, enabled: split && !!stacks, active: reading.activeSurface, page: companionPage, landing, originalPaneRef, translatedPaneRef });
+  const { viewportReady, settled: placeSettled } = primaryPlace;
+  const captureLevel = levelStacks.capturePlace, zoomPoint = levelStacks.zoomPoint;
   const capturePrimary = primaryPlace.capturePlace, captureCompanion = companionPlace.capturePlace;
   const preparePrimaryZoom = primaryPlace.prepareZoom, prepareCompanionZoom = companionPlace.prepareZoom;
   const cancelPrimaryZoom = primaryPlace.cancelZoom, cancelCompanionZoom = companionPlace.cancelZoom;
-  const capturePlace = useCallback(() => { capturePrimary(); captureCompanion(); }, [capturePrimary, captureCompanion]);
-  const prepareZoom = useCallback((point?: { x: number; y: number }) => { preparePrimaryZoom(point); prepareCompanionZoom(point); }, [preparePrimaryZoom, prepareCompanionZoom]);
+  const capturePlace = useCallback(() => { capturePrimary(); captureCompanion(); if (placeSettled()) captureLevel(); }, [capturePrimary, captureCompanion, placeSettled, captureLevel]);
+  const prepareZoom = useCallback((point?: { x: number; y: number }) => { preparePrimaryZoom(zoomPoint(point)); prepareCompanionZoom(point); }, [preparePrimaryZoom, prepareCompanionZoom, zoomPoint]);
   const cancelZoom = useCallback(() => { cancelPrimaryZoom(); cancelCompanionZoom(); }, [cancelPrimaryZoom, cancelCompanionZoom]);
   const reportViewport = useCallback((metrics: ReaderViewport) => {
     if (!page || reading.surfacePageId !== page.id) return;
@@ -467,7 +474,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     return startReplicationPolling(() => binding.replication.getSnapshot().running, synchronize);
   }, [synchronize, session, binding]);
   const originalAsset = useDocumentPdfAsset(binding.repository, reading.display === 'translated' ? null : originalPage, resourceAttempt);
-  const translatedAsset = useDocumentPdfAsset(binding.repository, reading.display === 'original' ? null : translatedPage, resourceAttempt);
+  const translatedAsset = useDocumentPdfAsset(binding.repository, reading.display === 'original' ? null : translatedShown, resourceAttempt);
   const [referenceAttempt, setReferenceAttempt] = useState(0);
   const referenceAsset = useDocumentPdfAsset(binding.repository, placement === 'right' ? referencePage : null, referenceAttempt);
   const asset = reading.activeSurface === 'translated' ? translatedAsset : originalAsset;
@@ -523,7 +530,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       return { status: changed ? 'applied' : 'unchanged' };
     },
   };
-  useReaderInput({ inputBundle, rootRef, panes: [paneRef, referencePaneRef], wheelTurns: () => !stackEntries && settings.getSnapshot().tool === 'select', resetKey: binding.documentId, commands,
+  useReaderInput({ inputBundle, rootRef, panes: [paneRef, referencePaneRef, reading.activeSurface === 'translated' ? originalPaneRef : translatedPaneRef], wheelTurns: () => !stacks && settings.getSnapshot().tool === 'select', resetKey: binding.documentId, commands,
     referenceInput: { paneRef: referencePaneRef, resolve: referencePlace.resolvePort }, nativeGestureActive: active => { nativeGestureActive.current = active; },
     pointerContacts: { hasContact: () => hasPdfPointerContact(rootRef.current) },
     selectionKeyPort: { handleKey: event => pdfSelections.current.get(reader.getSnapshot().activeSurface)?.controller.selectionKeyPort.handleKey(event) ?? 'pass' } });
@@ -727,9 +734,12 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         } });
     });
   };
-  const stack: PageStackPort | null = !stackEntries ? null : { entries: stackEntries, currentId: reading.pageId, landing: reading.landing,
+  const stackOf = (surface: 'original' | 'translated') => stacks?.[surface] ? { entries: stacks[surface], currentId: reading.pageId, landing: reading.landing,
+    ...(held && surface === 'translated' ? { heldId: held.id } : {}), ...(split ? { link: levelStacks.links[surface] } : {}),
+    displayed: (accepted: Page) => displayedPage(accepted, surface) ?? accepted } : null;
+  const activeStack = stackOf(reading.activeSurface);
+  const stack: PageStackPort | null = activeStack && { ...activeStack,
     pen: ink.annotation.mode === 'ink' ? ink.editor : null,
-    displayed: accepted => displayedPage(accepted, reading.activeSurface) ?? accepted,
     writes: pointerType => {
       const { mode, tool, fingerDraw } = settings.getSnapshot();
       if (mode !== 'ink') return true;
@@ -747,26 +757,33 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       if (candidateRef.current) setAnnotationCandidate(null);
       return true;
     } };
+  /** 左右: the side not being read. It scrolls with the other, and a tap on it makes it the side being read. */
+  const passiveStack = (surface: 'original' | 'translated'): PageStackPort | null => {
+    const shown = split ? stackOf(surface) : null;
+    return shown && { ...shown, passive: true, pen: null, writes: () => false, follow: () => changeReaderSurface(() => reader.setSurface(surface)) };
+  };
   const neighbours = (surface: 'original' | 'translated') => navigationIndex < 0 ? []
     : [navigationIds[navigationIndex + 1], navigationIds[navigationIndex - 1]].flatMap(id => (id ? reader.resolvePage(surface, id) : null) ?? []);
   const surfaceView = (surface: 'original' | 'translated'): DocumentSurfaceView => {
     const active = reading.activeSurface === surface;
-    const targetPage = surface === 'original' ? originalPage : translatedPage;
+    const targetPage = surface === 'original' ? originalPage : translatedPage, shownPage = surface === 'original' ? originalPage : translatedShown;
+    const ownStack = active ? stack : passiveStack(surface);
     const targetInk = surface === 'original' ? originalInk : translatedInk;
-    return { inputBundle, surface, active, status: targetPage ? 'ready' : surface === 'translated' && reading.translationStatus === 'ambiguous' ? 'ambiguous' : 'missing',
-      page: targetPage, asset: (surface === 'original' ? originalAsset : translatedAsset).asset,
+    return { inputBundle, surface, active, status: shownPage ? 'ready' : surface === 'translated' && reading.translationStatus === 'ambiguous' ? 'ambiguous' : 'missing',
+      page: shownPage, asset: (surface === 'original' ? originalAsset : translatedAsset).asset,
       assetError: (surface === 'original' ? originalAsset : translatedAsset).error, assetWaiting: (surface === 'original' ? originalAsset : translatedAsset).waiting, retryAsset, zoom,
       editor: targetInk.editor, paneRef: surface === 'original' ? originalPaneRef : translatedPaneRef,
       annotation: targetInk.annotation,
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
       inkGesture: surface === 'original' ? originalInkGesture : translatedInkGesture,
       inkGestureRef: surface === 'original' ? originalInkGestureRef : translatedInkGestureRef,
-      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: active ? stack : null, neighbours: neighbours(surface), otherSide: active ? otherSide : null,
-      editable: active && targetInk.ready && !deleted, reportViewport: metrics => {
+      pointerLifetimeKey: surface === 'original' ? originalPointerLifetime : translatedPointerLifetime, stack: ownStack, neighbours: neighbours(surface), otherSide: active ? otherSide : null,
+      editable: active && !!targetPage && targetInk.ready && !deleted, reportViewport: metrics => {
         if (active) reportViewport(metrics);
+        else if (ownStack) { if (targetPage) reader.setViewport(targetPage.id, metrics); }
         else if (targetPage) companionPlace.viewportReady(`${targetPage.id}:${targetPage.backgroundRevision}`, metrics);
       },
-      changeZoom: (value, keepPlace) => { if (active) changeZoom(value, keepPlace); },
+      changeZoom: (value, keepPlace) => { if (active || ownStack) changeZoom(value, keepPlace); },
       swipe: (amount, proof) => {
         const pane = (surface === 'original' ? originalPaneRef : translatedPaneRef).current;
         consumeTerminalSwipe(proof, rootRef.current, pane, stillValid => {
@@ -777,7 +794,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
           return stillValid() && reader.step(amount);
         });
       },
-      allowTouch: () => active && settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive,
+      allowTouch: () => (active || !!ownStack) && settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive,
       capture: bounds => { if (active && !deleted) capture(bounds); } };
   };
   const referenceCommandAllowed = () => initializedRef.current && lifetime.current.active && !deletedRef.current
@@ -893,7 +910,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         return reader.jumpSurface(current.activeSurface, target.id, y === undefined ? undefined : { x: .5, y }, target.backgroundRevision).status !== 'blocked';
       },
     },
-    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null),
+    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? held?.page.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null),
       request: pdfSearchRequest, accept: () => setPdfSearchRequest(null), navigate: (hit, arriving) => {
       if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canMoveView() || !append.canLeave()) return false;
       const surface = reading.activeSurface;
@@ -950,7 +967,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     errorDismissOnly: !loadError && !assetError && !!commandError,
     page, asset: asset.asset, assetError: asset.error, assetWaiting: asset.waiting, retryAsset,
     pageIndex: displayedIndex, pageCount: pages.length, canPrevious, canNext, stack,
-    continuous: preferences ? { on: continuous, possible: reading.display !== 'split' && !!stackable,
+    continuous: preferences ? { on: continuous, possible: !!stackable,
       change: on => { if (session.canMoveView()) { capturePlace(); preferences.set({ continuousPages: on ? true : undefined }); } } } : undefined,
     back: backTarget, goBack: () => { commands.dispatch({ type: 'history', direction: 'back' }); }, zoom, editor: ink.editor, state,
     editable: ink.ready && !deleted && binding.sessions.isScopeWritable(), translationImport, rootRef, paneRef, referencePaneRef, landing, reportViewport, changeZoom,

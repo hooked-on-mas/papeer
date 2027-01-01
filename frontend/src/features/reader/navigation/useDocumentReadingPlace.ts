@@ -112,6 +112,8 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
     }
   }, [paneRef]);
   const cancelZoom = useCallback(() => { zoomAnchors.current = []; }, []);
+  /** Whether the view stands where it is meant to, and not still on its way to a page gone to. */
+  const settled = useCallback(() => !pending.current || !latest.current.pageId, []);
   useLayoutEffect(() => {
     const pane = paneRef.current;
     held.current = reader.getSnapshot().positions[pageId] ?? (landing.place
@@ -151,5 +153,5 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       reader.flush();
     };
   }, [reader, paneRef, pageId, surfaceKey, placement, landing.id, stacked, capturePlace, restore, prepareZoom]); // eslint-disable-line react-hooks/exhaustive-deps -- positions update continuously; landing is an explicit request
-  return { capturePlace, viewportReady, prepareZoom, cancelZoom };
+  return { capturePlace, viewportReady, prepareZoom, cancelZoom, settled };
 }

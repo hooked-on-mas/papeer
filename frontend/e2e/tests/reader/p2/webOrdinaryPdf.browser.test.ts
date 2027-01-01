@@ -196,3 +196,29 @@ for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one unde
   // Closing the form lays the page out anew, which empties its words for a moment.
   await reopened.waitForTimeout(1000); assert.equal(await heading.count(), 0);
 });
+
+test('原文 and 訳文 side by side scroll together, page for page', { timeout: 120_000 }, async t => {
+  const app = await ordinaryWeb(t, 'chromium'), page = app.page, title = 'shared-coordinate-pages.pdf', fixtures = path.resolve(import.meta.dirname, '../../../../../tests/fixtures');
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.join(fixtures, title));
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  const documentId = await page.locator('[data-content-document]').getAttribute('data-content-document'); assert.ok(documentId);
+  const { root: { pages } } = await committed(page, documentId);
+  await page.getByLabel('取り込む訳文PDF', { exact: true }).setInputFiles(path.join(fixtures, 'sample.pdf'));
+  await page.getByRole('button', { name: 'ページ番号が同じもの同士で対応させる' }).click();
+  await page.getByRole('button', { name: '訳文PDFを登録する' }).click();
+  await page.getByRole('button', { name: '左右', exact: true }).click();
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: false }).click();
+  const original = page.locator('[data-reader-surface="original"]'), translated = page.locator('[data-reader-surface="translated"]');
+  const rows = (id: string) => Promise.all([original, translated].map(side => side.locator(`[data-stacked-page="${id}"], [data-missing-page="${id}"]`).boundingBox()));
+  const level = async (id: string) => { const [left, right] = await rows(id); assert.ok(left && right); assert.ok(Math.abs(left.y - right.y) <= 2, `${left.y} and ${right.y}`); return left.y; };
+  await translated.locator('[data-stacked-page] canvas').first().waitFor(); await page.waitForTimeout(800);
+  const before = await level(pages[1].id), box = (await translated.boundingBox())!;
+  // Scrolling over the side that is not being read moves both, and does not pick it.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 200); await page.waitForTimeout(800);
+  assert.ok(Math.abs(await level(pages[1].id) - before + 200) <= 2);
+  assert.equal(await original.getAttribute('data-active-surface'), 'true');
+  // The last page has no translation: its place stays empty, level with the original.
+  const number = page.getByLabel('ページ番号', { exact: true }); await number.fill('5'); await number.press('Enter');
+  await translated.locator(`[data-missing-page="${pages[4].id}"]`).waitFor(); await page.waitForTimeout(800);
+  await level(pages[4].id);
+});

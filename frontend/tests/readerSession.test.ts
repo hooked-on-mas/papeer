@@ -519,6 +519,18 @@ test('following the view to another page keeps its place, scrolls nothing and is
   assert.equal(h.open().getSnapshot().positions[c].y, -.25);
 });
 
+test('in 左右 the view can come to a page that the active side does not have, and go on from it', () => {
+  const reader = harness().open(); reader.reconcileDocument(translatedDocument());
+  reader.setDisplay('translated'); assert.equal(reader.follow(b, { x: .5, y: .1 }), false);
+  reader.setDisplay('split'); reader.setSurface('translated');
+  assert.equal(reader.follow(b, { x: .5, y: .1 }), true);
+  const now = reader.getSnapshot();
+  assert.deepEqual([now.pageId, now.surfacePageId, now.activeSurface, now.landing.still, now.landing.place, now.error], [b, null, 'translated', true, null, '']);
+  reader.reconcileDocument(translatedDocument()); assert.equal(reader.getSnapshot().pageId, b);
+  reader.setViewport(b, { fitWidth: 800, fitPageWidth: 400, drawnWidth: 400 }); assert.equal(reader.minimumZoom, .5); assert.equal(reader.zoomBy(1), true);
+  assert.equal(reader.follow(c, { x: .5, y: 0 }), true); assert.equal(reader.getSnapshot().surfacePageId, id(31));
+});
+
 test('an explicit jump shares the translated page and in-page position, merely restoring it does not publish a new one', () => {
   const h = harness(), published: unknown[] = [];
   const open = () => new ReaderSession({ scope, documentId, persistence: h.port, canNavigate: () => true,

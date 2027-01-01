@@ -7,9 +7,11 @@ import { pageWidthFor, ZOOM_FIT_PAGE } from '../zoomLevels.ts';
 /** Space between two pages; the same as the padding around them. */
 export const STACK_GAP = 16;
 
-export type StackEntry = { id: string; widthPt: number; heightPt: number };
-/** A page's box within the stack, border included. `pageWidth` is the page itself. */
-export type StackBox = { id: string; top: number; left: number; width: number; height: number; pageWidth: number; ratio: number };
+export type PageSize = { widthPt: number; heightPt: number };
+/** `beside` is the same page on the other side of 左右, in a pane of the same size: the two stand level, in a row as tall as the taller. */
+export type StackEntry = PageSize & { id: string; beside?: PageSize };
+/** A page's box within the stack, border included. `pageWidth` is the page itself, `row` the height kept for it. */
+export type StackBox = { id: string; top: number; left: number; width: number; height: number; pageWidth: number; ratio: number; row: number };
 export type StackLayout = { boxes: readonly StackBox[]; width: number; height: number;
   /** The narrowest a whole page is drawn: one smallest zoom for the document, however its pages differ in shape. */
   fitPageWidth: number };
@@ -18,16 +20,32 @@ export function stackLayout(pages: readonly StackEntry[], { zoom, fitWidth, fitH
   zoom: number; fitWidth: number; fitHeight: number; border: number;
 }): StackLayout {
   let top = 0, width = 0, fitPageWidth = Infinity;
-  const boxes = pages.map(page => {
+  const measure = (page: PageSize) => {
     const ratio = page.heightPt / page.widthPt, pageWidth = pageWidthFor(zoom, fitWidth, fitHeight, ratio);
-    const box = { id: page.id, top, left: 0, width: pageWidth + border * 2, height: pageWidth * ratio + border * 2, pageWidth, ratio };
-    top += box.height + STACK_GAP;
-    width = Math.max(width, box.width);
+    width = Math.max(width, pageWidth + border * 2);
     fitPageWidth = Math.min(fitPageWidth, pageWidthFor(ZOOM_FIT_PAGE, fitWidth, fitHeight, ratio));
+    return { width: pageWidth + border * 2, height: pageWidth * ratio + border * 2, pageWidth, ratio };
+  };
+  const boxes = pages.map(page => {
+    const own = measure(page), row = Math.max(own.height, page.beside ? measure(page.beside).height : 0);
+    const box = { id: page.id, top, left: 0, ...own, row };
+    top += row + STACK_GAP;
     return box;
   });
   for (const box of boxes) box.left = (width - box.width) / 2;
   return { boxes, width, height: Math.max(0, top - STACK_GAP), fitPageWidth };
+}
+
+/**
+ * Where the view's top edge comes in another layout of the same pages: as far into the same row, or into the gap after
+ * it. The two panes of 左右 can be a pixel apart in width, which a long document would add up to a visible step.
+ */
+export function levelTop(from: StackLayout, to: StackLayout, top: number): number {
+  if (!from.boxes.length || from.boxes.length !== to.boxes.length || top <= 0) return top;
+  let index = 0;
+  while (index < from.boxes.length - 1 && from.boxes[index + 1].top <= top) index++;
+  const here = from.boxes[index], there = to.boxes[index], into = top - here.top;
+  return there.top + (into <= here.row ? into * there.row / here.row : there.row + into - here.row);
 }
 
 /** The view in the stack's own coordinates. */

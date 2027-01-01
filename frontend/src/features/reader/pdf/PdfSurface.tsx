@@ -19,6 +19,7 @@ import { completePdfTextLayer, createPdfTextLayerCompletion, invalidatePdfTextLa
 import { CanonicalPdfLinks } from './PdfLinksLayer';
 import { stackLayout } from '../stack/stackLayout';
 import { PageStack, type PageStackPort } from '../stack/PageStack';
+import { stackSizes } from '../stack/stackedPages';
 import { StackedPdfCanvas } from '../stack/StackedPdfCanvas';
 import { PagePicture, usePagePictures } from './usePagePictures';
 import type { Page } from '../../../runtime/edits/contracts';
@@ -103,7 +104,7 @@ export function PdfSurface({ asset, assetError, waiting, retryAsset, zoom, paneR
   const ratio = asset ? asset.binding.heightPt / asset.binding.widthPt : Math.SQRT2;
   const fitWidth = fitWidthFor(room.width - PADDING * 2 - 2);
   const fitHeight = room.height - PADDING * 2 - 2, entries = stack?.entries;
-  const layout = useMemo(() => entries ? stackLayout(entries.map(({ id, page }) => ({ id, widthPt: page.widthPt, heightPt: page.heightPt })),
+  const layout = useMemo(() => entries ? stackLayout(stackSizes(entries),
     { zoom, fitWidth, fitHeight, border: BORDER }) : null, [entries, zoom, fitWidth, fitHeight]);
   const fitPageWidth = layout ? layout.fitPageWidth : pageWidthFor(ZOOM_FIT_PAGE, fitWidth, fitHeight, ratio);
   const pageWidth = pageWidthFor(zoom, fitWidth, fitHeight, ratio);

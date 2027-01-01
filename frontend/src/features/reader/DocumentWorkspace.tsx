@@ -82,13 +82,15 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
   const readonlyScope = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const pane = view.surfaces[surface], label = surface === 'original' ? '原文' : '訳文';
-  const activation = useRef({ active: pane.active, activate: view.activateSurface });
-  activation.current = { active: pane.active, activate: view.activateSurface };
+  /** The other side of 左右 with 縦に続けて表示 scrolls by itself, and the side being read with it. */
+  const scrolls = !pane.active && !!pane.stack;
+  const activation = useRef({ active: pane.active, scrolls, activate: view.activateSurface });
+  activation.current = { active: pane.active, scrolls, activate: view.activateSurface };
   useLayoutEffect(() => {
     const section = sectionRef.current;
     if (!section) return;
     const wheel = (event: WheelEvent) => {
-      if (activation.current.active) return;
+      if (activation.current.active || activation.current.scrolls) return;
       // A non-passive native capture listener runs before the reader's zoom/page wheel handler.
       event.preventDefault(); event.stopImmediatePropagation();
       activation.current.activate(surface);
@@ -102,12 +104,15 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
   }, [pane.active, pane.editor.scopeRef]);
   const resolved: DocumentLibraryView = { ...view, ...pane, activeSurface: surface, editable: pane.active && pane.editable,
     annotation: pane.active ? pane.annotation : { ...pane.annotation, available: false, cancelAllowed: false, draft: null }, editor: pane.active ? pane.editor : {
-    ...pane.editor, tool: 'select', scopeRef: readonlyScope, activate: pane.editor.deactivate,
+    ...pane.editor, tool: 'select', scopeRef: readonlyScope, activate: scrolls ? () => {} : pane.editor.deactivate,
   } };
   return <section ref={sectionRef} tabIndex={pane.active ? -1 : 0} className="relative min-h-0 min-w-0 overflow-hidden" aria-label={`${label}の表示`}
     data-reader-surface={surface} data-active-surface={pane.active ? 'true' : 'false'}
     onPointerDownCapture={event => {
       if (pane.active) return;
+      // A finger scrolls; PageStack hears of a tap. Its click is not for what happens to be under it.
+      if (scrolls && event.pointerType === 'touch') { suppressClick.current = true; return; }
+      if (scrolls && event.target instanceof Element && event.target.closest('[data-missing-page]')) { event.preventDefault(); event.stopPropagation(); return; }
       if (isPdfPointerDraining(view.rootRef.current) || hasOtherPdfPointerContact(view.rootRef.current, event.pointerId)) {
         event.preventDefault(); event.stopPropagation(); return;
       }
@@ -115,7 +120,8 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
       event.preventDefault(); event.stopPropagation();
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners cover detached/canceled pointers. */ }
       view.activateSurface(surface, { kind: 'pointer', pointerId: event.pointerId, target: event.target });
-    }} onFocusCapture={event => {
+    }} onMouseDownCapture={event => { if (scrolls) event.preventDefault(); /* A touch that only scrolled or stopped the pages must not focus this side. */ }}
+    onFocusCapture={event => {
       if (!pane.active) {
         event.stopPropagation();
         if (!view.activateSurface(surface, { kind: 'keyboard' })) {

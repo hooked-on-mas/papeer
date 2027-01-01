@@ -157,7 +157,8 @@ export class ReaderSession {
     return this.state.translatedOnly ? this.pages.filter(id => !!this.resolvePage('translated', id)) : [...this.pages];
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  get minimumZoom() { const value = this.state.surfacePageId ? this.viewports.get(this.state.surfacePageId) : undefined;
+  /** In 左右 a page that is not there on the active side is zoomed by the one beside it. */
+  get minimumZoom() { const value = this.viewports.get(this.state.surfacePageId ?? this.state.pageId);
     return value ? Math.min(4, value.fitPageWidth / value.fitWidth) : 0; }
   get numericZoom() { return this.state.zoom.kind === 'fit-page' ? 0 : this.state.zoom.value; }
   get actualZoom() { return this.state.zoom.kind === 'fit-page' ? this.minimumZoom : Math.max(this.minimumZoom, this.state.zoom.value); }
@@ -384,13 +385,14 @@ export class ReaderSession {
   }
   /**
    * The pages stand one under another and the view has come to another one: it becomes the page being read, at the
-   * place it is shown at. Nothing is scrolled, and unlike a jump it is no entry of the history.
+   * place it is shown at. Nothing is scrolled, and unlike a jump it is no entry of the history. In 左右 it can be a
+   * page that is not there on the active side, which has no place to remember.
    */
   follow(pageId: string, at: ReadingPlace): boolean {
     if (pageId === this.state.pageId || !place(at) || this.pendingFilterDocument || !this.navigationPageIds.includes(pageId)) return false;
-    const target = this.target(pageId, this.state.activeSurface, false, { x: at.x, y: at.y }), actual = this.actualId(pageId, this.state.activeSurface);
-    if (!actual || !this.admit(target)) return false;
-    this.land(target, { positions: this.positionsWith(actual, { x: at.x, y: at.y, ...this.revision(target.backgroundRevision) }), error: '' }, true, true);
+    const actual = this.actualId(pageId, this.state.activeSurface), target = this.target(pageId, this.state.activeSurface, false, actual ? { x: at.x, y: at.y } : null);
+    if (!actual && this.state.display !== 'split' || !this.admit(target)) return false;
+    this.land(target, { ...(actual ? { positions: this.positionsWith(actual, { x: at.x, y: at.y, ...this.revision(target.backgroundRevision) }) } : {}), error: '' }, true, true);
     return true;
   }
   first(): boolean { if (this.pendingFilterDocument) return this.retryFilteredNavigation().status === 'applied';
