@@ -15,6 +15,8 @@ import unicodedata
 
 import pymupdf as fitz
 
+from papeer.pdf.pdf_math_crops import encoding_differences
+
 
 _COMMANDS = dict(zip(
     "αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ",
@@ -37,6 +39,24 @@ _COMMANDS.update({
 # MMGreekItalic stores Latin character codes for the Greek glyphs. Keep in
 # sync with sourceFormulaTex.ts. Do not guess unmapped symbols from the code.
 _MM_GREEK = dict(zip("abdfhilmnprtvwz{}", "αβδεηθκλμξπρσςϕφψ", strict=True))
+
+# Some MathTime subsets have no Unicode mapping for capitals. MuPDF then
+# returns a control code. Its meaning depends on this particular font subset.
+GREEK_CAPITALS = "ΓΔΘΛΞΠΣΥΦΨΩ"
+_CAPITAL_NAMES = {_COMMANDS[c] + "1": c for c in GREEK_CAPITALS}
+
+
+def _capital_codes(page: fitz.Page) -> dict[str, str]:
+    fonts = {xref for xref, _, _, name, *_ in page.get_fonts() if name.split("+")[-1] == "MTMI"}
+    if len(fonts) != 1:
+        return {}
+    names = encoding_differences(page.parent, next(iter(fonts)))
+    return {chr(code): _CAPITAL_NAMES[name] for code, name in names.items() if code < 32 and name in _CAPITAL_NAMES}
+
+
+def _spacing(char: str) -> bool:
+    # Math fonts can use tab or CR as a glyph code too (see math_layout).
+    return char.isspace() and ord(char) >= 32
 
 
 @dataclass(frozen=True)
@@ -208,44 +228,51 @@ class PageFormulas:
     """Index raw glyphs once, using the same unrotated origins as math_layout."""
     def __init__(self, page: fitz.Page):
         self.glyphs = {}
+        self.capitals = _capital_codes(page)
         blocks = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]
         for block in blocks:
             for line in block.get("lines", []):
                 for span in line["spans"]:
                     for char in span["chars"]:
-                        if char["c"].isspace():
+                        if _spacing(char["c"]):
                             continue
                         origin = tuple(char["origin"])
                         glyph = Glyph(char["c"], *origin, span["size"], span["font"], span["flags"], char["bbox"][2])
                         self.glyphs[origin] = glyph if origin not in self.glyphs else None
         self.rules = [d["rect"] for d in page.get_drawings() if d["rect"].height < 1.2 and d["rect"].width > 1]
 
-    def recover(self, formula: dict) -> str | None:
+    def recover(self, formula: dict) -> tuple[str, str | None]:
+        text = formula["text"]
         origins = formula.get("glyph_origins")
-        if not origins or formula.get("extra_ink") or formula.get("baseline") is None:
-            return None
+        if not origins:
+            return text, None
         glyphs = []
         for pos in origins:
             glyph = self.glyphs.get(tuple(pos))
             if glyph is None:
-                return None
+                return text, None
             glyphs.append(glyph)
-        return inline_tex(glyphs, formula["baseline"], self.rules)
+        if self.capitals and any(g.text in self.capitals and g.face == "MTMI" for g in glyphs):
+            # Preserve the cached formula's spaces. Matching by position prevents
+            # the same code in a different font from being converted as well.
+            if "".join(c for c in text if not _spacing(c)) != "".join(g.text for g in glyphs):
+                return text, None
+            glyphs = [replace(g, text=self.capitals.get(g.text, g.text)) if g.face == "MTMI" else g
+                      for g in glyphs]
+            chars = iter(g.text for g in glyphs)
+            text = "".join(c if _spacing(c) else next(chars) for c in text)
+        if formula.get("extra_ink") or formula.get("baseline") is None:
+            return text, None
+        return text, inline_tex(glyphs, formula["baseline"], self.rules)
 
 
-def recover_page_math(original: fitz.Document, number: int, pending: list) -> list:
+def recover_formula(original: fitz.Document, number: int, formula: dict, indexes: dict) -> tuple[str, str | None]:
     # A paragraph can flow onto another output page. Resolve each formula
     # against the very same source page that supplied its rendered image.
-    indexes = {}
-    entries = []
-    for point, plain, formula in pending:
-        source_number = formula.get("source_page", number)
-        if source_number not in indexes:
-            indexes[source_number] = PageFormulas(original[source_number - 1])
-        tex = indexes[source_number].recover(formula)
-        if tex:
-            entries.append([round(point.x, 3), round(point.y, 3), plain, tex])
-    return entries
+    source_number = formula.get("source_page", number)
+    if source_number not in indexes:
+        indexes[source_number] = PageFormulas(original[source_number - 1])
+    return indexes[source_number].recover(formula)
 
 
 # Page-numbered custom Info strings travel with the translated PDF on both hosts.

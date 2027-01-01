@@ -69,6 +69,19 @@ def _truetype_outline_bounds(data: bytes):
         return bounds
 
 
+def encoding_differences(document, xref):
+    """Map character codes to glyph names in a simple PDF font's Differences array."""
+    encoding = document.xref_get_key(xref, "Encoding/Differences")[1]
+    names, code = {}, 0
+    for token in re.findall(r"/[^\s\[\]/]+|\d+", encoding):
+        if token.startswith("/"):
+            names[code] = token[1:]
+            code += 1
+        else:
+            code = int(token)
+    return names
+
+
 def _type3_bounds(document, xref):
     """Type 3 glyph programs declare their own ink box with d1.
 
@@ -79,22 +92,14 @@ def _type3_bounds(document, xref):
                                           document.xref_get_key(xref, "FontMatrix")[1])]
     if len(matrix) != 6:
         return {}
-    encoding = document.xref_get_key(xref, "Encoding/Differences")[1]
     procedures = document.xref_get_key(xref, "CharProcs")[1]
     if not procedures.endswith(" R"):
         return {}
     procedures = int(procedures.split()[0])
-    names, code = {}, 0
-    for token in re.findall(r"/[^\s\[\]/]+|\d+", encoding):
-        if token.startswith("/"):
-            names[code] = token[1:]
-            code += 1
-        else:
-            code = int(token)
     result = {}
     number = rb"([-+]?(?:\d*\.\d+|\d+))\s+"
     pattern = re.compile(number * 6 + rb"d1\b")
-    for code, name in names.items():
+    for code, name in encoding_differences(document, xref).items():
         reference = document.xref_get_key(procedures, name)[1]
         if not reference.endswith(" R"):
             continue

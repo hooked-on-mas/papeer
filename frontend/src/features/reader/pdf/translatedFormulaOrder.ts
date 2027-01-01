@@ -14,15 +14,36 @@ function translatedFormulaPlacements(items: TextItem[]) {
   const placements = new Map<number, Placement>();
   const prose = items.flatMap((item, i) => horizontal(item) && japanese.test(item.str) ? [i] : []);
   if (!prose.length) return placements;
+  // A comma, accent or number between images can be a separate run.
+  // Follow those runs to either end of the same Japanese line.
+  const anchors = new Set(prose);
+  for (const j of anchors) {
+    for (const step of [-1, 1]) {
+      const next = items[j + step];
+      const gap = next?.str === ' ' && next.height === 0 ? next : undefined;
+      const index = j + step * (gap ? 2 : 1), neighbor = items[index];
+      if (anchors.has(index) || !neighbor?.str.trim() || !horizontal(neighbor)) continue;
+      const first = step === 1 ? items[j] : neighbor;
+      const last = step === 1 ? neighbor : items[j];
+      const tolerance = items[j].height * .1;
+      if (first.hasEOL || gap?.hasEOL || Math.abs(first.transform[5] - last.transform[5]) >= tolerance) continue;
+      if (Math.abs(right(first) - left(gap ?? last)) < tolerance && (!gap || left(last) <= right(gap) + tolerance))
+        anchors.add(index);
+    }
+  }
   const last = prose[prose.length - 1];
   for (let i = last + 1; i < items.length; i++) {
     const formula = items[i];
-    if (!formula.str.trim() || !horizontal(formula)) continue;
+    if (anchors.has(i) || !formula.str.trim() || !horizontal(formula)) continue;
     let position: Placement | undefined;
-    for (const j of prose) {
+    for (const j of anchors) {
       const line = items[j];
       const em = line.height;
-      if (Math.abs(line.transform[5] - formula.transform[5]) > em * .45) continue;
+      // Search labels are vertically centered on their images. A fraction
+      // has a lower baseline than prose on the same line, even when aligned.
+      const baseline = line.transform[5] - formula.transform[5];
+      const extraHeight = Math.max(0, formula.height - em);
+      if (Math.abs(baseline - .4 * extraHeight) > em * .45) continue;
       const after = left(formula) - right(line), before = left(line) - right(formula);
       if (after < -.05 * em && before < -.05 * em) continue;
       const side = after >= before ? 'after' : 'before';
@@ -39,6 +60,17 @@ function translatedFormulaPlacements(items: TextItem[]) {
         || Math.abs(gap.transform[5] - line.transform[5]) > em;
       const slack = side === 'after' ? .5 * em : Math.min(3 * em, em + formula.width * .5);
       if (boundary && Math.max(after, before) <= slack) position = { index: j, side };
+    }
+    // A line can end in several adjacent images with no intervening prose.
+    if (!position) {
+      const previous = items[i - 1]?.str === ' ' && items[i - 1].height === 0 ? i - 2 : i - 1;
+      const prior = placements.get(previous);
+      if (prior?.side === 'after') {
+        const prev = items[previous], em = items[prior.index].height;
+        const distance = left(formula) - right(prev);
+        if (!prev.hasEOL && distance >= -.05 * em && distance <= .5 * em
+          && Math.abs(prev.transform[5] - formula.transform[5]) < .45 * em) position = prior;
+      }
     }
     if (position) placements.set(i, position);
   }

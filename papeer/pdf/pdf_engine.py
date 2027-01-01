@@ -16,7 +16,7 @@ from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_lock import PDF_LOCK
-from papeer.pdf.inline_tex import recover_page_math, write_page_math
+from papeer.pdf.inline_tex import GREEK_CAPITALS, recover_formula, write_page_math
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_math_labels import draw_math_labels
@@ -661,18 +661,25 @@ def _fit_around_images(placement, markup, archive, bounds, images):
     return 0, scale, stream.getvalue()
 
 
-def _search_text(writer: fitz.TextWriter, font: fitz.Font | None, rect: fitz.Rect, text: str) -> fitz.Point | None:
+def _search_text(layer: fitz.Shape, font: fitz.Font, rect: fitz.Rect, text: str) -> fitz.Point | None:
     """Invisible text over a formula image, so that the formula can be found and copied:
-    one line of the bundled serif (searchable_text), as large as fits in the image's box."""
-    if font is None or not text or rect.is_empty:
+    fit the line to the image, including when subscripts flatten to ordinary letters."""
+    if not text or rect.is_empty:
         return
-    width, height = font.text_length(text, fontsize=1), font.ascender - font.descender
-    if width <= 0 or height <= 0:
+    # PDF.js uses the em for selection height. Set horizontal scale separately
+    # so a short search label covers the entire image and meets the next word.
+    size = rect.height
+    width = font.text_length(text, fontsize=size)
+    if width <= 0:
         return
-    size = min(rect.height / height, rect.width / width)
-    baseline = rect.y0 + (rect.height - height * size) / 2 + font.ascender * size
-    writer.append((rect.x0, baseline), text, font=font, fontsize=size)
-    return fitz.Point(rect.x0, baseline)
+    origin = fitz.Point(rect.x0, (rect.y0 + rect.y1 + (font.ascender + font.descender) * size) / 2)
+    # Keep neighboring images as separate PDF text items, even if there is
+    # no space between them. Each has its own search string and TeX binding.
+    layer.text_cont += "/Formula BMC\n"
+    layer.insert_text(origin, text, fontname="PapeerInlineMath", fontsize=size, render_mode=3,
+                      morph=(origin, fitz.Matrix(rect.width / width, 1)))
+    layer.text_cont += "EMC\n"
+    return origin
 
 
 def _restore_source_region(page: fitz.Page, source: fitz.Page, rect: fitz.Rect) -> None:
@@ -947,7 +954,8 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
     # The serif also carries the invisible text over the formula images.
     math_text = "".join(searchable_text(formula.get("text", "")) for block in document["blocks"]
                         if block["id"] in translations for formula in block.get("formulas", []))
-    subsets = font_subsets("".join(translations.values()) + math_text) if translations else ()
+    # Greek capitals decoded from source font encodings are absent from the cached text.
+    subsets = font_subsets("".join(translations.values()) + math_text + GREEK_CAPITALS) if translations else ()
     with PDF_LOCK, fitz.open(source) as pdf, fitz.open(source) as original:
         fonts = fitz.Archive()
         for face in subsets:
@@ -1218,7 +1226,6 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 planned.append((placement, markup, archive,
                                 [by_token[token].pop(0) for token in MATH_TOKEN.findall(text)], flow_pdf))
             if planned:
-                search_layer = fitz.TextWriter(page.rect)
                 page.apply_redactions(images=0, graphics=0, text=0)
                 # Some embedded PDF forms lose unrelated glyphs when MuPDF
                 # redacts a paragraph. Restore every protected region, including
@@ -1261,7 +1268,8 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 # Image boxes on the page so far (each listing costs a text page); only markup
                 # with formulas adds images.
                 images_before: set[tuple] | None = None
-                pending_math = []
+                math_indexes = {}
+                search_layer = None
                 for rect, markup, archive, formulas, flow_pdf in planned:
                     if formulas and images_before is None:
                         images_before = {tuple(img['bbox']) for img in page.get_image_info()}
@@ -1273,23 +1281,27 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                         remaining, _ = page.insert_htmlbox(rect, markup, archive=archive, css=FONT_CSS, scale_low=0)
                     if remaining < 0:
                         raise RuntimeError("訳文の描画に失敗しました。未完成のPDFは保存していません。")
-                    if formulas and images_before is not None:
+                    if formulas and images_before is not None and math_font:
+                        if search_layer is None:
+                            page.insert_font(fontname="PapeerInlineMath", fontbuffer=subsets[0][0])
+                            search_layer = page.new_shape()
                         images_after = page.get_image_info()
                         new_images = [img for img in images_after if tuple(img['bbox']) not in images_before]
                         images_before = {tuple(img['bbox']) for img in images_after}
                         for img, formula in zip(_reading_order(new_images), formulas):
-                            plain = searchable_text(formula["text"])
+                            text, tex = formula["text"], None
+                            if len(new_images) == len(formulas):
+                                try:
+                                    text, tex = recover_formula(original, number + 1, formula, math_indexes)
+                                except (RuntimeError, ValueError, TypeError, LookupError):
+                                    logger.warning("Could not read inline math on page %d", number + 1, exc_info=True)
+                            plain = searchable_text(text)
                             origin = _search_text(search_layer, math_font, fitz.Rect(img['bbox']), plain)
-                            if origin is not None and len(new_images) == len(formulas):
+                            if origin is not None and tex:
                                 point = origin * ~page.transformation_matrix
-                                pending_math.append((point, plain, formula))
-                if not search_layer.text_rect.is_empty:
-                    search_layer.write_text(page, render_mode=3)
-                if pending_math:
-                    try:
-                        page_math[number + 1] = recover_page_math(original, number + 1, pending_math)
-                    except (RuntimeError, ValueError, TypeError, LookupError):
-                        logger.warning("Could not read inline math on page %d", number + 1, exc_info=True)
+                                page_math.setdefault(number + 1, []).append([round(point.x, 3), round(point.y, 3), plain, tex])
+                if search_layer is not None:
+                    search_layer.commit()
             draw_table_cells(page, page_blocks, translations, subsets)
             page.set_rotation(rotation)
         if page_numbers is not None:

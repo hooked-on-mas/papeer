@@ -2,7 +2,7 @@ import json
 
 import pymupdf as fitz
 
-from papeer.pdf.inline_tex import Glyph, copy_page_math, inline_tex, recover_page_math
+from papeer.pdf.inline_tex import Glyph, copy_page_math, inline_tex, recover_formula
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf
 from test_math_layout import make_math_pdf
 
@@ -55,10 +55,40 @@ def test_source_page_follows_the_formula_across_a_paragraph_break():
     with fitz.open() as doc:
         for letter in ("x", "z"):
             doc.new_page().insert_text((40, 80), letter, fontname="tiit")
-        origin = fitz.Point(10, 30)
-        formula = {"glyph_origins": [[40, 80]], "baseline": 80, "source_page": 2}
-        assert recover_page_math(doc, 1, [(origin, "z", formula)]) == [[10, 30, "z", "z"]]
-        assert recover_page_math(doc, 1, [(origin, "z", dict(formula, extra_ink=[[0, 0, 1, 1]]))]) == []
+        formula = {"text": "z", "glyph_origins": [[40, 80]], "baseline": 80, "source_page": 2}
+        indexes = {}
+        assert recover_formula(doc, 1, formula, indexes) == ("z", "z")
+        assert recover_formula(doc, 1, dict(formula, extra_ink=[[0, 0, 1, 1]]), indexes) == ("z", None)
+
+
+def test_mathtime_capitals_from_subset_encoding_survive_translation(tmp_path):
+    source, output = tmp_path / "source.pdf", tmp_path / "output.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=420, height=420)
+        page.insert_text((35, 40), "Controller Design", fontname="hebo", fontsize=14)
+        page.insert_text((35, 80), "The state ", fontname="tiro", fontsize=11)
+        xref = page.insert_font(fontname="tiit")
+        pdf.xref_set_key(xref, "BaseFont", "/ABCDEE+MTMI")
+        pdf.xref_set_key(xref, "Encoding", "<</Type/Encoding/Differences[4/Theta1 9/Omega1 7/Xi1]>>")
+        page.insert_text((79, 80), "\x04\x09\x07", fontname="tiit", fontsize=11)
+        page.insert_text((90, 80), " evolves under feedback control.", fontname="tiro", fontsize=11)
+        pdf.save(source)
+    document = extract_pdf(source)
+    block = next(b for b in document["blocks"] if "The state" in b["text"])
+    [formula] = block["formulas"]
+    assert formula["text"] == "\x04\x09\x07"
+    with fitz.open(source) as pdf:
+        indexes = {}
+        assert recover_formula(pdf, 1, dict(formula, extra_ink=[[0, 0, 1, 1]]), indexes) == ("ΘΩΞ", None)
+        assert recover_formula(pdf, 1, dict(formula, text="\x07"), indexes) == ("\x07", None)
+    build_translated_pdf(source, document, {block["id"]: "状態 " + formula["token"] + " が変化する。"}, output)
+    with fitz.open(output) as pdf:
+        assert "ΘΩΞ" in pdf[0].get_text()
+        [image] = [fitz.Rect(i["bbox"]) for i in pdf[0].get_image_info()]
+        [label] = pdf[0].search_for("ΘΩΞ")
+        assert abs(label.x0 - image.x0) < .05 and abs(label.x1 - image.x1) < .05
+        [entry] = json.loads(pdf.xref_get_key(-1, "Info/PapeerMathV1Page1")[1])
+        assert entry[2:] == ["ΘΩΞ", r"\Theta \Omega \Xi"]
 
 
 def test_translated_page_keeps_plain_text_and_separate_tex_when_renumbered(tmp_path):

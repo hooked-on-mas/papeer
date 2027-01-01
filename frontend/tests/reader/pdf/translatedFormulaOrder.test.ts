@@ -57,6 +57,38 @@ test('a line-leading equation can be much wider than its flattened search label'
   assert.equal(nodes.map(node => node.textContent).join(''), 'と異なる。z(k + 1) = z1である。');
 });
 
+test('a tall leading fraction stays with the prose beside it, not the next line', () => {
+  const { layer, content, nodes } = layerFor([
+    run('射影', 46, 89, 16, 8, true), run('によって得られる。', 46, 74, 72, 8, true),
+    run('次の行', 46, 61, 24, 8, true), run('ai := 〈fφi〉', 10, 70, 36, 13),
+  ]);
+  orderTranslatedFormulas(layer, content);
+  assert.equal(nodes.map(n => n.textContent).join(''), '射影ai := 〈fφi〉によって得られる。次の行');
+});
+
+test('a comma or accent between two formula images stays in reading order at a line edge', () => {
+  const { layer, content, nodes } = layerFor([
+    run(',', 15, 60, 3), run(' ', 18, 60, 10, 0), run('のサンプル', 28, 60, 50, 10, true),
+    run('このとき、', 10, 45, 50), run(' ', 60, 45, 24, 0), run('ˆ', 84, 45, 4, 10, true),
+    run('δ', 10, 60, 5, 7), run('w', 20, 60, 5, 7), run('∥xt −', 60, 44, 23, 8), run('xt∥', 88, 44, 12, 8),
+  ]);
+  const ordered = orderTranslatedFormulas(layer, content);
+  const text = nodes.map(node => node.textContent).join('');
+  assert.equal(text, 'δ,wのサンプルこのとき、∥xt −ˆxt∥');
+  assert.equal(ordered.items.map(item => 'str' in item ? item.str : '').join(''), text);
+});
+
+test('multiple adjacent images stay at the line edge and cannot pull in the other column', () => {
+  const { layer, content, nodes } = layerFor([
+    run('の場合、', 10, 70, 40, 10, true), run('2', 52, 50, 5), run(' ', 57, 50, 25, 0),
+    run('¯', 82, 50, 4), run(' ', 86, 50, 8, 0), run('が成り立つ', 94, 50, 50, 10, true),
+    run('x 〜', 50, 70, 20, 8), run(' ', 70, 70, 2, 0), run('N(x)', 72, 68, 35, 10, true),
+    run('∥x∥', 10, 48, 40, 12), run('ε', 88, 50, 5, 8), run('Z', 220, 70, 6, 8),
+  ]);
+  orderTranslatedFormulas(layer, content);
+  assert.equal(nodes.map(n => n.textContent).join(''), 'の場合、x 〜N(x)∥x∥2 ¯εが成り立つ Z');
+});
+
 test('leave in-order text, unrelated lines and a mismatched layer alone', () => {
   const { layer, content, nodes } = layerFor([run('値は', 10, 60, 20), run(' ', 30, 60, 22, 0),
     run('です。', 52, 60, 30), run('x', 31, 40, 7, 8)]);
