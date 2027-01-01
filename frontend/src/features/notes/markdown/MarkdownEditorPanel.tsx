@@ -14,8 +14,6 @@ export type MarkdownEditorPanelProps = {
   renderPreview(content: string): ReactNode;
   renderTemplates?: (content: string, insert: (text: string) => void) => ReactNode;
   showStatus?: boolean; recoveredDrafts?: readonly string[]; onClearRecovered?: () => void;
-  /** For notes that are mostly read, such as a generated summary. */
-  startInPreview?: boolean;
   /** The connection reports failures through error; rejection suppresses the success notice. */
   saveCopy?: () => Promise<void>;
 };
@@ -23,8 +21,8 @@ export type MarkdownEditorPanelProps = {
 /** Presentation shared by Markdown connections; persistence and editor ownership stay with the caller. */
 export function MarkdownEditorPanel({ content, dirty, saving, durable, error, externalVersion, revealEnd,
   statePort, onChange, onBlur, onRetry, renderPreview, renderTemplates, showStatus = true,
-  recoveredDrafts = [], onClearRecovered, saveCopy, startInPreview = false }: MarkdownEditorPanelProps) {
-  const [preview, setPreview] = useState(startInPreview);
+  recoveredDrafts = [], onClearRecovered, saveCopy }: MarkdownEditorPanelProps) {
+  const [preview, setPreview] = useState(false);
   const [copyNotice, setCopyNotice] = useState('');
   const [searchRequest, setSearchRequest] = useState(0);
   useEffect(() => { if (revealEnd) setPreview(false); }, [revealEnd]);

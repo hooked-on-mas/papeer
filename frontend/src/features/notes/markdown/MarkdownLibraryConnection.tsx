@@ -10,7 +10,7 @@ import { useNoteAutosave } from '../useNoteAutosave';
 import { useWorkspaceEditor, useWorkspaceFocusBlocker, useWorkspaceFocusGuard } from '../../workspace/WorkspaceCommandContext';
 import { useLocalOnlyLibrary } from '../../workspace/LocalOnlyLibrary';
 import { useContentNavigation } from '../../reader/navigation/ContentNavigationContext';
-import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../../library/useLibraryItemTitle';
+import { summaryPaperTitle, useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle, useSummaryPaperTitle } from '../../library/useLibraryItemTitle';
 
 export type MarkdownLibraryView = {
   binding: DocumentLibraryBinding; documentId: string; title: string; rename?: (title: string) => Promise<boolean>; loading: boolean; error: string; status: string; syncDisabled: boolean;
@@ -21,6 +21,8 @@ export type MarkdownLibraryView = {
   placement: ReaderPlacement; heads: string[];
   /** Shown beside another document; it never owns the workspace navigation or placement. */
   embedded: boolean;
+  /** A generated summary: shown to be read, without any way to type into it. */
+  summary: boolean;
   resources: Pick<MarkdownImagePort, 'scope' | 'readResource'>; canAppendImage: boolean;
   moveEditor(placement: ReaderPlacement): Promise<boolean>;
   editText(text: string): void; flush(): Promise<void>;
@@ -55,6 +57,8 @@ function MarkdownLibraryState({ binding, render, embedded }: {
   const [title, setTitle] = useState('ノート'), [initialized, setInitialized] = useState(false);
   const [initiallyDeleted, setInitiallyDeleted] = useState(false);
   const displayedTitle = useLibraryItemTitle(binding, title);
+  const [initialPaper, setInitialPaper] = useState<string | null>(null);
+  const summaryPaper = useSummaryPaperTitle(binding, initialPaper), summary = summaryPaper !== null;
   const rename = useLibraryItemRename(binding);
   const deleted = useLibraryItemDeleted(binding, initiallyDeleted);
   const [loadError, setLoadError] = useState(''), [commandError, setCommandError] = useState('');
@@ -151,7 +155,7 @@ function MarkdownLibraryState({ binding, render, embedded }: {
         const item = current.items.find(value => value.id === binding.documentId);
         if (item?.kind !== 'markdown') throw new Error('markdown-item-unavailable');
         setInitiallyDeleted(current.deletions.some(record => record.active && record.itemIds.includes(binding.documentId)));
-        setTitle(item.title); setLoadError(''); setInitialized(true);
+        setTitle(item.title); setInitialPaper(summaryPaperTitle(current.items, item)); setLoadError(''); setInitialized(true);
       } catch { if (alive()) setLoadError('ノートを開けません。保存データと接続を確認して再試行してください。'); }
     })();
     return () => { mounted = false; };
@@ -163,9 +167,11 @@ function MarkdownLibraryState({ binding, render, embedded }: {
   useEffect(() => {
     if (registry.ready && state.ready && !state.dirty && !state.saving) void synchronize();
   }, [registry.ready, state.ready, state.dirty, state.saving, state.accepted?.version, synchronize]);
+  // Beside its paper a summary has nothing to send, and the paper polls already.
+  const polls = !(embedded && summary);
   useEffect(() => {
-    return startReplicationPolling(() => binding.replication.getSnapshot().running, synchronize);
-  }, [binding, session, synchronize]);
+    return polls ? startReplicationPolling(() => binding.replication.getSnapshot().running, synchronize) : undefined;
+  }, [binding, session, synchronize, polls]);
   const moveEditor = async (target: ReaderPlacement, stillCurrent: () => boolean = () => true) => {
     if (!stillCurrent()) return false;
     if (target === reading.placement) return true;
@@ -218,12 +224,12 @@ function MarkdownLibraryState({ binding, render, embedded }: {
     discardRejected: () => lifetime.current.active && binding.sessions.getSnapshot().active && !templateOpen.current
       ? session.discardRejectedResolution() : Promise.resolve(false),
   };
-  return render({ binding, setTemplateOpen, conflict, documentId: binding.documentId, title: displayedTitle, rename, session, state, rootRef, owner: owner.current,
+  return render({ binding, setTemplateOpen, conflict, documentId: binding.documentId, title: summaryPaper ?? displayedTitle, rename: summary ? undefined : rename, summary, session, state, rootRef, owner: owner.current,
     loading: !initialized || !registry.ready, error: loadError || commandError || bodyError || preferenceError || syncError, status, syncDisabled: replication.suspended,
-    editable: initialized && !deleted && registry.active && binding.sessions.isScopeWritable() && state.ready && !state.editingBlocked && state.editorOwner === owner.current,
+    editable: !summary && initialized && !deleted && registry.active && binding.sessions.isScopeWritable() && state.ready && !state.editingBlocked && state.editorOwner === owner.current,
     scopeWriteHeld: !binding.sessions.isScopeWritable(),
     deleted, placement: embedded ? 'center' : reading.placement, embedded, heads: state.heads, moveEditor: workspaceMoveEditor,
-    resources: binding.repository, canAppendImage: !deleted && session.canAppendImage(),
+    resources: binding.repository, canAppendImage: !summary && !deleted && session.canAppendImage(),
     editText: text => { if (initialized && !deleted && lifetime.current.active && binding.sessions.isScopeWritable()) session.editText(text, owner.current); }, flush,
     appendImage: async file => { if (deleted || !binding.sessions.isScopeWritable()) return; await run(async () => {
       const bytes = () => file.arrayBuffer().then(value => new Uint8Array(value));

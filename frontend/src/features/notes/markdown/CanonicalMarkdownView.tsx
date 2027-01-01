@@ -35,6 +35,9 @@ function useTooNarrowForSideBySide(ref: { current: HTMLElement | null }): boolea
   return narrow;
 }
 
+/** A summary is only read, so its toolbar appears just for what needs an answer: versions to choose from, an error. */
+export const hasMarkdownToolbar = (view: MarkdownLibraryView) => !view.summary || view.heads.length > 1 || view.conflict.canDiscardRejected || !!view.error;
+
 export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }) {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const tooNarrow = useTooNarrowForSideBySide(toolbarRef);
@@ -52,7 +55,7 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
   const blocked = view.loading || !view.editable || view.state.editingBlocked;
   const selected = view.state.accepted?.version ?? '';
   return <>
-    <div ref={toolbarRef} role="toolbar" aria-label="Markdownノートの操作" className="@container/note flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-background px-2 py-1 text-xs in-data-[workspace-focus=true]:pr-[var(--focus-exit-width,11rem)]">
+    {!view.summary && <div ref={toolbarRef} role="toolbar" aria-label="Markdownノートの操作" className="@container/note flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-background px-2 py-1 text-xs in-data-[workspace-focus=true]:pr-[var(--focus-exit-width,11rem)]">
       {!view.embedded && <div className="flex items-center">
         <Button type="button" variant="ghost" size="sm" disabled={blocked} aria-disabled={sideBySideBlocked || undefined}
           className={sideBySideBlocked ? 'opacity-50' : undefined} aria-label={view.placement === 'center' ? 'プレビューと並べる' : '並べて表示をやめる'}
@@ -86,7 +89,7 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
           <Redo2 />
         </Button>
       </div>
-    </div>
+    </div>}
     {showWidthHint && <p role="status" className="shrink-0 border-t bg-muted px-3 py-1.5 text-xs">画面が狭いため並べられません（左右のパネルを閉じると並べられます）</p>}
     {view.heads.length > 1 && <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-warning/12 px-3 py-1.5 text-xs">
       <span>複数の端末で変更されています。確認する版を選んでください。各版の内容は保持しています。</span>
@@ -104,13 +107,26 @@ export function CanonicalMarkdownToolbar({ view }: { view: MarkdownLibraryView }
   </>;
 }
 
+function SummaryReader({ view }: { view: MarkdownLibraryView }) {
+  const { state } = view;
+  const notice = view.loading ? (state.content ? '' : '要約を読み込んでいます…') : view.deleted ? 'この要約は削除されています。'
+    : !state.ready && view.heads.length > 1 ? '確認する版を選んでください。' : '';
+  // In 集中表示 the way out floats over the top right corner, where there is no toolbar to make room for it.
+  return <div className="h-full min-h-0 overflow-auto bg-card px-5 pt-3 pb-16 in-data-[workspace-focus=true]:pt-12">
+    <div className="mx-auto max-w-[56rem]">
+      {notice && <p role="status" className="mb-4 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{notice}</p>}
+      <Preview content={state.content} view={view} />
+    </div>
+  </div>;
+}
+
 /** Exactly one editable surface; the reference always renders the current draft. */
 export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
   const state = view.state;
+  if (view.summary) return <SummaryReader view={view} />;
   const editor = <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
       {view.editable ? <MarkdownEditorPanel content={state.content} dirty={state.dirty} saving={state.saving} durable={state.durable}
         error="" showStatus={false} statePort={view.session} externalVersion={state.textGeneration}
-        startInPreview={view.placement === 'center' && view.binding.sessions.getLibrary().getSnapshot().items.some(item => item.id === view.binding.documentId && item.metadata['papeer.summary'] === 'v1')}
         onChange={view.editText} onBlur={() => { void view.flush(); }} onRetry={view.retry}
         renderTemplates={(content, insert) => <MarkdownTemplates binding={view.binding} currentContent={content} onInsert={insert} onOpenChange={view.setTemplateOpen} />}
         renderPreview={content => <Preview content={content} view={view} />} />
@@ -131,8 +147,8 @@ export function CanonicalMarkdownView({ view }: { view: MarkdownLibraryView }) {
 /** The same editor fitted into the side panel, beside the paper it belongs to. */
 export function EmbeddedMarkdownView({ view }: { view: MarkdownLibraryView }) {
   return <ToolbarSlotProvider><div ref={view.rootRef} className="flex h-full min-h-0 min-w-0 flex-col">
-    <DocumentHeader title={null} status={<p role="status" className="shrink-0 text-xs text-muted-foreground">{view.status}</p>} />
-    <CanonicalMarkdownToolbar view={view} />
+    {!view.summary && <DocumentHeader title={null} status={<p role="status" className="shrink-0 text-xs text-muted-foreground">{view.status}</p>} />}
+    {hasMarkdownToolbar(view) && <CanonicalMarkdownToolbar view={view} />}
     <div className="min-h-0 flex-1"><CanonicalMarkdownView view={view} /></div>
   </div></ToolbarSlotProvider>;
 }

@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import type { DocumentLibraryBinding } from '../reader/DocumentLibraryBinding';
+import type { LibraryItem } from '../../runtime/edits/contracts';
+import { isSummary } from '../../runtime/markdown/summaries';
 
 /** Metadata may change while an editor holds a draft; updating the title must not reload that editor. */
 export function useLibraryItemTitle(binding: DocumentLibraryBinding, fallback: string): string {
@@ -7,6 +9,17 @@ export function useLibraryItemTitle(binding: DocumentLibraryBinding, fallback: s
   const state = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
   const current = binding.catalogVersion ? state.selectedVersion === binding.catalogVersion : state.heads.length === 1;
   return current ? state.items.find(item => item.id === binding.documentId)?.title ?? fallback : fallback;
+}
+
+/** The paper a generated summary belongs to, whose title it is shown under; null for any other item. */
+export function summaryPaperTitle(items: readonly LibraryItem[], item: LibraryItem): string | null {
+  return isSummary(item) ? items.find(value => value.id === item.ownerId)?.title ?? item.title : null;
+}
+export function useSummaryPaperTitle(binding: DocumentLibraryBinding, fallback: string | null): string | null {
+  const library = useMemo(() => binding.sessions.getLibrary(), [binding.sessions]);
+  const state = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
+  const item = state.items.find(value => value.id === binding.documentId);
+  return item ? summaryPaperTitle(state.items, item) : fallback;
 }
 
 /**

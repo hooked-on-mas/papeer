@@ -1,8 +1,11 @@
 import type { LibraryItem, LibrarySnapshot } from '../../../runtime/edits/contracts';
 import { isNoteTemplate } from '../../../runtime/markdown/noteTemplates.ts';
+import { isSummary, newestSummary } from '../../../runtime/markdown/summaries.ts';
 
-type RelatedItem = Pick<LibraryItem, 'id' | 'kind' | 'title'> & { summary?: true };
-export type RelatedContent = { status: 'unavailable' } | { status: 'ready'; ownerId: string; owner: RelatedItem; items: ReadonlyArray<RelatedItem>;
+type RelatedItem = Pick<LibraryItem, 'id' | 'kind' | 'title'>;
+export type RelatedContent = { status: 'unavailable' } | { status: 'ready'; ownerId: string; owner: RelatedItem;
+  /** The reader's own notes and the attached files; a generated summary is not among them. */
+  items: ReadonlyArray<RelatedItem>;
   /** The newest generated summary of the owner, shown beside its body. */
   summaryId?: string };
 /** Read only the explicitly accepted catalog; never infer a relation from titles. */
@@ -18,9 +21,8 @@ export function projectRelatedContent(snapshot: LibrarySnapshot | null | undefin
   const rows = available.filter(item => item.ownerId === ownerId && ['markdown', 'notebook', 'attachment'].includes(item.kind));
   if (new Set(rows.map(item => item.id)).size !== rows.length) return { status: 'unavailable' };
   const { id, kind, title } = owners[0];
-  const isSummary = (item: LibraryItem) => item.kind === 'markdown' && item.metadata['papeer.summary'] === 'v1';
-  const newest = rows.filter(isSummary).sort((a, b) => b.position - a.position)[0];
+  const newest = newestSummary(rows, ownerId);
   return { status: 'ready', ownerId, owner: { id, kind, title },
-    items: rows.map(item => ({ id: item.id, kind: item.kind, title: item.title, ...(isSummary(item) ? { summary: true as const } : {}) })),
+    items: rows.filter(item => !isSummary(item)).map(item => ({ id: item.id, kind: item.kind, title: item.title })),
     ...(newest ? { summaryId: newest.id } : {}) };
 }

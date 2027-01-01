@@ -14,7 +14,7 @@ export function CanonicalReaderFrame({ title, onRename, rootRef, toolbar, status
   return <ToolbarSlotProvider><div ref={rootRef} data-reader-root data-layout="single" className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-reader-bg">
     <DocumentHeader status={status} title={onRename ? <EditableDocumentTitle title={title} onRename={onRename} />
       : <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground" title={title}>{title}</h1>} />
-    <CanonicalReaderControls>{toolbar}</CanonicalReaderControls>
+    {toolbar && <CanonicalReaderControls>{toolbar}</CanonicalReaderControls>}
     <div id="original" className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}{overlay}</div>
   </div></ToolbarSlotProvider>;
 }
