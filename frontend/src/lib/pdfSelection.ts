@@ -31,7 +31,9 @@ export function pdfRangeText(range: Range): string {
 
 /** Keep prose separate so a quote can still escape any Markdown in the PDF.
  * Cloning a Range omits the common ancestor and can truncate its edge spans. */
-export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] } | null {
+export function pdfRangeTex(range: Range, mode: 'strict' | 'clip' = 'strict'): {
+  text: string; parts: FormulaPart[]; partial?: boolean;
+} | null {
   if (typeof range.cloneContents !== 'function') return null;
   const candidates: { start: number; plain: string; tex: string; trailing?: string; join?: string }[] = [];
   const marker = '\uFFFC';
@@ -42,7 +44,7 @@ export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] 
     if (node.nodeName === 'BR') { raw += '\n'; return; }
     const data = (node as HTMLElement).dataset;
     if (data?.pdfUnresolved || (data?.pdfTex && data.pdfPlain !== node.textContent)) incomplete = true;
-    if (data?.pdfTex && data.pdfPlain && data.pdfPlain === node.textContent) {
+    if (!data?.pdfUnresolved && data?.pdfTex && data.pdfPlain && data.pdfPlain === node.textContent) {
       candidates.push({ start: raw.length, plain: data.pdfPlain + (data.pdfContinuation ?? ''), tex: data.pdfTex,
         trailing: data.pdfTrailing, join: data.pdfJoin });
     }
@@ -52,34 +54,61 @@ export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] 
   const parent = common.nodeType === 3 ? common.parentElement : common as HTMLElement;
   const complete = parent?.dataset?.pdfTex && parent.dataset.pdfPlain === range.toString();
   walk(complete ? parent : range.cloneContents());
-  if (incomplete || !candidates.length) return null;
-  const formulas: string[] = [];
-  let marked = '', cursor = 0;
+  if (!candidates.length || (incomplete && mode === 'strict')) return null;
+  const formulas: { start: number; end: number; tex: string; trailing?: string }[] = [];
+  let cursor = 0;
   for (const { start, plain, tex, trailing, join } of candidates) {
     // A source formula may span several PDF.js nodes. Never include a
     // script or punctuation beyond the user's selection.
-    if (start < cursor || !raw.startsWith(plain, start)) return null;
+    if (start < cursor || !raw.startsWith(plain, start)) {
+      if (mode === 'strict') return null;
+      incomplete = true;
+      continue;
+    }
     if (join !== undefined && formulas.length) {
-      if (!/^ *[+−=<>∈≤≥-]? *$/u.test(raw.slice(cursor, start))) return null;
-      formulas[formulas.length - 1] += join + tex;
+      if (!/^ *[+−=<>∈≤≥:→←⊆⊂⊇⊃≈≠×∉-]? *$/u.test(raw.slice(cursor, start))) {
+        if (mode === 'strict') return null;
+        incomplete = true;
+        continue;
+      }
+      const previous = formulas[formulas.length - 1];
+      previous.tex += join + tex;
       cursor = start + plain.length;
+      previous.end = cursor;
+      continue;
+    }
+    cursor = start + plain.length;
+    formulas.push({ start, end: cursor, tex, trailing });
+  }
+  const kept: string[] = [];
+  let marked = '';
+  cursor = 0;
+  for (const [i, { start, end, tex, trailing }] of formulas.entries()) {
+    // Do not present a fragment next to an unparsed operator as a formula.
+    const before = raw.slice(formulas[i - 1]?.end ?? 0, start).trimEnd();
+    const after = raw.slice(end, formulas[i + 1]?.start).trimStart();
+    if (mode === 'clip' && (/[\p{Sm}\p{Script=Greek}\p{Cc}$]$/u.test(before)
+      || /^[\p{Sm}\p{Script=Greek}\p{Cc}$]/u.test(after)
+      || (/[\p{L}\p{N}]\($/u.test(before) && after.startsWith(')')))) {
+      incomplete = true;
       continue;
     }
     const move = trailing && start > cursor && raw[start - 1] === trailing;
     marked += raw.slice(cursor, move ? start - 1 : start) + marker + (move ? trailing : '');
-    formulas.push(tex);
-    cursor = start + plain.length;
+    kept.push(tex);
+    cursor = end;
   }
   const prose = cleanPdfSelection(marked + raw.slice(cursor)).split(marker);
-  // A recognized fragment next to a leftover operator, a control glyph or
-  // an unconverted Greek letter does not make the selection safe to quote.
-  if (prose.some(text => /[\p{Sm}\p{Script=Greek}\p{Cc}$]/u.test(text))) return null;
-  if (prose.length !== formulas.length + 1) return null;
+  if (!kept.length || prose.length !== kept.length + 1) return null;
+  incomplete ||= prose.some(text => /[\p{Sm}\p{Script=Greek}\p{Cc}$]/u.test(text));
+  // A direct selection has no preview. In the clip dialog the user can
+  // review a mixture of complete formulas and unconverted PDF text.
+  if (incomplete && mode === 'strict') return null;
   const parts: FormulaPart[] = [prose[0]];
-  formulas.forEach((tex, i) => {
-    parts.push({ tex }, prose[i + 1] || (i + 1 < formulas.length ? ' ' : ''));
+  kept.forEach((tex, i) => {
+    parts.push({ tex }, prose[i + 1] || (i + 1 < kept.length ? ' ' : ''));
   });
-  return { parts, text: formatTex(parts) };
+  return { parts, text: formatTex(parts), ...(incomplete && { partial: true }) };
 }
 
 /** Non-space characters in comparable form (NFKC undoes ligatures), each mapped to its span in `text`. */

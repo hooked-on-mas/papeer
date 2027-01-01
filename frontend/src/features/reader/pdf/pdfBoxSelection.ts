@@ -3,7 +3,9 @@ import type { CaptureBounds } from './canonicalPdfCapturePlan.ts';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight.ts';
 import { pdfClipTable, type TableRun } from './pdfClipTable.ts';
 
-export type PdfBoxSelection = { text: string; math?: NonNullable<ReturnType<typeof pdfRangeTex>>; table?: string[][] };
+export type PdfBoxSelection = {
+  text: string; math?: NonNullable<ReturnType<typeof pdfRangeTex>>; table?: string[][]; missingMathInfo?: boolean;
+};
 
 /** A rectangle can skip the end of every line, another column or a header.
  * Copy the selected runs in the layer's reading order. A single live Range
@@ -64,5 +66,6 @@ export function pdfBoxSelection(binding: CanonicalPdfTextBinding, bounds: Captur
   }
   range.selectNodeContents(selected);
   const text = pdfRangeText(range);
-  return text ? { text, math: pdfRangeTex(range) ?? undefined, table: pdfClipTable(runs) } : null;
+  return text ? { text, math: pdfRangeTex(range, 'clip') ?? undefined, table: pdfClipTable(runs),
+    missingMathInfo: layer.dataset.pdfMathSource === 'missing' } : null;
 }

@@ -6,7 +6,7 @@ const commands = new Set((
   'alpha beta gamma delta epsilon varepsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma varsigma tau upsilon phi varphi chi psi omega ' +
   'Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega vartheta in notin subset subseteq supset supseteq approx equiv nabla partial ' +
   'le ge to gets infty sim ast star otimes sum odot cdot times pm circ cdots ldots forall exists leqslant geqslant wedge vee propto mid ' +
-  'simeq cong Vert top langle rangle ne Leftarrow Rightarrow mathcal mathbb mathsf mathrm mathbf boldsymbol hat overline frac'
+  'simeq cong Vert top langle rangle ne Leftarrow Rightarrow uparrow downarrow mathcal mathbb mathsf mathrm mathbf boldsymbol hat overline frac'
 ).split(' '));
 
 function supported(tex: string): boolean {

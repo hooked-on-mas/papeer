@@ -12,9 +12,15 @@ const mmGreek: Record<string, string> = {
 const greekCommands = ('alpha beta gamma delta varepsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma varsigma tau upsilon ' +
   'varphi chi psi omega phi epsilon vartheta Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega').split(' ');
 const greek = new Map(Array.from('αβγδεζηθικλμνξπρσςτυφχψωϕϵϑΓΔΘΛΞΠΣΥΦΨΩ', (letter, i) => [letter, greekCommands[i]]));
+// MTMI subsets assign different character codes to capital Greek letters.
+// Match the PDF encoding name, never a fixed control code (as in inline_tex.py).
+const capitals = new Map(Array.from('ΓΔΘΛΞΠΣΥΦΨΩ', letter => [greek.get(letter) + '1', letter]));
 
 function symbol(atom: Atom): string | null {
   const { text, font } = atom;
+  if (font.startsWith('STIXMathCalligraphy') && /^[\ue22d-\ue246]$/.test(text)) {
+    return '\\mathcal{' + String.fromCharCode(65 + text.charCodeAt(0) - 0xe22d) + '}';
+  }
   const c = text.normalize('NFKC');
   const letter = font === 'MMGreekItalic' ? mmGreek[c] ?? c : c;
   const command = greek.get(text) ?? greek.get(letter);
@@ -28,7 +34,7 @@ function symbol(atom: Atom): string | null {
   return value;
 }
 
-const mathFace = /^(?:CMMI|CMSY|MSBM|RMTMI|RBLMI|MMGreekItalic)/;
+const mathFace = /^(?:CMMI|CMSY|MSBM|RMTMI|RBLMI|MTMI$|MMGreekItalic)/;
 const variableFace = /(?:Italic|[-]It|BoldIt)$/i;
 const product = (a: Atom) => /^[A-Z][a-z]$/.test(a.text) && (mathFace.test(a.font) || variableFace.test(a.font));
 
@@ -38,11 +44,13 @@ function scriptPosition(base: Atom, sub: Atom): boolean {
     && sub.size >= .42 * base.size && sub.size <= .9 * base.size;
 }
 
-function scriptPair(first: Atom, second: Atom): string | null {
+function scriptPair(first: Atom, second: Atom, merged?: Map<string, string> | null): string | null {
   const [base, sub] = first.x < second.x ? [first, second] : [second, first];
   if (!scriptPosition(base, sub)) return null;
   const main = product(base) ? Array.from(base.text, text => symbol({ ...base, text })).join('') : symbol(base);
-  const script = sub.text === '∗' ? '\\ast' : symbol(sub);
+  const label = sub.text.normalize('NFKC').replace(/ /g, '');
+  const script = merged?.get(pairKey(sub, sub.text)) ??
+    (sub.text === '∗' ? '\\ast' : sub.font.startsWith('STIXMath-Italic') && /^[A-Z]{2,4}$/.test(label) ? label : symbol(sub));
   if (!main || !script || /^[0-9]$/.test(main)) return null;
   return main + (sub.y < base.y ? '_{' : '^{') + script + '}';
 }
@@ -81,7 +89,20 @@ function positionedPairs(list: PDFOperatorList, ops: Ops, names: Map<string, str
 const pairKey = (first: Atom, text: string) => [first.x.toFixed(2), first.y.toFixed(2), text].join(':');
 
 const operators = new Map([['+', '+'], ['−', '-'], ['-', '-'], ['=', '='], ['<', '<'], ['>', '>'],
-  ['∈', '\\in '], ['≤', '\\le '], ['≥', '\\ge ']]);
+  ['∈', '\\in '], ['≤', '\\le '], ['≥', '\\ge '], [':', ':'], ['→', '\\to '], ['←', '\\gets '],
+  ['⊆', '\\subseteq '], ['⊂', '\\subset '], ['⊇', '\\supseteq '], ['⊃', '\\supset '],
+  ['≈', '\\approx '], ['≠', '\\ne '], ['×', '\\times '], ['∉', '\\notin ']]);
+
+// A reserve variable can have both a direction above it and an index
+// below it. Do not treat the index as a new, independent variable.
+function indexedSymbol(base: Atom, upper?: Atom, lower?: Atom) {
+  const sign = upper?.text === '↑' ? '\\uparrow' : upper?.text === '↓' ? '\\downarrow' : upper?.text === '∗' ? '\\ast' : null;
+  if (!sign || !upper || !lower || upper.y <= base.y || lower.y >= base.y
+    || !scriptPosition(base, upper) || !scriptPosition(base, lower)
+    || Math.abs(upper.x - lower.x) > .14 * base.size) return null;
+  const value = symbol(base), index = symbol(lower);
+  return value && index ? value + '_{' + index + '}^{' + sign + '}' : null;
+}
 
 // Parse a single operand. A script can be split across PDF.js items even
 // when its base is merged with the preceding factor (e.g. Ax_{k+1}).
@@ -94,8 +115,27 @@ function operand(atoms: Atom[], start: number, merged: Map<string, string> | nul
   const next = atoms[start + 1];
   const scriptIndex = next?.text === ' ' && !next.size ? start + 2 : start + 1;
   const b = atoms[scriptIndex];
-  let tex = b && scriptPair(a, b);
+  const stacked = indexedSymbol(a, b, atoms[scriptIndex + 1]);
+  if (stacked) {
+    const end = scriptIndex + 2;
+    const comma = atoms[end]?.text === ' ' && !atoms[end].size ? end + 1 : end;
+    const following = atoms[comma];
+    // PDF.js may put the comma and the second base into a single item.
+    if (following?.text.startsWith(',') && Math.abs(following.y - a.y) < .08 * a.size) {
+      const second = indexedSymbol({ ...following, text: following.text.slice(1).trim() }, atoms[comma + 1], atoms[comma + 2]);
+      if (second) return { tex: stacked + ',' + second, end: comma + 3 };
+    }
+    return { tex: stacked, end };
+  }
+  let tex = b && scriptPair(a, b, merged);
   if (!tex) {
+    // A reduced digit and the following prose sometimes share a PDF.js
+    // item ("0 also has ..."). Consume only the positioned digit.
+    const digit = b?.text.match(/^(\d)(?=\s+\p{L})/u)?.[1];
+    if (digit && b.x > a.x && (mathFace.test(a.font) || variableFace.test(a.font))) {
+      const pair = scriptPair(a, { ...b, text: digit });
+      if (pair) return { tex: pair, end: scriptIndex + 1, prefix: digit };
+    }
     if (b && scriptPosition(a, b)) return null;
     const single = symbol(a);
     return single && (single.startsWith('\\') || mathFace.test(a.font) || variableFace.test(a.font))
@@ -104,6 +144,12 @@ function operand(atoms: Atom[], start: number, merged: Map<string, string> | nul
   let end = scriptIndex + 1;
   const script = a.x < b.x ? b : a;
   const sign = atoms[end], offset = atoms[end + 1];
+  // Some publishers paint a complete nested index before its base.
+  // Both levels need independent position and size evidence.
+  if (sign && a.x < b.x && scriptPosition(sign, a)) {
+    const base = symbol(sign);
+    if (base) return { tex: base + (a.y < sign.y ? '_{' : '^{') + tex + '}', end: end + 1 };
+  }
   // Overlapping sub- and superscripts must not become two separate factors.
   if (sign && scriptPosition(a.x < b.x ? a : b, sign)
     && Math.abs(sign.y - script.y) > .1 * script.size) return null;
@@ -122,7 +168,18 @@ function operand(atoms: Atom[], start: number, merged: Map<string, string> | nul
 // delimiter is fused with prose, we cannot bind the whole call safely.
 function term(atoms: Atom[], start: number, merged: Map<string, string> | null) {
   const value = operand(atoms, start, merged);
-  if (!value || !atoms[value.end]?.text.startsWith('(')) return value;
+  if (!value || value.prefix) return value;
+  // An index interval may be split by typeface instead of by symbol.
+  const at = atoms[value.end]?.text === ' ' ? value.end + 1 : value.end;
+  if (atoms[at]?.text.startsWith('=')) {
+    const line = atoms.slice(at, at + 3);
+    const interval = line.map(item => item.text).join('').normalize('NFKC').replace(/ /g, '');
+    if (/^=\[\d+,[A-Za-z0-9]+\]$/.test(interval) && line.every(item => item.font.startsWith('STIXMath')
+      && Math.abs(item.y - atoms[start].y) < .08 * atoms[start].size)) {
+      return { tex: value.tex + interval, end: at + line.length };
+    }
+  }
+  if (!atoms[value.end]?.text.startsWith('(')) return value;
   const open = atoms[value.end], argument = atoms[value.end + 1], close = atoms[value.end + 2];
   const symbolTex = argument && symbol(argument);
   if (open.text !== '(' || !symbolTex || close?.text !== ')' ||
@@ -158,7 +215,13 @@ export async function bindSourceFormulaTex(layer: HTMLElement, content: TextCont
       const font = page.commonObjs.has(item.fontName) && page.commonObjs.get(item.fontName);
       names.set(item.fontName, typeof font?.name === 'string' ? font.name.replace(/^[A-Z]{6}\+/, '') : '');
     }
-    return { text: item.str, font: names.get(item.fontName)!, size: item.height, width: item.width,
+    const font = names.get(item.fontName)!;
+    let text = item.str;
+    if (font === 'MTMI' && /^[\x00-\x1f]$/.test(text)) {
+      const name = page.commonObjs.get(item.fontName)?.differences?.[text.charCodeAt(0)];
+      text = capitals.get(name) ?? text;
+    }
+    return { text, font, size: item.height, width: item.width,
       x: item.transform[4], y: item.transform[5] };
   });
   const merged = atoms.some(a => mathFace.test(a.font) && a.text.length === 2)
@@ -203,15 +266,21 @@ export async function bindSourceFormulaTex(layer: HTMLElement, content: TextCont
         || /^(MMRelation|MMVariable|MMEtc)$/.test(atom.font)) spans[i].dataset.pdfUnresolved = 'true';
       continue;
     }
-    const nextJoin = connector(atoms, i, run.end);
+    const nextJoin = run.prefix ? null : connector(atoms, i, run.end);
     const data = spans[i].dataset;
     if (join?.next === i) data.pdfJoin = join.tex;
-    else if (run.end === i + 1 && !mathFace.test(atom.font) && !run.tex.startsWith('\\') && !nextJoin) continue;
+    else if (run.end === i + 1 && !mathFace.test(atom.font) && !variableFace.test(atom.font)
+      && !run.tex.startsWith('\\') && !nextJoin) continue;
     join = nextJoin;
     data.pdfTex = run.tex;
-    data.pdfPlain = atom.text;
+    data.pdfPlain = items[i].str;
     const rest = atoms.slice(i + 1, run.end);
-    if (rest.length) data.pdfContinuation = rest.map(a => a.text).join('');
+    // PDF.js inserts a BR for an empty EOL item between a superscript and
+    // subscript. Include it in the exact match without changing the text layer.
+    if (rest.length) data.pdfContinuation = items.slice(i + 1, run.end).map((item, j) => {
+      const before = spans[i + j].nextSibling?.nodeName === 'BR' ? '\n' : '';
+      return before + (j === rest.length - 1 ? run.prefix ?? item.str : item.str);
+    }).join('');
     // Typeset math may be painted after the punctuation to its right.
     const prior = atoms[i - 1];
     const right = Math.max(atom.x + atom.width, ...rest.map(a => a.x + a.width));

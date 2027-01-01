@@ -59,6 +59,8 @@ export type PdfSurfaceProps = {
 };
 
 const PADDING = 16, BORDER = 1;
+// PDF.js exposes the subset's glyph names only with fontExtraProperties.
+const sourceOptions = { fontExtraProperties: true };
 const NO_PAGES: readonly Page[] = [];
 const releaseCanvas = (canvas: HTMLCanvasElement | null) => { if (canvas) { canvas.width = 0; canvas.height = 0; } };
 
@@ -98,7 +100,7 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
   const resource = useMemo(() => ({ key: resourceKey }), [resourceKey]);
   const source = useMemo(() => ({ asset, resource }), [asset, resource]);
   const [linkDocument, setLinkDocument] = useState<{ resource: object; value: PDFDocumentProxy } | null>(null);
-  const translation = useRef<{ resource: object; info: Promise<Map<string, unknown> | null> } | null>(null);
+  const mathMetadata = useRef<{ resource: object; info: Promise<Map<string, unknown> | null> } | null>(null);
   const [linkPage, setLinkPage] = useState<{ source: object; value: PDFPageProxy } | null>(null);
   const [inspectedDocument, setInspectedDocument] = useState<object | null>(null);
   const [inspectedPage, setInspectedPage] = useState<object | null>(null);
@@ -132,7 +134,8 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
   const text = useCanonicalPdfTextBinding({ asset, drawnWidth, pixelRatio, stacked, pageRef, settled, onPdfTextSurface, refitAfterFonts });
   useLayoutEffect(() => {
     const binding = text.binding;
-    if (translated || !binding || linkDocument?.resource !== resource || linkPage?.source !== source) return;
+    if (translated || !binding || binding.textLayer.dataset.pdfMathSource === 'metadata'
+      || linkDocument?.resource !== resource || linkPage?.source !== source) return;
     let active = true;
     void bindSourceFormulaTex(binding.textLayer, binding.textContent, linkPage.value, pdfjs.OPS,
       () => active && binding.isCurrent()).catch(() => { /* Some PDFs have no usable font data. */ });
@@ -234,13 +237,12 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
         if (active.current?.resource !== resource || !asset) return;
         try {
           assertCanonicalPdfDocument(asset.binding, asset.metadata, document.numPages);
-          if (translated) {
-            const info = document.getMetadata().then(({ info }) => {
-              const custom = (info as { Custom?: unknown }).Custom;
-              return custom instanceof Map ? custom : null;
-            }).catch(() => null);
-            translation.current = { resource, info };
-          }
+          // A generated translation can also be opened as a standalone PDF.
+          const info = document.getMetadata().then(({ info }) => {
+            const custom = (info as { Custom?: unknown }).Custom;
+            return custom instanceof Map ? custom : null;
+          }).catch(() => null);
+          mathMetadata.current = { resource, info };
           setInspectedDocument(resource); setLinkDocument({ resource, value: document }); onDocumentLoad(document);
         }
         catch {
@@ -272,16 +274,22 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
       },
       async textRendered() {
         if (!current()) return;
-        const layer = translated && pageRef.current?.querySelector<HTMLElement>('.textLayer');
+        const layer = pageRef.current?.querySelector<HTMLElement>('.textLayer');
         const facts = pageFacts.current;
-        if (layer && facts.text && !facts.notified && translation.current?.resource === resource) {
-          const custom = await translation.current.info;
+        if (layer && facts.text && !facts.notified && mathMetadata.current?.resource === resource) {
+          const custom = await mathMetadata.current.info;
           if (!current() || facts !== pageFacts.current || facts.notified || !facts.text
             || pageRef.current?.querySelector('.textLayer') !== layer) return;
           const number = asset?.binding.pdfPage;
-          const ordered = orderTranslatedFormulas(layer, facts.text, custom?.get('PapeerOrderV1Page' + number));
-          if (ordered !== facts.text) { facts.text = ordered; onTextContent(ordered); }
-          bindFormulaTex(layer, ordered, custom?.get('PapeerMathV1Page' + number));
+          const order = custom?.get('PapeerOrderV1Page' + number), math = custom?.get('PapeerMathV1Page' + number);
+          if (order || math) {
+            const ordered = orderTranslatedFormulas(layer, facts.text, order);
+            if (ordered !== facts.text) { facts.text = ordered; onTextContent(ordered); }
+            bindFormulaTex(layer, ordered, math);
+            layer.dataset.pdfMathSource = 'metadata';
+          } else if (translated && !Array.from(custom?.keys() ?? []).some(key => key.startsWith('PapeerMathV1Page'))) {
+            layer.dataset.pdfMathSource = 'missing';
+          }
         }
         recordPdfTextLayerRendered(facts, pageRef.current);
         tryCompleteText();
@@ -322,7 +330,7 @@ export function PdfSurface({ asset, assetError, translated, waiting, retryAsset,
     {error ? <div role="alert" className="flex flex-col items-center gap-3 p-8 text-center">PDFを確認できません。注釈は保持しています。<button type="button" onClick={retryAsset}>PDFを再取得</button></div>
       : !asset ? <p role="status" className="p-8 text-center text-muted-foreground">{waiting || 'PDFを読み込んでいます…'}</p>
       : <div className="w-fit min-w-full" style={{ padding: PADDING }}>
-        <PdfDocument key={resourceKey} file={asset.url} className="mx-auto w-fit"
+        <PdfDocument key={resourceKey} file={asset.url} options={translated ? undefined : sourceOptions} className="mx-auto w-fit"
           loading={<p role="status">PDFを読み込んでいます…</p>} error={<p role="alert">PDFを読み込めません。</p>}
           onLoadSuccess={events.documentLoaded} onLoadError={events.documentFailed}>
           {!stack || !layout ? reading : drawnWidth > 0 && <PageStack stack={stack} layout={layout} border={BORDER} paneRef={container}

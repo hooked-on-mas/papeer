@@ -8,20 +8,23 @@ const ops = { setFont: 1, setTextMatrix: 2, showText: 3 };
 function run(str: string, x: number, width: number, size = 9, y = 72, fontName = 'roman'): TextItem {
   return { str, transform: [size, 0, 0, size, x, y], fontName, width, height: size, dir: 'ltr', hasEOL: false };
 }
-function example(items: TextItem[]) {
+function example(items: TextItem[], breaks: number[] = []) {
   const content: TextContent = { items, styles: {}, lang: 'en' };
-  const spans = items.map(item => ({ nodeType: 1, dataset: {}, textContent: item.str,
+  const spans = items.map((item, i) => ({ nodeType: 1, dataset: {}, textContent: item.str,
+    nextSibling: breaks.includes(i) ? { nodeType: 1, nodeName: 'BR' } : null,
     childNodes: [{ nodeType: 3, nodeValue: item.str }] }));
   const layer = { querySelectorAll: () => spans } as unknown as HTMLElement;
   const page = { commonObjs: new Map([['greek', { name: 'ABCDEF+MMGreekItalic' }], ['roman', { name: 'Times-Roman' }],
-    ['italic', { name: 'CMMI10' }], ['bold', { name: 'MinionPro-BoldIt' }], ['set', { name: 'MSBM10' }]]),
+    ['italic', { name: 'CMMI10' }], ['bold', { name: 'MinionPro-BoldIt' }], ['set', { name: 'MSBM10' }],
+    ['cal', { name: 'STIXMathCalligraphy-Regular' }], ['stix', { name: 'STIXMath-Italic' }],
+    ['mt', { name: 'ABCDEF+MTMI', differences: { 4: 'Theta1', 9: 'Omega1' } }]]),
     async getOperatorList() {
       return { fnArray: [ops.setFont, ops.setTextMatrix, ops.showText, ops.setTextMatrix, ops.showText],
         argsArray: [['greek', 1], [[7.65, 0, 0, 7.65, 35, 72]], [[{ unicode: 't', width: 613 }]],
           [[4.74, 0, 0, 4.74, 40, 71.3]], [[{ unicode: 'w', width: 600 }]]] };
     } } as unknown as PDFPageProxy;
   const range = (from = 0, to = spans.length) => ({ commonAncestorContainer: { nodeType: 1 },
-    cloneContents: () => ({ childNodes: spans.slice(from, to) }) }) as unknown as Range;
+    cloneContents: () => ({ childNodes: spans.slice(from, to).flatMap(s => s.nextSibling ? [s, s.nextSibling] : [s]) }) }) as unknown as Range;
   return { range, bind: (active = true) => bindSourceFormulaTex(layer, content, page, ops, () => active) };
 }
 
@@ -107,6 +110,42 @@ test('a function on the right of an equation retains its argument', async () => 
   await bind();
   assert.equal(pdfRangeTex(range())?.text, '$x_{0}=x(k)$');
   assert.equal(pdfRangeTex(range(0, 4)), null);
+});
+
+test('mixed paragraphs use the actual font encoding, including STIX sets and multi-letter indices', async () => {
+  const { bind, range } = example([
+    run('sets ', 0, 20), run('\x09', 20, 7, 9, 72, 'mt'), run('⊆', 27, 7), run('\x04', 34, 7, 9, 72, 'mt'),
+    run(' and ', 42, 20), run('𝑔', 62, 4, 9, 72, 'stix'), run('∈', 68, 6), run('\ue233', 75, 6, 9, 72, 'cal'),
+    run(' with ', 82, 22), run('𝑝', 104, 4, 9, 72, 'stix'), run('𝑃 𝑉', 108, 8, 6, 70, 'stix'),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range(), 'clip')?.text, 'sets $\\Omega\\subseteq \\Theta$ and $g\\in \\mathcal{G}$ with $p_{PV}$');
+  assert.equal(pdfRangeText(range()).endsWith('𝑝𝑃 𝑉'), true);
+});
+
+test('a script glued to prose and a nested index painted before the base keep the prose and punctuation', async () => {
+  const { bind, range } = example([
+    run('state ', 0, 20), run('x', 20, 4, 9, 72, 'italic'), run('0 also has density ', 24, 60, 5.6, 71.3),
+    run('.', 96, 2), run('x', 90, 3, 5.6, 71.3, 'italic'), run('0', 93, 2, 4, 70.9),
+    run('t', 85, 4.7, 7.65, 72, 'greek'),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range(), 'clip')?.text, 'state $x_{0}$ also has density $\\rho_{x_{0}}$.');
+  assert.equal(pdfRangeTex(range(0, 2), 'clip'), null);
+});
+
+test('an index interval and paired up/down reserves stay complete in mixed prose', async () => {
+  const { bind, range } = example([
+    run('𝑖', 0, 3, 8, 72, 'stix'), run(' ', 3, 2, 0),
+    run('= [0', 5, 14, 8, 72, 'stix'), run(', 𝐾', 19, 9, 8, 72, 'stix'), run(']', 28, 3, 8, 72, 'stix'),
+    run(' and ', 31, 19), run('𝑅', 50, 6, 8, 72, 'stix'), run('↑', 56, 3, 6, 76),
+    run('𝑔', 56, 3, 6, 70, 'stix'), run(' ', 59, 1, 0), run(', 𝑅', 60, 9, 8, 72, 'stix'), run('↓', 69, 3, 6, 76),
+    run('𝑔', 69, 3, 6, 70, 'stix'),
+  ], [7, 11]);
+  await bind();
+  assert.equal(pdfRangeTex(range(), 'clip')?.text, '$i=[0,K]$ and $R_{g}^{\\uparrow},R_{g}^{\\downarrow}$');
+  assert.equal(pdfRangeTex(range(6, 8), 'clip'), null);
+  assert.equal(pdfRangeTex(range(0, 4), 'clip'), null);
 });
 
 test('keep vector and set typefaces, reject damaged or unresolved equations', async () => {

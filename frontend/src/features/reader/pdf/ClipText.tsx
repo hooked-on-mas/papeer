@@ -41,6 +41,9 @@ export function ClipText({ clip, preference, disabled, copy, quote }: {
         </div>
         <div aria-label="数式プレビュー" className={'max-h-[28dvh] overflow-auto rounded-md bg-muted/50 px-4 py-3 leading-loose whitespace-pre-wrap select-text [&_.katex-display]:my-1 ' +
           (standalone ? 'text-center text-[1.375rem]' : 'text-sm break-words')}>{preview.content}</div>
+        {clip.math?.partial && <p role="status" className="text-xs text-muted-foreground">
+          一部の数式を復元できませんでした。その部分はPDFの文字のまま残ります。
+        </p>}
         {editing && <div className="max-h-[26dvh] space-y-2 overflow-auto">
           <p className="text-xs text-muted-foreground">数式の部分だけを区切り記号なしで編集します。</p>
           {parts.map((part, i) => typeof part === 'string' ? null : (
@@ -63,7 +66,12 @@ export function ClipText({ clip, preference, disabled, copy, quote }: {
           <option value="brackets">{'独立　\\[…\\]'}</option>
         </NativeSelect>
       </label>
-    </> : <p className="max-h-[28dvh] overflow-auto rounded-md bg-muted/50 p-3 text-sm break-words whitespace-pre-wrap select-text">{clip.text}</p>}
+    </> : <>
+      <p className="max-h-[28dvh] overflow-auto rounded-md bg-muted/50 p-3 text-sm break-words whitespace-pre-wrap select-text">{clip.text}</p>
+      {clip.missingMathInfo && <p role="status" className="text-xs text-muted-foreground">
+        この訳文PDFにはTeX情報がありません。原文で切り抜くか、TeX情報付きの訳文PDFに差し替えてください。
+      </p>}
+    </>}
     <div className="flex flex-wrap items-center justify-end gap-2">
       <Button variant="outline" disabled={disabled || preview?.valid === false} onClick={append}>ノートへ追加</Button>
       <Button variant={parts ? 'outline' : 'default'} title="PDFの文字をそのままコピー" onClick={() => copy(clip.text)}>コピー</Button>

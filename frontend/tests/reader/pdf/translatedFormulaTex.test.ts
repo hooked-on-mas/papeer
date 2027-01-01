@@ -55,6 +55,21 @@ test('an unbound formula in the selection prevents a partial TeX copy', () => {
   assert.equal(pdfRangeTex(range(...spans)), null);
   assert.equal(pdfRangeTex(range(spans[0]))?.text, '$f_{ICNN}$');
   assert.equal(pdfRangeText(range(...spans)), 'fICNNからfICNN');
+  const clip = pdfRangeTex(range(...spans), 'clip');
+  assert.equal(clip?.text, '$f_{ICNN}$からfICNN');
+  assert.equal(clip?.partial, true);
+  assert.equal(pdfRangeTex(range(spans[2]), 'clip'), null);
+  assert.equal(pdfRangeTex(range(spans[0], text(' = '), spans[2]), 'clip'), null);
+});
+
+test('an incomplete label in a rectangle cannot replace text outside the rectangle', () => {
+  const { layer, spans, content } = example();
+  bindFormulaTex(layer, content, JSON.stringify([[0, 715, 'fICNN', 'f_{ICNN}'], [80, 715, 'fICNN', 'f_{ICNN}']]));
+  const partial = { ...span('fIC'), dataset: spans[0].dataset };
+  const clip = pdfRangeTex(range(partial, spans[1], spans[2]), 'clip');
+  assert.equal(clip?.text, 'fICから$f_{ICNN}$');
+  assert.equal(clip?.partial, true);
+  assert.equal(pdfRangeTex(range(partial), 'clip'), null);
 });
 
 test('a fractional CropBox offset is accepted only for a unique search label', () => {

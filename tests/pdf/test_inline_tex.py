@@ -31,6 +31,13 @@ def test_simple_fraction_requires_a_rule_and_both_sides():
     assert inline_tex(row, 30, []) is None
 
 
+def test_stix_calligraphic_sets_are_font_specific_and_arrow_scripts_are_preserved():
+    row = [glyph("𝑔", 0), glyph("∈", 6), glyph("\ue233", 12, face="STIXMathCalligraphy-Regu")]
+    assert inline_tex(row, 30, []) == r"g\in \mathcal{G}"
+    assert inline_tex([glyph("\ue233", 0, face="Times")], 30, []) is None
+    assert inline_tex([glyph("R", 0), glyph("g", 6, 32, 7), glyph("↑", 6, 26, 7)], 30, []) == r"R_{g}^{\uparrow}"
+
+
 def test_greek_encoding_and_shallow_scripts_are_read_from_the_original_faces():
     def greek(text, x, y=30, size=7.65):
         return glyph(text, x, y, size, "MMGreekItalic")

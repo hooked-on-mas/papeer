@@ -34,7 +34,7 @@ _COMMANDS.update({
     "…": "ldots", "∀": "forall", "∃": "exists", "⩽": "leqslant", "⩾": "geqslant",
     "∧": "wedge", "∨": "vee", "∝": "propto", "∣": "mid", "≃": "simeq", "≅": "cong",
     "∥": "Vert", "‖": "Vert", "⊤": "top", "⟨": "langle", "⟩": "rangle", "≠": "ne",
-    "⇐": "Leftarrow", "⇒": "Rightarrow", "ς": "varsigma",
+    "⇐": "Leftarrow", "⇒": "Rightarrow", "ς": "varsigma", "↑": "uparrow", "↓": "downarrow",
 })
 
 # MMGreekItalic stores Latin character codes for the Greek glyphs. Keep in
@@ -45,7 +45,10 @@ _MM_GREEK = dict(zip("abdfhilmnprtvwz{}", "αβδεηθκλμξπρσςϕφψ", 
 # returns a control code. Its meaning depends on this particular font subset.
 _GREEK_CAPITALS = "ΓΔΘΛΞΠΣΥΦΨΩ"
 _CAPITAL_NAMES = {_COMMANDS[c] + "1": c for c in _GREEK_CAPITALS}
-RECOVERED_CHARACTERS = _GREEK_CAPITALS + "".join(_MM_GREEK.values()) + "≠∉"
+# STIXMathCalligraphy encodes the upper-case alphabet in its private range.
+# MuPDF truncates the suffix of this font's name in the text layer.
+_CALLIGRAPHIC = {chr(0xE22D + i): chr(65 + i) for i in range(26)}
+RECOVERED_CHARACTERS = _GREEK_CAPITALS + "".join(_MM_GREEK.values()) + "≠∉" + "".join(_CALLIGRAPHIC.values())
 
 
 def _capital_codes(page: fitz.Page) -> dict[str, str]:
@@ -77,6 +80,8 @@ def _symbol(g: Glyph) -> str:
     if g.fraction:
         return g.fraction
     char, face = g.text, g.face.upper()
+    if face.startswith("STIXMATHCALLIGRAPHY") and char in _CALLIGRAPHIC:
+        return rf"\mathcal{{{_CALLIGRAPHIC[char]}}}"
     if face == "MMGREEKITALIC":
         char = _MM_GREEK.get(char, char)
         if char not in _COMMANDS:
@@ -279,14 +284,16 @@ class PageFormulas:
             if glyph is None:
                 return text, None
             glyphs.append(glyph)
-        if any((g.face == "MTMI" and g.text in self.capitals) or g.face == "MMGreekItalic" for g in glyphs):
+        if any((g.face == "MTMI" and g.text in self.capitals) or g.face == "MMGreekItalic"
+               or (g.face.startswith("STIXMathCalligraphy") and g.text in _CALLIGRAPHIC) for g in glyphs):
             # Preserve the cached formula's spaces. Matching by position prevents
             # the same code in a different font from being converted as well.
             if "".join(c for c in text if not _spacing(c)) != "".join(g.text for g in glyphs):
                 return text, None
             glyphs = [replace(g, text=self.capitals.get(g.text, g.text)) if g.face == "MTMI" else
                       replace(g, text=_MM_GREEK.get(g.text, g.text)) if g.face == "MMGreekItalic" else g for g in glyphs]
-            chars = iter(g.text for g in glyphs)
+            chars = iter(_CALLIGRAPHIC.get(g.text, g.text) if g.face.startswith("STIXMathCalligraphy") else g.text
+                         for g in glyphs)
             text = "".join(c if _spacing(c) else next(chars) for c in text)
         text, glyphs = _negated_relations(text, glyphs)
         if re.search(r"/\s*∈", text):
