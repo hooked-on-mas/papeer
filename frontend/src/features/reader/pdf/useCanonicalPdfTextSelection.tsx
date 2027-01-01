@@ -29,7 +29,7 @@ export type CanonicalPdfTextSelectionOptions = {
   /** Only this Reader's copy/quote/highlight toolbar. Never include inputs/editors. */
   isToolbarTarget(target: Element): boolean;
   /** Commands shown next to a finished selection. Buttons must be isToolbarTarget and keep focus (preventDefault on pointerdown). */
-  menu?(placement: PdfSelectionMenuPlacement, hide: () => void): ReactNode;
+  menu?(placement: PdfSelectionMenuPlacement, hide: () => void, canCopyTex: boolean): ReactNode;
 };
 
 const emptyDisplay = (): Display => ({ rects: [], anchor: null, focus: null, announcement: '', focusedEndpoint: null, settled: false, menuPoint: null });
@@ -264,8 +264,9 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         const clipboard = read.binding.textLayer.ownerDocument.defaultView?.navigator.clipboard;
         if (!clipboard) return false;
         try {
-          const tex = format === 'tex' ? pdfRangeTex(read.range) : null;
-          await clipboard.writeText(tex?.text ?? pdfRangeText(read.range));
+          const text = format === 'tex' ? pdfRangeTex(read.range)?.text : pdfRangeText(read.range);
+          if (text === undefined) return false;
+          await clipboard.writeText(text);
           return true;
         } catch { return false; }
       },
@@ -290,7 +291,9 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
       const target = event.target instanceof Element ? event.target : null;
       if (!actions.commandFocus(target)) actions.clear(); else actions.refresh();
     };
-    const mutation = new MutationObserver(actions.refresh); mutation.observe(layer, { subtree: true, childList: true, characterData: true });
+    // Formula metadata can arrive after the user has finished selecting text.
+    const mutation = new MutationObserver(actions.refresh);
+    mutation.observe(layer, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-pdf-tex'] });
     const fonts = document.fonts;
     const onCopy = (event: Event) => actions.copy(event as ClipboardEvent);
     const onContextMenu = (event: MouseEvent) => actions.contextMenu(event);
@@ -328,10 +331,10 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     const right = Math.max(...display.rects.map(rect => rect.left + rect.width)), bottom = Math.max(...display.rects.map(rect => rect.top + rect.height));
     return { left, top, width: right - left, height: bottom - top };
   })() : null;
-  const menu = state && !state.range.collapsed && display.settled && options.menu
-    ? display.menuPoint ? options.menu({ kind: 'point', ...display.menuPoint }, actions.hideMenu)
-      : menuBox ? options.menu({ kind: 'selection', box: menuBox }, actions.hideMenu) : null
-    : null;
+  const placement: PdfSelectionMenuPlacement | null = display.menuPoint ? { kind: 'point', ...display.menuPoint }
+    : menuBox ? { kind: 'selection', box: menuBox } : null;
+  const menu = state && !state.range.collapsed && display.settled && placement && options.menu
+    ? options.menu(placement, actions.hideMenu, pdfRangeTex(state.range) !== null) : null;
   const portalRoot = options.readerRootRef.current;
   const overlay = portalRoot?.isConnected && (!options.binding || options.binding.textLayer.ownerDocument === portalRoot.ownerDocument) ? createPortal(<div data-managed-pdf-selection-overlay
     style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 50 }}>

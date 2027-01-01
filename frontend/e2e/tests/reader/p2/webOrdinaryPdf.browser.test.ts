@@ -3,8 +3,34 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { committed, durable, inks, resource } from './ordinaryStorage.ts';
 import { gesture, ordinaryWeb } from './ordinaryWeb.ts';
+
+test('PDF selection only offers TeX copy for a complete formula', { timeout: 120_000 }, async t => {
+  const { page } = await ordinaryWeb(t, 'chromium');
+  const pdf = await PDFDocument.create(), sheet = pdf.addPage();
+  const italic = await pdf.embedFont(StandardFonts.HelveticaOblique);
+  sheet.drawText('Compute', { x: 60, y: 700, size: 20 });
+  sheet.drawText('x', { x: 160, y: 700, size: 20, font: italic });
+  sheet.drawText('2', { x: 170, y: 707, size: 12 });
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles({
+    name: 'formula.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
+  });
+  const layer = page.locator('[data-rendered="true"] .textLayer').first();
+  await layer.getByText('Compute', { exact: true }).waitFor();
+  const copy = page.getByRole('button', { name: '選択した文章をコピー', exact: true });
+  const tex = page.getByRole('button', { name: '選択した文章をTeXでコピー', exact: true });
+  await layer.press('Enter');
+  await page.keyboard.press('Shift+ArrowRight');
+  await copy.waitFor();
+  assert.equal(await tex.count(), 0, 'prose only');
+  await page.keyboard.press('Shift+End');
+  await tex.waitFor();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await copy.waitFor();
+  assert.equal(await tex.count(), 0, 'the exponent is outside the selection');
+});
 
 for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports rotated CropBox PDF, draws canonical ink and restores resource after restart (${engine})`, { timeout: 180_000 }, async t => {
   const app = await ordinaryWeb(t, engine), page = app.page;

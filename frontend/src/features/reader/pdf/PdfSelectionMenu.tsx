@@ -3,7 +3,8 @@ import { Copy, Highlighter, NotebookPen, Sigma } from 'lucide-react';
 import type { PdfSelectionMenuPlacement } from './useCanonicalPdfTextSelection';
 
 export type PdfSelectionMenuCommands = {
-  copy(format: 'plain' | 'tex'): void;
+  copy(): void;
+  copyTex: (() => void) | null;
   highlight: (() => void) | null;
   quote: (() => void) | null;
 };
@@ -38,8 +39,8 @@ export function PdfSelectionMenu({ placement, commands, hide }: {
   return <div role="toolbar" aria-label="選択した文章の操作" data-pdf-selection-menu=""
     className={`fixed flex w-max rounded-lg bg-popover p-1 text-popover-foreground shadow-float ${pointed ? 'min-w-44 flex-col' : 'items-center gap-0.5 divide-x divide-border'}`}
     style={{ ...style, pointerEvents: 'auto', zIndex: 60 }}>
-    {item('選択した文章をコピー', 'コピー', Copy, () => commands.copy('plain'), 'copy')}
-    {item('選択した文章をTeXでコピー', 'TeXでコピー', Sigma, () => commands.copy('tex'), 'copy-tex')}
+    {item('選択した文章をコピー', 'コピー', Copy, commands.copy, 'copy')}
+    {item('選択した文章をTeXでコピー', 'TeXでコピー', Sigma, commands.copyTex, 'copy-tex')}
     {item('選択した文章をハイライト', 'ハイライト', Highlighter, commands.highlight, 'highlight')}
     {item('選択した文章をノートへ追加', 'ノートへ追加', NotebookPen, commands.quote, 'quote')}
   </div>;

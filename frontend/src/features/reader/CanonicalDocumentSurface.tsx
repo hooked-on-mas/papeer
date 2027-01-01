@@ -35,8 +35,9 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
     available: () => current.current.pdfSelection.paneRef === current.current.paneRef && current.current.pdfSelection.available(),
     hasContact: () => hasPdfPointerContact(current.current.rootRef.current),
     isToolbarTarget: element => !!current.current.rootRef.current?.contains(element) && !!element.closest('[data-pdf-selection-command]'),
-    menu: (placement, hide) => <PdfSelectionMenu placement={placement} hide={hide} commands={{
-      copy: view.pdfTextCommands.copy,
+    menu: (placement, hide, canCopyTex) => <PdfSelectionMenu placement={placement} hide={hide} commands={{
+      copy: () => view.pdfTextCommands.copy('plain'),
+      copyTex: canCopyTex ? () => view.pdfTextCommands.copy('tex') : null,
       highlight: view.editable && view.annotation.available ? view.pdfTextCommands.highlight : null,
       quote: view.noteAppend?.canBegin ? view.noteAppend.quoteSelection : null,
     }} /> });
