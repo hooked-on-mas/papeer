@@ -100,7 +100,7 @@ export type DocumentLibraryView = {
   undo(): void; redo(): void; retry(): void; syncDisabled: boolean; sync(): void;
   checkout(version: string): void;
   allowTouch(): boolean;
-  capture(bounds: CaptureBounds): void;
+  capture(bounds: CaptureBounds, quote?: import('./pdf/pdfBoxSelection').PdfBoxSelection): void;
   output: DocumentOutputController;
   translationImport?: TranslationPdfImportController;
   noteAppend: null | {

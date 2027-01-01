@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from io import BytesIO
 from typing import Callable
+import unicodedata
 
 import pymupdf as fitz
 
@@ -16,7 +17,7 @@ from papeer.layout.bitmap_math import bitmap_glyphs, bitmap_label, insert_bitmap
 from papeer.infra.fileio import atomic_output
 from papeer.layout.reference_layout import mark_references
 from papeer.pdf.pdf_lock import PDF_LOCK
-from papeer.pdf.inline_tex import GREEK_CAPITALS, display_slots, formula_order, recover_formula, write_page_math
+from papeer.pdf.inline_tex import RECOVERED_CHARACTERS, display_slots, formula_order, recover_formula, write_page_math
 from papeer.pdf.pdf_math_crops import attach_inline_scripts, formula_crop, page_glyph_bounds, tighten_type3_geometry
 from papeer.layout.math_prose import collect_math_labels
 from papeer.pdf.pdf_math_labels import draw_math_labels
@@ -682,15 +683,47 @@ def _search_text(layer: fitz.Shape, font: fitz.Font, rect: fitz.Rect, text: str)
     return origin
 
 
-def _restore_source_region(page: fitz.Page, source: fitz.Page, rect: fitz.Rect) -> None:
-    """Restore opaque source pixels, including clipped images and white gaps.
+def _clear_text_outside(page: fitz.Page, keep: fitz.Rect) -> None:
+    bounds = page.rect
+    for area in ((0, 0, bounds.width, keep.y0), (0, keep.y1, bounds.width, bounds.height),
+                 (0, keep.y0, keep.x0, keep.y1), (keep.x1, keep.y0, bounds.width, keep.y1)):
+        margin = fitz.Rect(area) & bounds
+        if not margin.is_empty:
+            page.add_redact_annot(margin, fill=None, cross_out=False)
+    page.apply_redactions(images=0, graphics=0, text=0)
 
-    A sampled border color is not the background of an entire protected region.
-    PDF forms also retain transparent gaps, so placing them over a guessed fill
-    can introduce colored rectangles that never existed in the original.
+
+def _restore_source_region(page: fitz.Page, source: fitz.Page, rect: fitz.Rect,
+                           glyphs=(), *, opaque: bool = True) -> None:
+    """Restore just this part of the original, including its searchable text.
+
+    show_pdf_page(clip=...) alone embeds a complete page behind each mask.
+    PDF.js extracts all those hidden paragraphs for every restored equation.
     """
-    # Keep the original text searchable beneath the opaque appearance.
-    page.show_pdf_page(rect, source.parent, source.number, clip=rect)
+    # Tall integrals and delimiters can have their font box several points
+    # outside their visible ink. Retain the box, then paint only the exact clip.
+    keep = fitz.Rect(rect)
+    visible = [(box, code) for ink, box, code in glyphs
+               if ink.x0 <= rect.x1 and ink.x1 >= rect.x0 and ink.y0 < rect.y1 and ink.y1 > rect.y0]
+    # MuPDF's clip_to_rect drops zero-advance combining marks even when
+    # inside the clip. Redact only the margins in that case (e.g. ≠).
+    has_mark = any(not box.width and 0 <= code <= 0x10ffff and unicodedata.category(chr(code)) == 'Mn'
+                   for box, code in visible)
+    for box, _ in visible:
+        if has_mark or not rect.intersects(box):
+            keep |= box
+    with fitz.open() as cropped:
+        cropped.insert_pdf(source.parent, from_page=source.number, to_page=source.number,
+                           links=False, annots=False, widgets=False)
+        keep += (-.25, -.25, .25, .25)
+        if has_mark:
+            _clear_text_outside(cropped[0], keep)
+        else:
+            cropped[0].clip_to_rect(keep)
+        page.show_pdf_page(rect, cropped, 0, clip=rect)
+    if not opaque:
+        return
+    # Opaque source pixels restore the original white gaps in figures, too.
     pixels = source.get_pixmap(matrix=fitz.Matrix(4, 4), clip=rect, alpha=False, annots=False)
     # Pixmap clips round outwards to device pixels. Preserve that exact mapping.
     target = fitz.Rect(pixels.x / 4, pixels.y / 4,
@@ -954,8 +987,8 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
     # The serif also carries the invisible text over the formula images.
     math_text = "".join(searchable_text(formula.get("text", "")) for block in document["blocks"]
                         if block["id"] in translations for formula in block.get("formulas", []))
-    # Greek capitals decoded from source font encodings are absent from the cached text.
-    subsets = font_subsets("".join(translations.values()) + math_text + GREEK_CAPITALS + "≠") if translations else ()
+    # Decoded Greek letters and negated relations may be absent from the cached text.
+    subsets = font_subsets("".join(translations.values()) + math_text + searchable_text(RECOVERED_CHARACTERS)) if translations else ()
     with PDF_LOCK, fitz.open(source) as pdf, fitz.open(source) as original:
         fonts = fitz.Archive()
         for face in subsets:
@@ -1236,9 +1269,9 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 def glyph_key(span, char):
                     return span["font"], char[0], char[1], tuple(round(v, 3) for v in char[2])
                 surviving = {glyph_key(span, char) for span in page.get_texttrace() for char in span["chars"]}
-                original_glyphs = [(glyph_key(span, char), fitz.Rect(char[3]))
+                original_glyphs = [(glyph_key(span, char), fitz.Rect(char[3]), char[2])
                                    for span in original[number].get_texttrace() for char in span["chars"]]
-                missing = [box for key, box in original_glyphs if key not in surviving]
+                missing = [box for key, box, _ in original_glyphs if key not in surviving]
                 nonlocal_loss = any(not any(box.intersects(rect) for rect in painted_rects) for box in missing)
                 if nonlocal_loss:
                     # A corrupt rewrite can also move surviving source text to
@@ -1253,13 +1286,15 @@ def build_translated_pdf(source: Path, document: dict, translations: dict[str, s
                 else:
                     restore_rects.extend(rect for rect in display_rects if rect not in restore_rects
                                          and any(rect.intersects(glyph) for glyph in missing))
+                # Use the raw origin for the outline lookup, before glyph_key's rounding.
+                restore_glyphs = [(glyph_bounds.get((round(x, 2), round(y, 2))) or box, box, code)
+                                  for (_, code, _, _), box, (x, y) in original_glyphs] if restore_rects else []
                 for rect in restore_rects:
-                    if any(b.get('kind') == 'figure' and fitz.Rect(b['bbox']).contains(rect)
-                           for b in page_blocks):
-                        _restore_source_region(page, original[number], rect)
-                    else:
+                    opaque = any(b.get('kind') == 'figure' and fitz.Rect(b['bbox']).contains(rect)
+                                 for b in page_blocks)
+                    if not opaque:
                         page.draw_rect(rect, color=None, fill=background.color(rect), overlay=True)
-                        page.show_pdf_page(rect, original, number, clip=rect)
+                    _restore_source_region(page, original[number], rect, restore_glyphs, opaque=opaque)
             # A page of displays alone can also have translatable prose.
             if math_font:
                 skipped_math_labels.extend(draw_math_labels(

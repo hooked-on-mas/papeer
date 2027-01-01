@@ -32,6 +32,45 @@ test('PDF selection only offers TeX copy for a complete formula', { timeout: 120
   assert.equal(await tex.count(), 0, 'the exponent is outside the selection');
 });
 
+test('clipping a PDF offers text and TeX for the rectangle only', { timeout: 120_000 }, async t => {
+  const { page } = await ordinaryWeb(t, 'chromium');
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read']);
+  const pdf = await PDFDocument.create(), sheet = pdf.addPage();
+  sheet.drawText('Compute', { x: 60, y: 700, size: 20 });
+  sheet.drawText('x', { x: 160, y: 700, size: 20, font: await pdf.embedFont(StandardFonts.HelveticaOblique) });
+  sheet.drawText('2', { x: 170, y: 707, size: 12 });
+  sheet.drawText('Other column', { x: 340, y: 660, size: 20 });
+  sheet.drawText('Second line', { x: 60, y: 620, size: 20 });
+  await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles({
+    name: 'clip.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
+  });
+  await page.locator('[data-rendered="true"] .textLayer [data-pdf-tex]').first().waitFor();
+  const clip = page.getByRole('button', { name: '範囲を切り抜く', exact: true });
+  const dialog = page.getByRole('dialog', { name: '切り抜き' });
+  const selectBox = async (left: number, bottom: number, right: number) => {
+    await clip.click();
+    await gesture(page, [[left / sheet.getWidth(), 1 - 735 / sheet.getHeight()],
+      [right / sheet.getWidth(), 1 - bottom / sheet.getHeight()]], 'PDF書き込みレイヤー');
+    await dialog.getByRole('button', { name: /^文字/ }).click();
+  };
+  await selectBox(44, 610, 202);
+  assert.ok(await dialog.locator('canvas').evaluate(canvas => {
+    if (!(canvas instanceof HTMLCanvasElement)) return false;
+    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+    return data.some((byte, i) => i % 4 === 3 && byte > 0 && data[i - 1] < 160);
+  }), 'the preview contains ink from the PDF');
+  await dialog.getByRole('button', { name: 'TeXでコピー' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /Compute\s*\$x\^\{2\}\$\s*Second line/);
+  assert.doesNotMatch(copied, /Other column/);
+  await selectBox(156, 689, 170);
+  assert.equal(await dialog.getByRole('button', { name: 'TeXでコピー' }).count(), 0);
+  await dialog.getByRole('button', { name: 'コピー', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'x');
+});
+
 for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports rotated CropBox PDF, draws canonical ink and restores resource after restart (${engine})`, { timeout: 180_000 }, async t => {
   const app = await ordinaryWeb(t, engine), page = app.page;
   const fixture = path.resolve(import.meta.dirname, '../../../../../tests/fixtures/shared-coordinate-pages.pdf');
@@ -67,12 +106,13 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports 
   assert.equal(await page.locator('.react-pdf__Page').count(), 1);
   await page.locator('[data-page-picture]').waitFor({ state: 'detached' });
   // Clipping a PDF never opens the writing tools, even while choosing the destination.
-  const clip = page.getByRole('button', { name: '範囲を画像にする', exact: true });
+  const clip = page.getByRole('button', { name: '範囲を切り抜く', exact: true });
   const writing = page.getByRole('button', { name: '書き込みツール', exact: true });
   await clip.click();
   assert.equal(await writing.getAttribute('aria-pressed'), 'false');
-  await page.getByLabel('切り抜き先', { exact: true }).selectOption('note');
   await gesture(page, [[.25, .25], [.45, .4]], 'PDF書き込みレイヤー');
+  await page.getByLabel('切り抜き先', { exact: true }).selectOption('note');
+  await page.getByRole('button', { name: '画像をノートへ追加' }).click();
   await page.getByText('選択範囲の画像と出典を追加します。', { exact: true }).waitFor();
   await page.getByRole('button', { name: '追加を取り消す', exact: true }).click();
   assert.equal(await clip.getAttribute('aria-pressed'), 'false');

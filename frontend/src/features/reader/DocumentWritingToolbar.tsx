@@ -20,7 +20,7 @@ import { SHAPE_KINDS, type InkTool } from '../ink/inkGeometry';
 import { CanonicalNotebookControls } from '../notebooks/CanonicalNotebookControls';
 import { NoteAppendDialog } from '../notes/append/NoteAppendDialog';
 import { CanonicalPdfSearch } from './pdf/CanonicalPdfSearch';
-import { CaptureDestinationSelect, DocumentOutputControls } from './output/DocumentOutputControls';
+import { DocumentOutputControls } from './output/DocumentOutputControls';
 import { TranslationPdfImportControls } from './translation/TranslationPdfImportControls';
 import { DocumentConflictPanel } from './edit/DocumentConflictPanel';
 
@@ -286,7 +286,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
 
         {view.noteAppend && (
           <button type="button" disabled={!view.noteAppend.canBegin || view.output.busy} aria-pressed={capturing}
-            aria-label="範囲を画像にする" title={capturing ? '切り抜きをやめる' : '範囲を画像にする'}
+            aria-label="範囲を切り抜く" title={capturing ? '切り抜きをやめる' : '範囲を切り抜く（画像・文字・TeX）'}
             className={cn(TOOL, capturing && TOOL_ON)}
             onClick={view.noteAppend.startCapture}>
             <Scan /><span className="hidden @min-[64rem]/ink:inline">切り抜き</span>
@@ -354,19 +354,7 @@ export function DocumentWritingToolbar({ view, aiControls }: { view: DocumentLib
 
       {capturing && view.noteAppend && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/60 px-3 py-1 text-xs">
-          <span className="text-muted-foreground">範囲をドラッグして選びます</span>
-          <div className="shrink-0"><CaptureDestinationSelect output={view.output} /></div>
-          {view.output.destination === 'note' ? (
-            <label className="inline-flex min-h-8 items-center gap-1.5 touch:min-h-10" title="付箋・本文ハイライトは含まれません。">
-              <input type="checkbox" className="size-4" checked={view.noteAppend.includeInk}
-                disabled={!view.noteAppend.canBegin} onChange={event => view.noteAppend?.changeIncludeInk(event.target.checked)} />手書き・図形を含める
-            </label>
-          ) : (
-            <label className="inline-flex min-h-8 items-center gap-1.5 touch:min-h-10">
-              <input type="checkbox" className="size-4" checked={view.output.includeAnnotations}
-                disabled={!view.noteAppend.canBegin} onChange={event => view.output.setIncludeAnnotations(event.target.checked)} />注釈を含める
-            </label>
-          )}
+          <span className="text-muted-foreground">範囲を囲んでから、画像か文字を選べます。数式はTeXにも対応します。</span>
           <Button type="button" variant="ghost" size="xs" disabled={!view.noteAppend.canBegin}
             className="ml-auto" onClick={view.noteAppend.startCapture}>切り抜きをやめる</Button>
         </div>

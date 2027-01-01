@@ -42,7 +42,7 @@ function scriptPair(first: Atom, second: Atom): string | null {
   const [base, sub] = first.x < second.x ? [first, second] : [second, first];
   if (!scriptPosition(base, sub)) return null;
   const main = product(base) ? Array.from(base.text, text => symbol({ ...base, text })).join('') : symbol(base);
-  const script = symbol(sub);
+  const script = sub.text === '∗' ? '\\ast' : symbol(sub);
   if (!main || !script || /^[0-9]$/.test(main)) return null;
   return main + (sub.y < base.y ? '_{' : '^{') + script + '}';
 }
@@ -86,10 +86,14 @@ const operators = new Map([['+', '+'], ['−', '-'], ['-', '-'], ['=', '='], ['<
 // Parse a single operand. A script can be split across PDF.js items even
 // when its base is merged with the preceding factor (e.g. Ax_{k+1}).
 function operand(atoms: Atom[], start: number, merged: Map<string, string> | null) {
-  const a = atoms[start], b = atoms[start + 1];
+  const a = atoms[start];
   if (!a) return null;
   const joined = merged?.get(pairKey(a, a.text));
   if (joined) return { tex: joined, end: start + 1 };
+  // PDF.js inserts a zero-height spacer even inside some script pairs.
+  const next = atoms[start + 1];
+  const scriptIndex = next?.text === ' ' && !next.size ? start + 2 : start + 1;
+  const b = atoms[scriptIndex];
   let tex = b && scriptPair(a, b);
   if (!tex) {
     if (b && scriptPosition(a, b)) return null;
@@ -97,17 +101,18 @@ function operand(atoms: Atom[], start: number, merged: Map<string, string> | nul
     return single && (single.startsWith('\\') || mathFace.test(a.font) || variableFace.test(a.font))
       ? { tex: single, end: start + 1 } : null;
   }
-  let end = start + 2;
+  let end = scriptIndex + 1;
   const script = a.x < b.x ? b : a;
   const sign = atoms[end], offset = atoms[end + 1];
   // Overlapping sub- and superscripts must not become two separate factors.
   if (sign && scriptPosition(a.x < b.x ? a : b, sign)
     && Math.abs(sign.y - script.y) > .1 * script.size) return null;
-  if (sign && /^[+−-]$/.test(sign.text) && Math.abs(sign.y - script.y) < .05 * script.size) {
-    if (!offset || !/^[a-zA-Z0-9]+$/.test(offset.text) || Math.abs(offset.y - script.y) > .05 * script.size
+  if (sign && /^[+−×-]$/.test(sign.text) && Math.abs(sign.y - script.y) < .05 * script.size) {
+    const value = offset && (symbol(offset) ?? (/^\d+$/.test(offset.text) ? offset.text : null));
+    if (!value || Math.abs(offset.y - script.y) > .05 * script.size
       || Math.abs(offset.size / script.size - 1) > .12 || Math.abs(sign.x - script.x - script.width) > .3 * script.size
       || Math.abs(offset.x - sign.x - sign.width) > .3 * script.size) return null;
-    tex = tex.slice(0, -1) + operators.get(sign.text) + offset.text + '}';
+    tex = tex.slice(0, -1) + (sign.text === '×' ? '\\times ' : operators.get(sign.text)) + value + '}';
     end += 2;
   }
   return { tex, end };

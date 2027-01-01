@@ -38,10 +38,7 @@ export function DocumentOutputControls({ output, blocked, startCapture, captureA
 
     <div className="space-y-3 rounded-lg bg-muted/60 p-4">
       <div className="font-semibold">範囲を切り抜く</div>
-      <div className="grid grid-cols-[6rem_1fr] items-center gap-2 text-xs">
-        <span className="text-muted-foreground">切り抜き先</span>
-        <CaptureDestinationSelect output={output} />
-      </div>
+      <p className="text-xs text-muted-foreground">PDFの範囲を囲み、画像や文字、数式を取り出します。</p>
       <Button type="button" variant="outline" size="sm" disabled={blocked || output.busy || !captureAvailable} onClick={startCapture}>
         <Scan className="size-3.5" />範囲を切り抜く
       </Button>

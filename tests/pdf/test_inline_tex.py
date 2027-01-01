@@ -2,7 +2,7 @@ import json
 
 import pymupdf as fitz
 
-from papeer.pdf.inline_tex import Glyph, _negated_equal, copy_page_math, inline_tex, recover_formula
+from papeer.pdf.inline_tex import Glyph, _negated_relations, copy_page_math, inline_tex, recover_formula
 from papeer.pdf.pdf_engine import build_translated_pdf, extract_pdf
 from papeer.pdf.pdf_typography import searchable_text
 from test_math_layout import make_math_pdf
@@ -47,9 +47,12 @@ def test_greek_encoding_and_shallow_scripts_are_read_from_the_original_faces():
 
 
 def test_unsupported_or_partial_equations_stay_plain():
-    for text in ("x=", "(x", "√x", "max", "x$y"):
+    for text in ("x=", "(x", "√x", "max", "x$y", "ε→", "f∥", "∥f−", "x×"):
         assert inline_tex([glyph(c, i * 5) for i, c in enumerate(text)], 30, []) is None
     assert inline_tex([glyph("x", 0), glyph("y", 6, 25)], 30, []) is None
+    for text in ("K.-K.K", "R.D", "KL"):
+        assert inline_tex([glyph(c, i * 5, face="TimesNewRomanPS-Italic") for i, c in enumerate(text)], 30, []) is None
+    assert inline_tex([glyph("ε", 0), glyph("→", 6), glyph("0", 12)], 30, []) == r"\varepsilon \to 0"
 
 
 def test_source_page_follows_the_formula_across_a_paragraph_break():
@@ -62,14 +65,32 @@ def test_source_page_follows_the_formula_across_a_paragraph_break():
         assert recover_formula(doc, 1, dict(formula, extra_ink=[[0, 0, 1, 1]]), indexes) == ("z", None)
 
 
+def test_mmgreek_search_text_matches_tex_without_changing_ordinary_latin():
+    with fitz.open() as doc:
+        page = doc.new_page()
+        xref = page.insert_font(fontname="tiit")
+        doc.xref_set_key(xref, "BaseFont", "/ABCDEE+MMGreekItalic")
+        page.insert_text((40, 80), "p", fontname="tiit")
+        page.insert_text((55, 80), "n", fontname="tiit")
+        page.insert_text((65, 80), "p", fontname="tiro")
+        formula = {"text": "p n p", "glyph_origins": [[40, 80], [55, 80], [65, 80]], "baseline": 80}
+        assert recover_formula(doc, 1, formula, {}) == ("ξ μ p", r"\xi \mu \mathrm{p}")
+
+
 def test_search_spelling_and_mathtime_negation_match_the_visible_formula():
     assert searchable_text("µ  …  μ") == "μ ⋯ μ"
     row = [glyph("t", 0), glyph("\u0338", 3, face="MTSY"), glyph("=", 4, face="MTSY"), glyph("s", 12)]
-    text, recovered = _negated_equal("t\u0338 = s", row)
+    text, recovered = _negated_relations("t\u0338 = s", row)
     assert searchable_text(text) == "t ≠ s"
     assert inline_tex(recovered, 30, []) == r"t\ne s"
     row[2] = glyph("=", 9, face="MTSY")
-    assert _negated_equal("t\u0338 = s", row)[1] == row
+    assert _negated_relations("t\u0338 = s", row)[1] == row
+    row = [glyph("y", 0), glyph("/", 9, face="MTMI"), glyph("∈", 8, face="MTSY"), glyph("F", 16)]
+    text, recovered = _negated_relations("y /∈F", row)
+    assert searchable_text(text) == "y ∉F"
+    assert inline_tex(recovered, 30, []) == r"y\notin F"
+    row[1] = glyph("/", 3, face="MTMI")
+    assert _negated_relations("y /∈F", row)[1] == row
 
 
 def test_mathtime_capitals_from_subset_encoding_survive_translation(tmp_path):

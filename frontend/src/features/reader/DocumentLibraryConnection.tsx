@@ -39,7 +39,6 @@ import { captureCanonicalPdf } from './pdf/canonicalPdfCapture';
 import { useDocumentOutput } from './output/useDocumentOutput';
 import { useTranslationPdfImport } from './translation/useTranslationPdfImport';
 import { readerTranslationPages } from './readerSurfaceModel';
-import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
 import { useLibraryItemDeleted, useLibraryItemRename, useLibraryItemTitle } from '../library/useLibraryItemTitle';
 import { useLibraryItemRead } from '../library/useLibraryItemRead';
 import type { AnnotationLocationRequest } from './navigation/annotationLocation';
@@ -693,8 +692,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     if (!sourcePage() || !append.canLeave()) { setCommandError('入力と保存を確認してから範囲を選択してください。'); return; }
     setCommandError(''); ink.editor.setTool(ink.editor.tool === 'capture' ? 'select' : 'capture');
   };
-  const capture = (bounds: CaptureBounds) => {
-    // InkOverlay releases its transient selection owner at the end of this pointer event.
+  const capture: DocumentLibraryView['capture'] = (bounds, quote) => {
     const source = page ? structuredClone(page) : null, box = { ...bounds }, withInk = includeInk;
     const sourceSurface = reader.getSnapshot().activeSurface;
     const sourceTarget = source && quoteTarget(source);
@@ -703,9 +701,10 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
       if (!source || !sourceTarget || !current || reader.getSnapshot().activeSurface !== sourceSurface
         || canonicalJson(pageExpectation(current)) !== canonicalJson(pageExpectation(source)) || !append.canLeave()) return;
       ink.editor.setTool('select');
-      if (output.destination !== 'note') { void output.capture(source, box); return; }
       const target = { ...sourceTarget, anchor: { xPt: box.x * source.widthPt, yPt: box.y * source.heightPt } };
       setCommandError('');
+      if (quote) { beginAppend({ kind: 'quote', ...quote, target, label: quoteLabel(source) }); return; }
+      if (output.destination !== 'note') { void output.capture(source, box); return; }
       beginAppend({ kind: 'image', target, label: quoteLabel(source), mediaType: 'image/png',
         alt: `p.${displayedIndex + 1}の選択範囲`,
         bytes: async () => {
@@ -766,7 +765,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         });
       },
       allowTouch: () => active && settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive,
-      capture: bounds => { if (active && !deleted) capture(bounds); } };
+      capture: (bounds, quote) => { if (active && !deleted) capture(bounds, quote); } };
   };
   const referenceCommandAllowed = () => initializedRef.current && lifetime.current.active && !deletedRef.current
     && binding.sessions.getSnapshot().active && session.canMoveView() && append.canLeave()
@@ -945,7 +944,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     retry, syncDisabled: replication.suspended, sync: () => {
       if (!binding.replication.getSnapshot().suspended) { reader.flush(); void synchronize().then(() => binding.shelf?.flush()); }
     }, checkout: version => { session.checkout(version); },
-    allowTouch: () => settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive, capture: bounds => { if (!deleted) capture(bounds); }, output,
+    allowTouch: () => settings.getSnapshot().mode === 'ink' && !session.getSnapshot().inputActive, capture: (bounds, quote) => { if (!deleted) capture(bounds, quote); }, output,
     noteAppend: page?.background.kind !== 'pdf' && !appendState.request ? null : {
       state: appendState, canCancel: append.canCancel(), canBegin: !deleted && page?.background.kind === 'pdf' && initialized && !appendState.busy && session.canMoveView() && append.canLeave(), includeInk,
       changeIncludeInk: setIncludeInk, quoteSelection, startCapture, setQuoteTex: append.setQuoteTex,

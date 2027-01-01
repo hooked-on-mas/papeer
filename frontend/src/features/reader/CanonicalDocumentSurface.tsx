@@ -9,6 +9,8 @@ import { CanonicalAnnotationLayer } from './annotations/CanonicalAnnotationLayer
 import { useCanonicalAnnotationReadiness } from './annotations/useCanonicalAnnotationReadiness';
 import { useCanonicalPdfTextSelection } from './pdf/useCanonicalPdfTextSelection';
 import { PdfSelectionMenu } from './pdf/PdfSelectionMenu';
+import { PdfClipDialog } from './pdf/PdfClipDialog.tsx';
+import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
 import { hasPdfPointerContact } from './input/usePdfPointerInput';
 import { PdfSearchHitMarks, StackedPageAnnotations } from './stack/StackedPageAnnotations';
 import { canonicalJson } from '../../runtime/edits/editModel';
@@ -68,11 +70,13 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
       onMetrics={view.reportViewport} onPdfTextSurface={receiveTextBinding} onDocumentObserved={onDocumentObserved}
       neighbours={view.neighbours} stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
         hit={view.pdfSearchHit?.pageId === other.id ? view.pdfSearchHit : null} />}
-      renderOverlay={({ ratio, rasterReady, writable }) => <CanonicalPdfAnnotations view={view} ratio={ratio} drawn={rasterReady} ready={writable} />} />
+      renderOverlay={({ ratio, rasterReady, writable }) => <CanonicalPdfAnnotations view={view} ratio={ratio} drawn={rasterReady} ready={writable} binding={binding} />} />
   </div>;
 }
 
-function CanonicalPdfAnnotations({ view, ratio, drawn, ready }: { view: DocumentLibraryView; ratio: number; drawn: boolean; ready: boolean }) {
+function CanonicalPdfAnnotations({ view, ratio, drawn, ready, binding }: {
+  view: DocumentLibraryView; ratio: number; drawn: boolean; ready: boolean; binding: CanonicalPdfTextBinding | null;
+}) {
   const page = view.page;
   useCanonicalAnnotationReadiness({ page, ready: drawn, available: view.annotation.available,
     generation: view.annotationRenderGeneration, report: view.reportAnnotationReady });
@@ -80,7 +84,18 @@ function CanonicalPdfAnnotations({ view, ratio, drawn, ready }: { view: Document
   return <>
     <PdfSearchHitMarks page={page} hit={view.pdfSearchHit} />
     {view.editor.visible && <CanonicalPageAnnotations page={page} includeInk={!ready || !view.editable} omitAnnotationId={view.annotation.draft?.annotation.id} />}
-    {ready && view.editable && <InkOverlay key={page.id} editor={view.editor} aspectRatio={ratio} onCapture={view.capture} gestureReadRef={view.inkGestureRef} />}
+    {ready && view.editable && <PdfPageTools key={JSON.stringify([page.id, page.backgroundRevision])} view={view} ratio={ratio} binding={binding} />}
     {view.editor.visible && <CanonicalAnnotationLayer page={page} annotation={view.annotation} ready={ready} reading={view.editor.tool === 'select'} />}
+  </>;
+}
+
+function PdfPageTools({ view, ratio, binding }: {
+  view: DocumentLibraryView; ratio: number; binding: CanonicalPdfTextBinding | null;
+}) {
+  const [bounds, setBounds] = useState<CaptureBounds | null>(null);
+  return <>
+    <InkOverlay editor={view.editor} aspectRatio={ratio} onCapture={setBounds} gestureReadRef={view.inkGestureRef} />
+    {bounds && view.editor.tool === 'capture' && view.noteAppend &&
+      <PdfClipDialog bounds={bounds} binding={binding} view={view} append={view.noteAppend} dismiss={() => setBounds(null)} />}
   </>;
 }

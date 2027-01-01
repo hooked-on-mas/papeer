@@ -43,8 +43,9 @@ _MM_GREEK = dict(zip("abdfhilmnprtvwz{}", "αβδεηθκλμξπρσςϕφψ", 
 
 # Some MathTime subsets have no Unicode mapping for capitals. MuPDF then
 # returns a control code. Its meaning depends on this particular font subset.
-GREEK_CAPITALS = "ΓΔΘΛΞΠΣΥΦΨΩ"
-_CAPITAL_NAMES = {_COMMANDS[c] + "1": c for c in GREEK_CAPITALS}
+_GREEK_CAPITALS = "ΓΔΘΛΞΠΣΥΦΨΩ"
+_CAPITAL_NAMES = {_COMMANDS[c] + "1": c for c in _GREEK_CAPITALS}
+RECOVERED_CHARACTERS = _GREEK_CAPITALS + "".join(_MM_GREEK.values()) + "≠∉"
 
 
 def _capital_codes(page: fitz.Page) -> dict[str, str]:
@@ -196,9 +197,14 @@ def inline_tex(glyphs: list[Glyph], baseline: float, rules: list[fitz.Rect]) -> 
     if not glyphs or len(glyphs) > 160:
         return None
     text = "".join(g.text for g in glyphs)
-    if any(text.count(a) != text.count(b) for a, b in ("()", "[]", "{}")):
+    if any(text.count(a) != text.count(b) for a, b in ("()", "[]", "{}", "⟨⟩")) or sum(text.count(c) for c in "∥‖|") % 2:
         return None
-    if re.search(r"^(?:[=<>≤≥∈⊆])|[=<>≤≥∈⊆+−]$|(?:max|min|lim)", text):
+    if re.search(r"^[=<>≤≥∈∉⊆→←⇒⇐]|[=<>≤≥∈∉⊆→←⇒⇐+−×⋅/]$|(?:max|min|lim)", text):
+        return None
+    # Initials and uppercase abbreviations in a prose face are not sufficient
+    # evidence of a formula. Do not discard products from math fonts.
+    if re.fullmatch(r"[A-Z](?:[. -]*[A-Z])+", text) and all(
+            abs(g.y - baseline) < .5 and not g.face.startswith(("CM", "MT", "MM", "STIX")) for g in glyphs):
         return None
     sizes = [g.size for g in glyphs if abs(g.y - baseline) < .5]
     if not sizes:
@@ -225,20 +231,24 @@ def inline_tex(glyphs: list[Glyph], baseline: float, rules: list[fitz.Rect]) -> 
         return None
 
 
-def _negated_equal(text: str, glyphs: list[Glyph]) -> tuple[str, list[Glyph]]:
-    # MathTime draws a negation slash over the following equals sign. Dropping
-    # the unsupported combining mark from search text would reverse the claim.
-    if "\u0338" not in text:
-        return text, glyphs
-    pairs = [(i, a, b) for i, (a, b) in enumerate(zip(glyphs, glyphs[1:])) if a.text == "\u0338" and b.text == "="]
-    if not pairs or len(pairs) != len(re.findall(r"\u0338\s*=", text)) or not all(
-            a.face == b.face == "MTSY" and abs(a.y - b.y) < .1 and abs(a.x - b.x) < .3 * b.size
-            for _, a, b in pairs):
-        return text, glyphs
-    merged = glyphs.copy()
-    for i, _, equals in reversed(pairs):
-        merged[i:i + 2] = [replace(equals, text="≠")]
-    return re.sub(r"\u0338\s*=", " ≠", text), merged
+def _negated_relations(text: str, glyphs: list[Glyph]) -> tuple[str, list[Glyph]]:
+    # MathTime paints the slash first, sometimes to the right of the
+    # relation's origin. Resolve overlays before sorting glyphs by x.
+    for mark, face, relation, symbol in (("\u0338", "MTSY", "=", "≠"), ("/", "MTMI", "∈", "∉")):
+        pattern = mark + r"\s*" + relation
+        if not re.search(pattern, text):
+            continue
+        pairs = [(i, a, b) for i, (a, b) in enumerate(zip(glyphs, glyphs[1:]))
+                 if a.text == mark and b.text == relation]
+        if len(pairs) != len(re.findall(pattern, text)) or not all(
+                a.face == face and b.face == "MTSY" and abs(a.y - b.y) < .1 and abs(a.x - b.x) < .3 * b.size
+                for _, a, b in pairs):
+            continue
+        glyphs = glyphs.copy()
+        for i, _, base in reversed(pairs):
+            glyphs[i:i + 2] = [replace(base, text=symbol)]
+        text = re.sub(pattern, " " + symbol, text)
+    return text, glyphs
 
 
 class PageFormulas:
@@ -269,16 +279,18 @@ class PageFormulas:
             if glyph is None:
                 return text, None
             glyphs.append(glyph)
-        if self.capitals and any(g.text in self.capitals and g.face == "MTMI" for g in glyphs):
+        if any((g.face == "MTMI" and g.text in self.capitals) or g.face == "MMGreekItalic" for g in glyphs):
             # Preserve the cached formula's spaces. Matching by position prevents
             # the same code in a different font from being converted as well.
             if "".join(c for c in text if not _spacing(c)) != "".join(g.text for g in glyphs):
                 return text, None
-            glyphs = [replace(g, text=self.capitals.get(g.text, g.text)) if g.face == "MTMI" else g
-                      for g in glyphs]
+            glyphs = [replace(g, text=self.capitals.get(g.text, g.text)) if g.face == "MTMI" else
+                      replace(g, text=_MM_GREEK.get(g.text, g.text)) if g.face == "MMGreekItalic" else g for g in glyphs]
             chars = iter(g.text for g in glyphs)
             text = "".join(c if _spacing(c) else next(chars) for c in text)
-        text, glyphs = _negated_equal(text, glyphs)
+        text, glyphs = _negated_relations(text, glyphs)
+        if re.search(r"/\s*∈", text):
+            return text, None
         if formula.get("extra_ink") or formula.get("baseline") is None:
             return text, None
         return text, inline_tex(glyphs, formula["baseline"], self.rules)

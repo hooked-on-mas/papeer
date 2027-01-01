@@ -65,6 +65,18 @@ test('keep the whole offset in the index and the subscript on the last factor', 
   assert.equal(pdfRangeTex(range(0, 3)), null);
 });
 
+test('a zero-height space or multiplication inside a superscript cannot end a formula early', async () => {
+  const { bind, range } = example([
+    run('θ', 0, 4, 10), run(' ', 4, .1, 0), run('∗', 5, 3, 7, 76), run(' or ', 8, 12),
+    run('R', 20, 7, 10, 72, 'set'), run('n', 27, 4, 7, 76), run('×', 31, 5, 7, 76), run('m', 36, 5, 7, 76),
+  ]);
+  await bind();
+  assert.equal(pdfRangeTex(range(0, 1)), null);
+  assert.equal(pdfRangeTex(range(0, 3))?.text, '$\\theta^{\\ast}$');
+  assert.equal(pdfRangeTex(range(4, 6)), null);
+  assert.equal(pdfRangeTex(range(4))?.text, '$\\mathbb{R}^{n\\times m}$');
+});
+
 test('a line drawn in font order can omit operands even when a selection looks complete', async () => {
   const { bind, range } = example([
     run('vector ', 0, 28), run('i', 28, 4, 8, 72, 'greek'), run(' is Gaussian: ', 32, 47),

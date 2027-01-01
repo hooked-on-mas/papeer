@@ -8,6 +8,7 @@ from papeer.layout.math_layout import annotate_math_fonts, layout_blocks, _math_
 from papeer.layout.table_layout import table_regions
 from papeer.layout.figure_layout import figure_regions, raster_crosses_prose, diagram_regions
 from papeer.pdf.pdf_engine import _restore_source_region
+from papeer.pdf.pdf_typography import font_subsets
 
 
 def test_restored_region_keeps_source_white_gaps_and_colored_content():
@@ -15,6 +16,7 @@ def test_restored_region_keeps_source_white_gaps_and_colored_content():
         original = source.new_page(width=180, height=140)
         original.draw_rect(fitz.Rect(40, 40, 140, 80), color=None, fill=(.2, .6, .8))
         original.insert_text((50, 65), 'q = 2')
+        original.insert_text((50, 125), 'Hidden prose')
         target = output.new_page(width=180, height=140)
         target.draw_rect(target.rect, color=None, fill=(1, 0, 0))
         region = fitz.Rect(20.25, 20.75, 160.25, 100.75)
@@ -23,8 +25,47 @@ def test_restored_region_keeps_source_white_gaps_and_colored_content():
         expected = original.get_pixmap(matrix=fitz.Matrix(4, 4), clip=region, alpha=False)
         assert actual.samples == expected.samples
         assert 'q = 2' in target.get_text()
+        # Unlike get_text(), the trace exposes the content behind PDF clips,
+        # which PDF.js would make selectable again for each restored region.
+        assert ''.join(chr(c[0]) for s in target.get_texttrace() for c in s['chars']) == 'q = 2'
         outside = target.get_pixmap(clip=fitz.Rect(0, 110, 10, 120), alpha=False)
         assert outside.pixel(0, 0) == (255, 0, 0)
+
+
+def test_equation_clip_preserves_part_of_a_tall_symbol_with_an_outside_origin():
+    with fitz.open() as source, fitz.open() as output:
+        original = source.new_page(width=180, height=140)
+        original.insert_text((30, 90), ')', fontsize=48)
+        # The delimiter's logical box also covers text on the preceding
+        # line. Expanding the crop to the full box would import that line.
+        original.insert_text((30, 62), 'x', fontsize=8)
+        original.insert_text((80, 90), 'Unrelated text')
+        target = output.new_page(width=180, height=140)
+        region = fitz.Rect(30, 65, 47, 78)
+        box = fitz.Rect(original.get_texttrace()[0]['chars'][0][3])
+        _restore_source_region(target, original, region, [(fitz.Rect(31, 55, 45, 95), box, ord(')'))], opaque=False)
+        expected = original.get_pixmap(clip=region)
+        assert min(expected.samples) < 100
+        assert target.get_pixmap(clip=region).samples == expected.samples
+        assert ''.join(chr(c[0]) for s in target.get_texttrace() for c in s['chars']) == ')'
+
+
+def test_equation_clip_keeps_zero_width_combining_marks():
+    # The bundled font has a zero-advance accent, like the separate negation
+    # stroke over an equals sign in Computer Modern.
+    with fitz.open() as source, fitz.open() as output:
+        original = source.new_page(width=180, height=140)
+        original.insert_font(fontname='F', fontbuffer=font_subsets("e\u0301")[0][0])
+        original.insert_text((40, 80), 'e\u0301', fontname='F')
+        original.insert_text((40, 110), 'Outside')
+        glyphs = [(fitz.Rect(box), fitz.Rect(box), code)
+                  for span in original.get_texttrace() for code, _, _, box in span['chars']]
+        assert glyphs[1][1].width == 0
+        target = output.new_page(width=180, height=140)
+        region = fitz.Rect(32, 60, 65, 88)
+        _restore_source_region(target, original, region, glyphs, opaque=False)
+        assert target.get_pixmap(clip=region).samples == original.get_pixmap(clip=region).samples
+        assert ''.join(chr(c[0]) for s in target.get_texttrace() for c in s['chars']) == 'e\u0301'
 
 
 def test_upright_numeric_power_keeps_base_and_raised_exponent_together():
