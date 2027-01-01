@@ -68,7 +68,7 @@ test('a preserved continuation precedes the next section, not the header or the 
 });
 
 test('clipped copies of a source equation are inserted just once', () => {
-  const { layer, content, nodes } = layerFor([run('a = b', 12, 70, 35, 10, true), run('a = b', 12, 70, 35, 10, true),
+  const { layer, content, nodes } = layerFor([run('a = b', 12, 70, 35, 10, true), run('a = b', 12.000001, 69.999995, 35, 10, true),
     run('上の行', 10, 90, 95, 10, true), run('下の行', 10, 50, 95, 10, true)]);
   orderTranslatedFormulas(layer, content, JSON.stringify([[10, 90], [[10, 50], [[10, 66, 50, 78]]]]));
   assert.equal(nodes.map(n => n.textContent).join(''), '上の行a = b下の行');

@@ -94,7 +94,8 @@ def _symbol(g: Glyph) -> str:
     if face.startswith("STIX") and 0xD400 <= ord(char) <= 0xD7FF:
         char = chr(ord(char) + 0x10000)
     name = unicodedata.name(char, "")
-    value = unicodedata.normalize("NFKC", char)
+    # NFKC merges distinct TeX symbols such as ϑ and θ, and ϵ and ε.
+    value = char if char in _COMMANDS else unicodedata.normalize("NFKC", char)
     if " PHI SYMBOL" in name:
         value = "ϕ"
     if face.startswith("CMMI") and char == "ϕ":

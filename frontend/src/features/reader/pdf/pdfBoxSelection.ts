@@ -23,9 +23,9 @@ export function pdfBoxSelection(binding: CanonicalPdfTextBinding, bounds: Captur
   let gap = '', interrupted = false;
   for (const span of layer.querySelectorAll<HTMLElement>('span[role="presentation"], br')) {
     if (span.nodeName === 'BR') { gap = '\n'; continue; }
-    const text = span.textContent ?? '';
+    const text = span.textContent ?? '', glyph = span.dataset.pdfGlyph;
     // Zero-height spaces are meaningful inside some PDF.js script pairs.
-    if (!text.trim()) { if (gap !== '\n') gap += text; continue; }
+    if (!glyph && !text.trim()) { if (gap !== '\n') gap += text; continue; }
     const rect = span.getBoundingClientRect();
     let x0 = rect.left, x1 = rect.right;
     let part = '';
@@ -50,8 +50,8 @@ export function pdfBoxSelection(binding: CanonicalPdfTextBinding, bounds: Captur
         }
       } else if (inside(rect)) part = text;
     }
-    if (!part.trim()) { interrupted = true; continue; }
-    runs.push({ text: part, left: x0, right: x1, y: rect.top + rect.height / 2, height: rect.height });
+    if (!part || (!glyph && !part.trim())) { interrupted = true; continue; }
+    runs.push({ text: glyph ?? part, left: x0, right: x1, y: rect.top + rect.height / 2, height: rect.height });
     const run = span.cloneNode(false) as HTMLElement;
     run.textContent = part;
     if (selected.hasChildNodes()) {

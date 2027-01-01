@@ -72,7 +72,8 @@ export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent
         // The origin of a delimiter may lie outside its ink box.
         const x = item.transform[4] + item.width / 2, y = item.transform[5];
         if (!source.some(([l, b, r, t]) => l - .5 <= x && x <= r + .5 && b - .5 <= y && y <= t + .5)) continue;
-        const key = JSON.stringify([x, y, item.str]);
+        // Separate clipped forms can round the same PDF coordinate differently.
+        const key = JSON.stringify([x.toFixed(3), y.toFixed(3), item.str]);
         if (seen.has(key)) { removed.add(i); continue; }
         seen.add(key);
         group.push(i);

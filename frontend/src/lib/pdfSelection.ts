@@ -24,8 +24,16 @@ export function cleanPdfSelection(text: string): string {
  * line end, which would glue the words on either side together.
  */
 export function pdfRangeText(range: Range): string {
-  const walk = (node: Node): string => node.nodeType === 3 ? node.nodeValue ?? ""
-    : node.nodeName === "BR" ? "\n" : Array.from(node.childNodes, walk).join("");
+  const common = range.commonAncestorContainer;
+  const parent = common?.nodeType === 3 ? common.parentElement : common as HTMLElement;
+  if (parent?.dataset?.pdfGlyph && !range.collapsed) return parent.dataset.pdfGlyph;
+  const walk = (node: Node): string => {
+    if (node.nodeType === 3) return node.nodeValue ?? '';
+    if (node.nodeName === 'BR') return '\n';
+    // An empty cloned edge span still has the original data attributes.
+    const glyph = (node as HTMLElement).dataset?.pdfGlyph;
+    return glyph && node.textContent ? glyph : Array.from(node.childNodes, walk).join('');
+  };
   return cleanPdfSelection(typeof range.cloneContents === "function" ? walk(range.cloneContents()) : range.toString());
 }
 
@@ -55,9 +63,13 @@ export function pdfRangeTex(range: Range, mode: 'strict' | 'clip' = 'strict'): {
   const complete = parent?.dataset?.pdfTex && parent.dataset.pdfPlain === range.toString();
   walk(complete ? parent : range.cloneContents());
   if (!candidates.length || (incomplete && mode === 'strict')) return null;
+  // A fraction-like run in a URL or DOI must remain part of the link, even
+  // when an existing translated PDF supplies TeX metadata for that run.
+  const links = Array.from(raw.matchAll(/(?:https?:\/\/|www\.|10\.\d{4,9}\/)[\x21-\x7e]+/gi));
   const formulas: { start: number; end: number; tex: string; trailing?: string }[] = [];
   let cursor = 0;
   for (const { start, plain, tex, trailing, join } of candidates) {
+    if (links.some(link => link.index <= start && start < link.index + link[0].length)) continue;
     // A source formula may span several PDF.js nodes. Never include a
     // script or punctuation beyond the user's selection.
     if (start < cursor || !raw.startsWith(plain, start)) {

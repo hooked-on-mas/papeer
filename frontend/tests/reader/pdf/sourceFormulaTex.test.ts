@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PDFPageProxy, TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 import { bindSourceFormulaTex } from '../../../src/features/reader/pdf/sourceFormulaTex.ts';
+import { pdfBoxSelection } from '../../../src/features/reader/pdf/pdfBoxSelection.ts';
 import { pdfRangeTex, pdfRangeText } from '../../../src/lib/pdfSelection.ts';
 
 const ops = { setFont: 1, setTextMatrix: 2, showText: 3 };
@@ -25,7 +26,7 @@ function example(items: TextItem[], breaks: number[] = []) {
     } } as unknown as PDFPageProxy;
   const range = (from = 0, to = spans.length) => ({ commonAncestorContainer: { nodeType: 1 },
     cloneContents: () => ({ childNodes: spans.slice(from, to).flatMap(s => s.nextSibling ? [s, s.nextSibling] : [s]) }) }) as unknown as Range;
-  return { range, bind: (active = true) => bindSourceFormulaTex(layer, content, page, ops, () => active) };
+  return { spans, range, bind: (active = true) => bindSourceFormulaTex(layer, content, page, ops, () => active) };
 }
 
 test('the source text layer preserves ordinary text, but TeX follows visual script and punctuation order', async () => {
@@ -66,6 +67,19 @@ test('keep the whole offset in the index and the subscript on the last factor', 
   assert.equal(pdfRangeTex(range(7, 9))?.text, '$Ax_{i}$');
   assert.equal(pdfRangeTex(range(0, 2)), null);
   assert.equal(pdfRangeTex(range(0, 3)), null);
+});
+
+test('a comma at index height belongs to the subscript, a baseline comma separates variables', async () => {
+  for (const index of [true, false]) {
+    const size = index ? 6 : 9, y = index ? 70 : 72;
+    const { bind, range } = example([
+      run('x', 20, 6, 9, 72, 'italic'), run('i', 26, 3, 6, 70, 'italic'),
+      run(',', 29, 2, size, y), run('j', 31, 3, size, y, 'italic'),
+    ]);
+    await bind();
+    assert.equal(pdfRangeTex(range())?.text, index ? '$x_{i,j}$' : '$x_{i}$,$j$');
+    if (index) assert.equal(pdfRangeTex(range(0, 2)), null);
+  }
 });
 
 test('a zero-height space or multiplication inside a superscript cannot end a formula early', async () => {
@@ -121,6 +135,25 @@ test('mixed paragraphs use the actual font encoding, including STIX sets and mul
   await bind();
   assert.equal(pdfRangeTex(range(), 'clip')?.text, 'sets $\\Omega\\subseteq \\Theta$ and $g\\in \\mathcal{G}$ with $p_{PV}$');
   assert.equal(pdfRangeText(range()).endsWith('𝑝𝑃 𝑉'), true);
+});
+
+test('a visible MTMI glyph encoded as a tab is selectable in a rectangle', async () => {
+  const { spans, bind } = example([run('\t', 20, 7, 9, 72, 'mt')]);
+  await bind();
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  const rect = () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 });
+  const childNodes: unknown[] = [];
+  const selected = { childNodes, hasChildNodes: () => !!childNodes.length, append: (node: unknown) => childNodes.push(node) };
+  const textLayer = {
+    dataset: {}, getBoundingClientRect: rect,
+    querySelectorAll: () => [{ ...spans[0], getBoundingClientRect: rect, cloneNode: () => ({ ...spans[0] }) }],
+    ownerDocument: { createElement: () => selected, createRange: () => ({
+      selectNodeContents() {}, commonAncestorContainer: selected, cloneContents: () => selected,
+    }) },
+  };
+  const result = pdfBoxSelection({ textLayer, isCurrent: () => true } as unknown as Parameters<typeof pdfBoxSelection>[0], bounds);
+  assert.equal(result?.text, 'Ω');
+  assert.equal(result?.math?.text, '$\\Omega$');
 });
 
 test('a script glued to prose and a nested index painted before the base keep the prose and punctuation', async () => {

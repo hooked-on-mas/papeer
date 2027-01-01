@@ -36,6 +36,25 @@ test('repeated search strings on one line use the formula at their own PDF posit
   assert.equal(pdfRangeTex(range(partial, spans[1], spans[2])), null);
 });
 
+test('a cloned empty span at the end of the selection does not contribute its decoded glyph', () => {
+  const glyph = span('\t');
+  glyph.dataset.pdfGlyph = 'Ω';
+  assert.equal(pdfRangeText(range(text('本文'), glyph)), '本文Ω');
+  assert.equal(pdfRangeText(range(text('本文'), { ...span(''), dataset: glyph.dataset })), '本文');
+});
+
+test('a DOI stays usable even when the PDF marks a fragment of the URL as a formula', () => {
+  const doi = span('10.1016/j'), variable = span('x');
+  doi.dataset = { pdfPlain: doi.textContent, pdfTex: '10.1016/\\mathrm{j}' };
+  variable.dataset = { pdfPlain: 'x', pdfTex: 'x' };
+  const link = [text('https://doi.org/'), doi, text('.epsr.2026.113659')];
+  for (const mode of ['strict', 'clip'] as const) {
+    assert.equal(pdfRangeTex(range(...link), mode), null);
+    assert.equal(pdfRangeTex(range(...link, text(' where '), variable), mode)?.text,
+      'https://doi.org/10.1016/j.epsr.2026.113659 where $x$');
+  }
+});
+
 test('missing, malformed, displaced or unsafe PDF metadata leaves plain copy alone', () => {
   const { layer, spans, content } = example();
   for (const data of [undefined, 'bad json', '{}', JSON.stringify([

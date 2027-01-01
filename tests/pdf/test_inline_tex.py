@@ -23,6 +23,11 @@ def test_inline_scripts_accents_faces_and_overlines():
     assert inline_tex([glyph("t", 0), glyph("1", 5, 32, 7)], 30, [fitz.Rect(0, 23, 9, 23)]) == r"\overline{t_{1}}"
 
 
+def test_greek_variants_keep_their_distinct_commands_before_normalization():
+    for char, expected in (("θ", r"\theta"), ("ϑ", r"\vartheta"), ("ε", r"\varepsilon"), ("ϵ", r"\epsilon")):
+        assert inline_tex([glyph(char, 0)], 30, []) == expected
+
+
 def test_simple_fraction_requires_a_rule_and_both_sides():
     row = [glyph("x", 0), glyph("=", 8), glyph("1", 17, 24, 7), glyph("2", 17, 34, 7)]
     bar = fitz.Rect(15, 27.5, 23, 27.5)

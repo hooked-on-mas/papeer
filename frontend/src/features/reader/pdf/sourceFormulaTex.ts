@@ -153,12 +153,14 @@ function operand(atoms: Atom[], start: number, merged: Map<string, string> | nul
   // Overlapping sub- and superscripts must not become two separate factors.
   if (sign && scriptPosition(a.x < b.x ? a : b, sign)
     && Math.abs(sign.y - script.y) > .1 * script.size) return null;
-  if (sign && /^[+−×-]$/.test(sign.text) && Math.abs(sign.y - script.y) < .05 * script.size) {
+  const indexComma = sign?.text === ',' && Math.abs(sign.size / script.size - 1) <= .12;
+  if (sign && (indexComma || /^[+−×-]$/.test(sign.text)) && Math.abs(sign.y - script.y) < .05 * script.size) {
     const value = offset && (symbol(offset) ?? (/^\d+$/.test(offset.text) ? offset.text : null));
     if (!value || Math.abs(offset.y - script.y) > .05 * script.size
       || Math.abs(offset.size / script.size - 1) > .12 || Math.abs(sign.x - script.x - script.width) > .3 * script.size
       || Math.abs(offset.x - sign.x - sign.width) > .3 * script.size) return null;
-    tex = tex.slice(0, -1) + (sign.text === '×' ? '\\times ' : operators.get(sign.text)) + value + '}';
+    const separator = indexComma ? ',' : sign.text === '×' ? '\\times ' : operators.get(sign.text);
+    tex = tex.slice(0, -1) + separator + value + '}';
     end += 2;
   }
   return { tex, end };
@@ -227,6 +229,11 @@ export async function bindSourceFormulaTex(layer: HTMLElement, content: TextCont
   const merged = atoms.some(a => mathFace.test(a.font) && a.text.length === 2)
     ? positionedPairs(await page.getOperatorList(), ops, names) : null;
   if (!current()) return;
+  // A subset can use the tab character for a visible letter such as Ω.
+  // Keep PDF.js offsets intact and supply the decoded letter for plain copy.
+  atoms.forEach(({ text }, i) => {
+    if (text !== items[i].str) spans[i].dataset.pdfGlyph = text;
+  });
   const horizontal = (i: number) => items[i]?.dir === 'ltr' && items[i].height > 0
     && !items[i].transform[1] && !items[i].transform[2];
   // Detect text painted in font order, even across multiple lines. Inspect

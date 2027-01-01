@@ -74,6 +74,8 @@ export function PdfClipDialog({ bounds, binding, view, append, dismiss }: {
               {note ? '手書き・図形を含める' : '注釈を含める'}
             </label>
           </div>
+          {preview && (note ? append.includeInk : output.includeAnnotations) &&
+            <p className="text-xs text-muted-foreground">プレビューはPDFのみです。{note ? '手書き・図形' : '注釈'}は出力画像に含まれます。</p>}
           <Button className="justify-self-end" disabled={disabled} onClick={() => { dismiss(); view.capture(bounds); }}>
             {note ? '画像をノートへ追加' : output.destination === 'clipboard' ? '画像をコピー' : '画像を保存'}
           </Button>
