@@ -435,3 +435,12 @@ test('a new note name never repeats an existing one', () => {
   assert.equal(uniqueNoteTitle('paper のメモ', ['paper のメモ', 'paper のメモ 2', ' paper のメモ 3 ']), 'paper のメモ 4');
   assert.equal(uniqueNoteTitle('', ['']), '');
 });
+
+test('a note that already cites the paper is offered as such, and one that cannot be read is still offered', async () => {
+  const { append, repository, root, input } = await setup(), near = () => append.getSnapshot().candidates.map(value => value.near);
+  await append.begin(input); assert.deepEqual(near(), ['other']);
+  assert.equal(await append.submit(root.id), true); append.dismiss();
+  await append.begin(input); assert.deepEqual(near(), ['cited']); append.cancel(); append.dismiss();
+  const read = repository.read; repository.read = id => id === root.id ? Promise.reject(new Error('unreadable')) : read(id);
+  assert.equal(await append.begin(input), true); assert.deepEqual(near(), ['other']);
+});

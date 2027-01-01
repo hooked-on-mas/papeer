@@ -3,8 +3,7 @@ import { EditGraph } from '../../../runtime/edits/editGraph.ts';
 import { sharedGraph } from '../../../runtime/edits/sharedGraph.ts';
 import { assertAnnotation, canonicalJson } from '../../../runtime/edits/editModel.ts';
 import { formatMarkdownCitationUri, parseMarkdownCitationUri, markdownCitationLink, markdownQuote, type CitationTarget } from '../../../runtime/markdown/markdownCitations.ts';
-import { isNoteTemplate } from '../../../runtime/markdown/noteTemplates.ts';
-import { isSummary } from '../../../runtime/markdown/summaries.ts';
+import { appendDestinations, appendNotes, type AppendDestination } from './appendDestinations.ts';
 import type { MarkdownEditSession } from '../markdown/MarkdownEditSession.ts';
 import { freezeAnnotationExport, type AnnotationBrowserExport } from '../../library/annotations/canonicalAnnotationBrowser.ts';
 import type { LibraryCreateIdentity, LibraryCreateInput } from '../../library/LibrarySession.ts';
@@ -16,7 +15,8 @@ export type NoteAppendInput = ({ target: CitationTarget; label?: string } & (
   | { kind: 'annotations'; result: AnnotationBrowserExport };
 export type NoteAppendState = {
   request: { id: string; input: NoteAppendInput } | null;
-  candidates: readonly { id: string; title: string; ownerId?: string | null }[]; destinationId: string | null;
+  /** Those nearest to the source paper first. */
+  candidates: readonly AppendDestination[]; destinationId: string | null;
   phase: 'idle' | 'choosing' | 'loading' | 'saving' | 'failed' | 'accepted' | 'canceled'; busy: boolean; error: string;
   creation: AnnotationNoteCreation | null;
 };
@@ -174,21 +174,39 @@ export class NoteAppendSession {
     if (!this.saveDraft()) return false;
     return this.loadCandidates();
   };
-  /** The reader's own Markdown notes: neither generated summaries nor templates. */
-  private async candidates() {
+  /** The papers the retained request is from. */
+  private sourceIds(): string[] {
+    const input = this.state.request?.input;
+    return !input ? [] : input.kind === 'annotations' ? [...new Set(input.result.rows.map(row => row.documentId))] : [input.target.documentId];
+  }
+  private async library() {
     const read = await this.repository.read(this.repository.scope.libraryId);
     if (read.checkpoint.libraryId !== this.repository.scope.libraryId || read.heads.length !== 1) throw new Error('append-catalog-head-selection');
     const library = sharedGraph(this.repository, read.checkpoint).snapshot(read.heads[0]);
     if (library?.kind !== 'library' || library.id !== this.repository.scope.libraryId) throw new Error('append-catalog-invalid');
-    const deleted = new Set(library.deletions.filter(value => value.active).flatMap(value => value.itemIds));
-    return library.items.filter(item => item.kind === 'markdown' && !isSummary(item) && !isNoteTemplate(item) && !deleted.has(item.id)).map(({ id, title, ownerId }) => Object.freeze({ id, title, ownerId }));
+    return library;
+  }
+  /** The notes that already have a citation of one of the papers. It only orders the choice, so a note that cannot be read is left out. */
+  private async citing(notes: readonly { id: string }[], sourceIds: readonly string[]): Promise<Set<string>> {
+    const starts = sourceIds.map(id => `papeer://citation/${this.repository.scope.libraryId}/${id}/`);
+    const found = await Promise.all(notes.map(async ({ id }) => {
+      try {
+        const { heads, checkpoint: { root, batches } } = await this.repository.read(id);
+        return heads.some(head => {
+          const batch = batches.find(value => value.id === head), body = head === root.version ? root : batch?.kind === 'resolution' ? batch.snapshot : batch;
+          return body?.kind === 'markdown' && starts.some(start => body.content.includes(start));
+        }) ? [id] : [];
+      } catch { return []; }
+    }));
+    return new Set(found.flat());
   }
   private loadCandidates = async (): Promise<boolean> => {
     if (!this.active() || this.state.busy || !this.state.request) return false;
     const generation = this.generation;
     this.update({ busy: true, phase: 'loading', error: '' });
     try {
-      const candidates = await this.candidates();
+      const library = await this.library(), sources = this.sourceIds();
+      const candidates = appendDestinations(library, sources, await this.citing(appendNotes(library), sources));
       if (generation !== this.generation || !this.active()) return false;
       this.update({ candidates: Object.freeze(candidates), phase: 'choosing' }); return true;
     } catch (error) { if (generation === this.generation) this.update({ phase: 'failed', error: String(error) }); return false; }
@@ -203,8 +221,8 @@ export class NoteAppendSession {
     this.update({ busy: true, destinationId: noteId, phase: 'saving', error: '' });
     try {
       if (!this.saveDraft()) return false;
-      const candidates = await this.candidates(); if (!alive()) return false;
-      if (!candidates.some(value => value.id === noteId)) throw new Error('append-target-unavailable');
+      const library = await this.library(); if (!alive()) return false;
+      if (!appendNotes(library).some(value => value.id === noteId)) throw new Error('append-target-unavailable');
       const read = await this.repository.read(noteId); if (!alive()) return false;
       if (read.checkpoint.libraryId !== this.repository.scope.libraryId || read.checkpoint.root.id !== noteId
         || read.checkpoint.root.kind !== 'markdown' || !read.heads.length) throw new Error('append-target-invalid');

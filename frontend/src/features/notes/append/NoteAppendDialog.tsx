@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
-import { NativeSelect } from '../../../components/ui/native-select';
+import { suggestedDestination } from './appendDestinations';
+import { NoteDestinationList } from './NoteDestinationList';
 import { uniqueNoteTitle, type NoteAppendState } from './NoteAppendSession';
 
 /** How long the "added" notice stays before it dismisses itself. */
@@ -12,7 +13,7 @@ export type NoteAppendActions = {
   submit(noteId: string): void; retry(): void; cancel(): void; dismiss(): void; openTarget(): void;
   createAndSubmit?(input: { title: string }): void;
   defaultNoteTitle?: string; suggestedNoteId?: string | null;
-  /** The source paper; its only attached note is preselected. */
+  /** The source paper; its only attached note is preselected, else the only one linked to it or citing it. */
   sourceId?: string;
   /** Makes the next append ask for a destination again (the reader's quick append remembers the last one). */
   changeDestination?(): void;
@@ -25,22 +26,20 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
   const state = append.state;
   const [selected, setSelected] = useState('');
   const [title, setTitle] = useState<string | null>(null);
-  const picker = useRef<HTMLSelectElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   // While the pointer rests on the notice or focus is inside it, the countdown is paused.
   const [noticeHover, setNoticeHover] = useState(false);
   const [noticeFocus, setNoticeFocus] = useState(false);
   useEffect(() => { setSelected(''); setTitle(null); setNoticeHover(false); setNoticeFocus(false); }, [state.request?.id]);
-  const attached = append.sourceId ? state.candidates.filter(note => note.ownerId === append.sourceId) : [];
-  const suggested = state.candidates.some(note => note.id === append.suggestedNoteId) ? append.suggestedNoteId!
-    : attached.length === 1 ? attached[0].id : '';
+  const suggested = suggestedDestination(state.candidates, append.suggestedNoteId, append.sourceId);
   const destination = state.destinationId ?? (selected || suggested);
   const hasSuggestion = !!suggested;
-  // With nowhere suggested to add to (no attached note, no earlier destination), creating a note comes first and picking an existing one is secondary.
-  const createFirst = !hasSuggestion && !!append.createAndSubmit && (state.phase === 'choosing' || state.phase === 'saving');
+  // With no note of this paper yet (none attached, linked or citing it, no earlier destination), creating one comes first and picking an existing one is secondary.
+  const createFirst = !hasSuggestion && !state.candidates.some(note => note.near === 'own' || note.near === 'cited') && !!append.createAndSubmit && (state.phase === 'choosing' || state.phase === 'saving');
   useEffect(() => {
-    if (state.phase === 'choosing' && !state.busy) (createFirst ? createButton : hasSuggestion ? addButton : picker).current?.focus();
+    if (state.phase === 'choosing' && !state.busy) (createFirst ? createButton.current : hasSuggestion ? addButton.current : picker.current?.querySelector('input'))?.focus();
   }, [state.request?.id, state.phase, state.busy, hasSuggestion, createFirst, append.quiet]);
   // Esc closes the dialog like "追加を取り消す".
   const chooserOpen = !!state.request && (state.phase === 'loading' || state.phase === 'choosing' || state.phase === 'saving' || state.phase === 'failed')
@@ -83,14 +82,10 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
     </div>;
   }
   if (append.quiet && !state.error && (state.phase === 'loading' || state.phase === 'choosing' || state.phase === 'saving')) return null;
-  const pickerBlock = <label className="block space-y-1">
-    {!createFirst && <span className="text-xs text-muted-foreground">追加先のノート</span>}
-    <NativeSelect ref={picker} aria-label="追加先のノート" value={destination} disabled={state.busy || !!state.destinationId}
-      onChange={event => setSelected(event.target.value)}>
-      <option value="">ノートを選択</option>
-      {state.candidates.map(note => <option key={note.id} value={note.id}>{note.title}</option>)}
-    </NativeSelect>
-  </label>;
+  const pickerBlock = state.candidates.length > 0 && <div className="space-y-1">
+    {!createFirst && <div className="text-xs text-muted-foreground">追加先のノート</div>}
+    <NoteDestinationList key={state.request.id} notes={state.candidates} value={destination} disabled={state.busy || !!state.destinationId} listRef={picker} onChange={setSelected} />
+  </div>;
   const addBlock = <div className="flex flex-wrap gap-2">
     <Button ref={addButton} type="button" variant={createFirst ? 'outline' : 'default'} size="sm" disabled={state.busy || !destination || !!state.destinationId}
       onClick={() => append.submit(destination)}>ノートへ追加</Button>
