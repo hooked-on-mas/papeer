@@ -39,7 +39,7 @@ Web 版は Google と Drive API に直接接続し、トークンはメモリー
 
 ## 監査と履歴
 
-依存監査は just audit。Python・JavaScript・Rust を対象にし、CI と配布のゲートでも実行する。不要な shadcn CLI を除外し、DOMPurify・KaTeX・source-map-js の間接依存も pnpm-workspace.yaml で修正版へ上げる。依存を変えたら台帳を再生成する。監査の成功は未知の脆弱性の不存在を保証しない。
+依存監査は just audit。Python・JavaScript・Rust を対象にし、CI と配布のゲートでも実行する。不要な shadcn CLI を除外し、古い版を求められる間接依存（KaTeX・lodash-es）は pnpm-workspace.yaml で修正版へ上げる。依存を変えたら台帳を再生成する。監査の成功は未知の脆弱性の不存在を保証しない。
 
 Rust には Linux の依存経路で5件の警告が残る。glib の未修正の unsoundness も含み、cargo audit の終了コード0はこれらの解消を意味しない。Windows/macOSでは対象crateは非選択。対応状況と上流の制約は [rust-dependency-review.md](rust-dependency-review.md) を参照する。
 

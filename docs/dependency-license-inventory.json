@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "auditDate": "2026-12-24",
+  "auditDate": "2027-01-01",
   "target": "Windows 11 x64; Python 3.12; Rust x86_64-pc-windows-msvc",
   "projectLicense": "AGPL-3.0-or-later (README.md and LICENSE)",
   "method": [
@@ -11,16 +11,16 @@
     "Rust: run cargo tree --locked --offline --target x86_64-pc-windows-msvc (and --edges normal; --depth 1 for the direct dependencies), then read package.license of the exact cached Cargo.toml through cargo metadata --offline. Other-platform entries in Cargo.lock are excluded.",
     "A production or normal-graph reachability flag means dependency graph inclusion, not proof that code survives tree shaking or appears in the released binary. Inspect final build artifacts separately before publication.",
     "License strings are kept as declared upstream, rather than silently normalized to a different SPDX expression. Unknown means this audit did not verify a license for that locked version.",
-    "Unknown licenses: 67 JavaScript rows (10 production, 57 development), 0 of them relevant to Windows 11 x64; 8 Python rows, 0 of them reachable on Windows 11 x64; 0 Rust rows."
+    "Unknown licenses: 67 JavaScript rows (10 production, 57 development), 0 of them relevant to Windows 11 x64; 7 Python rows, 0 of them reachable on Windows 11 x64; 0 Rust rows."
   ],
   "sourceFiles": [
     {
       "path": "uv.lock",
-      "sha256": "a4d1380929e139a7cc8da6cb788903fcaa4e32b6d63638e60b51f28c946bea59"
+      "sha256": "9c2f881fa8595ef9b6df84e34c1a5758735a728662a19aca5119ef4c4d8f6df4"
     },
     {
       "path": "frontend/pnpm-lock.yaml",
-      "sha256": "5e4d6c730f71751bd9c2049ef1118b8807e4248ca945bed8782ca72d6b7af07c"
+      "sha256": "20c9f1c5a07bfd3a368107432922c153c9572e68c311b09f489aaf330e9dec66"
     },
     {
       "path": "frontend/src-tauri/Cargo.lock",
@@ -29,14 +29,14 @@
   ],
   "summary": {
     "python": {
-      "rows": 58,
-      "directRows": 22,
-      "unknownLicenseRows": 8,
+      "rows": 54,
+      "directRows": 23,
+      "unknownLicenseRows": 7,
       "scopeCounts": {
         "build": 7,
-        "runtime": 32,
+        "runtime": 28,
         "development": 17,
-        "other-platform-in-lock": 8
+        "other-platform-in-lock": 7
       }
     },
     "javascript": {
@@ -240,8 +240,10 @@
       {
         "name": "httptools",
         "version": "0.8.0",
-        "dependencyType": "transitive",
-        "directScopes": [],
+        "dependencyType": "direct",
+        "directScopes": [
+          "runtime"
+        ],
         "scopes": [
           "runtime"
         ],
@@ -570,18 +572,6 @@
         "installedOnAuditMachine": true
       },
       {
-        "name": "python-dotenv",
-        "version": "1.2.3",
-        "dependencyType": "transitive",
-        "directScopes": [],
-        "scopes": [
-          "runtime"
-        ],
-        "license": "BSD-3-Clause",
-        "licenseEvidence": ".venv/Lib/site-packages/python_dotenv-1.2.3.dist-info/METADATA",
-        "installedOnAuditMachine": true
-      },
-      {
         "name": "pywin32-ctypes",
         "version": "0.2.3",
         "dependencyType": "transitive",
@@ -601,7 +591,6 @@
           "development"
         ],
         "scopes": [
-          "runtime",
           "development"
         ],
         "license": "MIT",
@@ -695,42 +684,6 @@
         ],
         "license": "BSD-3-Clause",
         "licenseEvidence": ".venv/Lib/site-packages/uvicorn-0.53.0.dist-info/METADATA",
-        "installedOnAuditMachine": true
-      },
-      {
-        "name": "uvloop",
-        "version": "0.22.1",
-        "dependencyType": "transitive",
-        "directScopes": [],
-        "scopes": [
-          "other-platform-in-lock"
-        ],
-        "license": "unknown",
-        "licenseEvidence": null,
-        "installedOnAuditMachine": false
-      },
-      {
-        "name": "watchfiles",
-        "version": "1.3.0",
-        "dependencyType": "transitive",
-        "directScopes": [],
-        "scopes": [
-          "runtime"
-        ],
-        "license": "MIT",
-        "licenseEvidence": ".venv/Lib/site-packages/watchfiles-1.3.0.dist-info/METADATA",
-        "installedOnAuditMachine": true
-      },
-      {
-        "name": "websockets",
-        "version": "17.1",
-        "dependencyType": "transitive",
-        "directScopes": [],
-        "scopes": [
-          "runtime"
-        ],
-        "license": "BSD-3-Clause",
-        "licenseEvidence": ".venv/Lib/site-packages/websockets-17.1.dist-info/METADATA",
         "installedOnAuditMachine": true
       },
       {
@@ -1673,16 +1626,16 @@
       },
       {
         "name": "@isaacs/nonrecursive-glob-match",
-        "version": "1.1.0",
+        "version": "1.1.14",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "BlueOak-1.0.0",
-        "licenseEvidence": "frontend/node_modules/.pnpm/@isaacs+nonrecursive-glob-match@1.1.0/node_modules/@isaacs/nonrecursive-glob-match/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/@isaacs+nonrecursive-glob-match@1.1.14/node_modules/@isaacs/nonrecursive-glob-match/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "@isaacs/nonrecursive-glob-match@1.1.0",
+        "lockKey": "@isaacs/nonrecursive-glob-match@1.1.14",
         "targetRelevant": true
       },
       {
@@ -2268,16 +2221,16 @@
       },
       {
         "name": "@redocly/openapi-core",
-        "version": "1.34.20",
+        "version": "1.34.25",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/@redocly+openapi-core@1.34.20_supports-color@10.2.2/node_modules/@redocly/openapi-core/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/@redocly+openapi-core@1.34.25_supports-color@10.2.2/node_modules/@redocly/openapi-core/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "@redocly/openapi-core@1.34.20(supports-color@10.2.2)",
+        "lockKey": "@redocly/openapi-core@1.34.25(supports-color@10.2.2)",
         "targetRelevant": true
       },
       {
@@ -4279,16 +4232,16 @@
       },
       {
         "name": "brace-expansion",
-        "version": "5.0.12",
+        "version": "5.1.6",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/brace-expansion@5.0.12/node_modules/brace-expansion/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/brace-expansion@5.1.6/node_modules/brace-expansion/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "brace-expansion@5.0.12",
+        "lockKey": "brace-expansion@5.1.6",
         "targetRelevant": true
       },
       {
@@ -6285,16 +6238,16 @@
       },
       {
         "name": "js-yaml",
-        "version": "4.3.2",
+        "version": "4.3.3",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "MIT",
-        "licenseEvidence": "frontend/node_modules/.pnpm/js-yaml@4.3.2/node_modules/js-yaml/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "js-yaml@4.3.2",
+        "lockKey": "js-yaml@4.3.3",
         "targetRelevant": true
       },
       {
@@ -7807,16 +7760,16 @@
       },
       {
         "name": "minimatch",
-        "version": "11.0.10",
+        "version": "11.0.31",
         "dependencyType": "transitive",
         "directScopes": [],
         "scopes": [
           "development"
         ],
         "license": "BlueOak-1.0.0",
-        "licenseEvidence": "frontend/node_modules/.pnpm/minimatch@11.0.10/node_modules/minimatch/package.json",
+        "licenseEvidence": "frontend/node_modules/.pnpm/minimatch@11.0.31/node_modules/minimatch/package.json",
         "installedOnAuditMachine": true,
-        "lockKey": "minimatch@11.0.10",
+        "lockKey": "minimatch@11.0.31",
         "targetRelevant": true
       },
       {
