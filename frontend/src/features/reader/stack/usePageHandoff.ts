@@ -63,6 +63,8 @@ export function usePageHandoff(options: {
   paneRef: RefObject<HTMLDivElement | null>; currentId: string;
   pen: PenSettings | null; border: number;
   ready: { write: boolean; read(): boolean };
+  /** These pages are not the side being read: a tap asks for it, and nothing else is taken over. */
+  passive: boolean;
   writes(pointerType: string): boolean;
   follow(id: string, pointer?: { id: number; type: string }): boolean;
 }) {
@@ -79,7 +81,7 @@ export function usePageHandoff(options: {
     const pane = paneRef.current; if (!pane) return;
     const strokes = waiting.current;
     let press: Press | null = null, frame: number | undefined;
-    let finger: { event: PointerEvent; pageId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+    let finger: { event: PointerEvent; pageId: string; timer?: ReturnType<typeof setTimeout> } | null = null;
     /** The browser's own click of a press that is being made again here. */
     let ownClick = false, scrolledAt = -Infinity;
     const link = (event: PointerEvent) => under(event)?.closest<HTMLElement>('a, button') ?? null;
@@ -141,6 +143,10 @@ export function usePageHandoff(options: {
       const page = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-stacked-page], [data-reading-page]') : null;
       const pageId = page?.dataset.stackedPage ?? page?.dataset.readingPage;
       if (!page || !pageId) return;
+      if (latest.current.passive) {
+        if (event.pointerType === 'touch' && event.isPrimary && performance.now() - scrolledAt > GLIDING_MS) finger = { event, pageId };
+        return;
+      }
       const { currentId, pen, border, ready } = latest.current;
       if (strokes.length && ready.write && strokes[0].pageId === currentId) deliverPens(pane, strokes);
       if (event.pointerType === 'pen' && pen && (event.button === 0 || event.button === 5)
@@ -195,7 +201,10 @@ export function usePageHandoff(options: {
       if (finger?.event.pointerId !== event.pointerId) return;
       const tapped = finger; leaveFinger();
       // Every other listener first lets go of the finger.
-      if (event.type === 'pointerup') setTimeout(() => { if (pane.isConnected && !press) take(tapped.event, tapped.pageId, event); }, 0);
+      if (event.type === 'pointerup') setTimeout(() => {
+        if (!pane.isConnected || press) return;
+        if (latest.current.passive) latest.current.follow(tapped.pageId); else take(tapped.event, tapped.pageId, event);
+      }, 0);
     };
     const blur = () => {
       stop(); leaveFinger();

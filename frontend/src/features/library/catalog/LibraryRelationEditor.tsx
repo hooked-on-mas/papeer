@@ -1,6 +1,7 @@
 import { Button } from '../../../components/ui/button';
 import { NativeSelect } from '../../../components/ui/native-select';
 import type { LibraryItem } from '../../../runtime/edits/contracts';
+import { isSummary, summaryLabel } from '../../../runtime/markdown/summaries';
 import type { LibraryDeleteMode } from '../canonicalLibraryOperations';
 
 export type LibraryRelationDraft =
@@ -43,11 +44,13 @@ export function LibraryRelationEditor({ draft, items, busy, canApply, change, sa
   const targets = draft.ids.map(id => byId.get(id)).filter((item): item is LibraryItem => !!item);
   const targetsAvailable = draft.ids.length > 0 && targets.length === draft.ids.length;
   const targetSet = new Set(draft.ids);
-  const ownedNotes = items.filter(item => item.ownerId && targetSet.has(item.ownerId) && !targetSet.has(item.id)
-    && (item.kind === 'markdown' || item.kind === 'notebook'));
+  const owned = items.filter(item => item.ownerId && targetSet.has(item.ownerId) && !targetSet.has(item.id));
+  const ownedNotes = owned.filter(item => (item.kind === 'markdown' || item.kind === 'notebook') && !isSummary(item));
+  const titleOf = (item: LibraryItem) => isSummary(item) && item.ownerId ? summaryLabel(byId.get(item.ownerId)?.title ?? '') : item.title;
   return <form className="space-y-4 text-sm"
     onSubmit={event => { event.preventDefault(); if (canApply && targetsAvailable) save(); }}>
-    <p className="text-muted-foreground">削除対象: <span className="font-medium text-foreground">{targets.map(item => item.title).join('、') || `${draft.ids.length}件`}</span></p>
+    <p className="text-muted-foreground">削除対象: <span className="font-medium text-foreground">{targets.map(titleOf).join('、') || `${draft.ids.length}件`}</span></p>
+    {owned.some(isSummary) && <p className="text-xs text-muted-foreground">要約も一緒に削除します。</p>}
     {ownedNotes.length > 0 && <label className="block space-y-1.5">
       <span className="text-xs font-medium text-muted-foreground">付属ノートの扱い</span>
       <NativeSelect aria-label="付属ノートの扱い" value={draft.childNotes} disabled={busy}

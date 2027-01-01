@@ -14,8 +14,9 @@ import { cn } from '@/lib/utils';
 
 const initialCursor: PdfSearchCursor = { backward: false };
 
-export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, navigate, clear }: { asset?: CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string;
-  resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void }) {
+export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, navigate, clear, request, accept }: { asset?: CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string;
+  resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit, arriving?: boolean): boolean; clear(): void;
+  /** Words the paper was opened for. */ request?: { text: string; pageId: string } | null; accept?(): void }) {
   const [query, setQuery] = useState(''), [open, setOpen] = useState(false), [index, setIndex] = useState(-1);
   const [result, setResult] = useState<{ hits: PdfSearchHit[]; limited: boolean } | null>(null);
   const [status, setStatus] = useState('');
@@ -29,6 +30,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   // The field floats over the corner of the page, as a browser's own does: the toolbar has no room to spare for it.
   const [host, setHost] = useState<Element | null>(null);
   const show = () => { setHost(trigger.current?.closest('[data-reader-root]')?.querySelector('#original') ?? null); setOpen(true); };
+  const arriving = useRef<string | null>(null); // The page a request came for, until its words are marked there.
   // Ctrl+F (⌘F) opens this search. A text editor beside the page keeps its own, as do dialogs.
   useEffect(() => {
     const find = (event: KeyboardEvent) => {
@@ -43,7 +45,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   }, []);
   useEffect(() => {
     const controller = new AbortController(); setResult(null); setIndex(-1); setScanning(false);
-    if (!open) { waiting.current = 0; setCursor(initialCursor); }
+    if (!open) { waiting.current = 0; arriving.current = null; setCursor(initialCursor); }
     if (!open || composing || !query.trim()) { setStatus(''); return () => controller.abort(); }
     setStatus('検索中…'); setScanning(true);
     const hide = () => { controller.abort(); setOpen(false); }; window.addEventListener('pagehide', hide);
@@ -61,6 +63,12 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
     }, 120);
     return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', hide); controller.abort(); };
   }, [search, query, open, composing, cursor]);
+  // After the search above: a request that changes the side as well starts from a closed search, which would drop it.
+  useEffect(() => {
+    if (!request) return;
+    accept?.(); arriving.current = request.pageId; waiting.current = 1;
+    setQuery(request.text); setCursor({ backward: false }); show();
+  }, [request, accept]);
   // A full batch is a window into a longer result list. Continue from its edge, never wrap within it.
   const step = (amount: number) => {
     if (!query.trim()) return;
@@ -76,7 +84,10 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
     waiting.current = 0;
     if (!count) return;
     const next = index < 0 ? 0 : (index + delta + count) % count;
-    if (navigate(result.hits[next])) setIndex(next); else setStatus('移動できませんでした');
+    const page = arriving.current; arriving.current = null;
+    // The search of the library knew the page. Without a mark there, the reader stays on it all the same.
+    if (page && result.hits[next].pageId !== page) return;
+    if (navigate(result.hits[next], !!page)) setIndex(next); else setStatus('移動できませんでした');
   };
   useEffect(() => {
     const amount = waiting.current;
@@ -87,7 +98,7 @@ export function CanonicalPdfSearch({ asset, pages, currentPageId, resources, nav
   }, [result, scanning]);
   const panel = <div className={cn('flex items-center gap-0.5 rounded-lg text-xs', host
     ? 'absolute top-2 right-4 z-20 max-w-[calc(100%-2rem)] bg-popover p-1.5 text-popover-foreground shadow-float' : 'shrink-0 bg-muted p-0.5')}>
-      <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-8 w-48 min-w-24 text-[0.8125rem] touch:h-10" value={query} autoFocus
+      <Input ref={field} aria-label="PDF本文検索" placeholder="本文を検索…" className="h-8 w-48 min-w-24 text-[0.8125rem] touch:h-10" value={query} autoFocus={!arriving.current}
         onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onBlur={() => setComposing(false)}
         onChange={event => { clear(); waiting.current = 0; setCursor(initialCursor); setQuery(event.target.value); }}
         onKeyDown={event => {

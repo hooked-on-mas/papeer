@@ -18,6 +18,7 @@ from papeer.ai.summary.scope import page_ranges
 from papeer.commands.catalog import Catalog
 from papeer.commands.changes import new_id, only_head, reader, refusals
 from papeer.commands.errors import CommandError
+from papeer.commands.library_ops import delete
 from papeer.commands.markdown import citation_link, store_image
 from papeer.commands.publications import publish_note
 from papeer.commands.reading import selected_pages, translated_pages
@@ -220,10 +221,11 @@ def register_translation(repository, ai_work_dir: Path, document_id: str, *, rep
 
 
 def save_summary(repository, ai_work_dir: Path, document_id: str, *, replace: bool = False) -> dict[str, Any]:
-    """Keep the job's article as the PDF's summary note: {id, noteId, status: "created" | "exists"}.
+    """Keep the job's article as the PDF's summary: {id, noteId, status: "created" | "exists"}.
 
-    `replace`: also when the PDF has a summary of another article. The new note becomes the summary (the
-    newest one, as when the window makes another); the earlier note is kept.
+    `replace`: also when the PDF has a summary of another article. As when the window makes another, the
+    earlier one is then deleted, and the result has the `deletionId` that restores it (None: it could not be
+    deleted; the new one is the summary all the same).
     """
     catalog, item = _pdf(repository, document_id)
     existing = catalog.summary_id(item["id"])
@@ -257,4 +259,10 @@ def save_summary(repository, ai_work_dir: Path, document_id: str, *, replace: bo
                            skip=lambda latest: latest.summary_id(item["id"]) != existing)
     if created is None:  # Saved meanwhile (the window, or another command).
         return {"id": item["id"], "noteId": Catalog.load(repository).summary_id(item["id"]), "status": "exists"}
-    return {"id": item["id"], "noteId": created["id"], "status": "created"}
+    result = {"id": item["id"], "noteId": created["id"], "status": "created"}
+    if earlier := catalog.summary_ids(item["id"]):
+        try:
+            result["deletionId"] = delete(repository, earlier)["deletionId"]
+        except CommandError:
+            result["deletionId"] = None
+    return result

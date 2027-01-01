@@ -6,6 +6,20 @@ export const PDF_SEARCH_MATCH_LIMIT = 1000;
 /** Normalize complete grapheme clusters so composition and compatibility expansions retain source offsets. */
 type SearchIndex = { text: string; starts?: number[]; ends?: number[] };
 export function normalizePdfSearchText(source: string): SearchIndex {
+  const index = normalizedCharacters(source);
+  if (!/[^\S ]|\s{2}/u.test(index.text)) return index;
+  // Words stand together also where a line of the page ends between them.
+  const starts: number[] = [], ends: number[] = [];
+  let text = '';
+  for (let at = 0; at < index.text.length;) {
+    let to = at + 1;
+    const blank = /\s/u.test(index.text[at]); if (blank) while (to < index.text.length && /\s/u.test(index.text[to])) to++;
+    text += blank ? ' ' : index.text[at];
+    starts.push(index.starts?.[at] ?? at); ends.push(index.ends?.[to - 1] ?? to); at = to;
+  }
+  return { text, starts, ends };
+}
+function normalizedCharacters(source: string): SearchIndex {
   // Plain Latin and Japanese text without combining marks or ligatures keeps
   // one UTF-16 unit per character. No offset tables are needed for these pages.
   if (/^[\t\n -~\u3041-\u3096\u30a1-\u30fa\u4e00-\u9fff\uff01-\uff5e]*$/u.test(source))
@@ -41,7 +55,7 @@ export function findPdfTextMatches(source: string, query: string, limit = PDF_SE
   if (source.length > PDF_SEARCH_PAGE_LIMIT) throw new Error('pdf-search-page-too-large');
   if (query.length > 4096) throw new Error('pdf-search-query-too-large');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PDF_SEARCH_MATCH_LIMIT) throw new Error('pdf-search-limit');
-  const needle = query.normalize('NFKC').toLocaleLowerCase('und');
+  const needle = query.normalize('NFKC').toLocaleLowerCase('und').replace(/\s+/gu, ' ');
   if (!needle.trim()) return { matches: [], limited: false };
   const saved = page && indexes.get(page);
   const index = saved && saved.source === source ? saved.index : normalizePdfSearchText(source);

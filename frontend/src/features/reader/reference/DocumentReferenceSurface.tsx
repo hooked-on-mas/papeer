@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import type { Page } from '../../../runtime/edits/contracts';
-import type { CanonicalPdfAsset } from '../pdf/canonicalPdfResource';
+import type { OpenPdfAsset } from '../pdf/openPdfs';
 import type { CanonicalManagedInputBundle } from '../input/canonicalManagedInput';
 import type { ReferenceMeasurement } from './referenceMeasurement';
 import { CanonicalPageAnnotations } from '../annotations/CanonicalPageAnnotations';
@@ -9,7 +9,7 @@ import { ReferencePaperPane } from '../DocumentPaperPane';
 
 /** Deliberately contains no editing, selection, capture or annotation writer callbacks. */
 export type DocumentReferenceView = {
-  page: Page; asset: CanonicalPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void;
+  page: Page; asset: OpenPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void;
   inputBundle: CanonicalManagedInputBundle; paneRef: RefObject<HTMLDivElement | null>; scopeRef: RefObject<HTMLDivElement | null>;
   pointerLease: object; zoom: number; setZoom(value: number): void; allowTouch(): boolean; allowContinuation(): boolean;
   reportMeasurement(measurement: ReferenceMeasurement): void;

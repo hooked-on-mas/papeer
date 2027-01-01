@@ -8,7 +8,8 @@ import { originalForTranslatedPage } from '../readerSurfaceModel.ts';
 import { resolveAnnotationLocation, type AnnotationLocationRequest } from './annotationLocation.ts';
 import type { ReadingMark } from './readingShelf.ts';
 
-type NavigationTarget = CitationTarget & { reading?: Pick<ReadingMark, 'place' | 'time' | 'toEnd'> };
+type NavigationTarget = CitationTarget & { reading?: Pick<ReadingMark, 'place' | 'time' | 'toEnd'>;
+  /** Words to look up and mark on that page, once: going back to it later does not search again. */ find?: string };
 
 export type ContentCloseGuard = { prepareClose(): Promise<boolean>; canClose(): boolean };
 type ContentRegistration = { documentId: string; guard: ContentCloseGuard; kind: 'loading' | 'error' | 'controller' };
@@ -103,13 +104,13 @@ export class ContentNavigationSession {
   };
   /** Read-only inspection of a logically deleted item from the recovery list. */
   openDeletedDocument = (id: string, catalogVersion?: string) => this.navigate(id, null, false, catalogVersion, true);
-  openCitation = (value: CitationTarget): Promise<ContentNavigationResult> => {
+  openCitation = (value: CitationTarget, find?: string): Promise<ContentNavigationResult> => {
     let target: CitationTarget;
     try { target = parseMarkdownCitationUri(formatMarkdownCitationUri(value))!; }
     catch { return Promise.resolve(this.blocked('citation-invalid')); }
     if (!target) return Promise.resolve(this.blocked('citation-invalid'));
     if (target.libraryId !== this.repository.scope.libraryId) return Promise.resolve(this.blocked('library-mismatch'));
-    return this.navigate(target.documentId, target, false, this.state.catalogVersion ?? undefined);
+    return this.navigate(target.documentId, find ? { ...target, find } : target, false, this.state.catalogVersion ?? undefined);
   };
   openAnnotation = (value: AnnotationLocationRequest, catalogVersion?: string | null): Promise<ContentNavigationResult> => {
     let request: AnnotationLocationRequest;
@@ -233,8 +234,9 @@ export class ContentNavigationSession {
         : forward ? this.state.forward.slice(0, -1) : id !== source ? [] : [...this.state.forward];
       if (id !== source) { this.current = undefined; this.everRegistered = false; }
       // Resume is a one-time landing. History should reopen the position reached after reading on.
+      const place: NavigationTarget | null = target && structuredClone(target); delete place?.find;
       this.currentRoute = freezeRequest({ documentId: id, catalogVersion: catalogVersion ?? null,
-        ...(target && !target.reading ? { target: structuredClone(target) } : {}), ...(annotation ? { annotation: structuredClone(annotation) } : {}) });
+        ...(place && !place.reading ? { target: place } : {}), ...(annotation ? { annotation: structuredClone(annotation) } : {}) });
       this.update({ documentId: id, catalogVersion: catalogVersion ?? null, citation, back: Object.freeze(back), forward: Object.freeze(nextForward), error: '' });
       if (!restoreCurrent && !allowDeleted) this.selectionObserver?.(id);
       return { status: 'applied' };

@@ -1,4 +1,5 @@
 import { isNoteTemplate, noteTemplateMetadata, validateTemplateInput } from '../../runtime/markdown/noteTemplates.ts';
+import { isSummary } from '../../runtime/markdown/summaries.ts';
 import { analyzeMarkdownImages } from '../../runtime/markdown/markdownImages.ts';
 import type { ContentRepository, EditIntentRepository } from '../../runtime/edits/ports.ts';
 import type { ContentPublication, DeletionRecord, DocumentSnapshot, EditIntent, Folder, HistoryRecord, ItemLink, LibraryChange, LibraryEditBatch, LibraryItem, LibrarySnapshot, ResolutionBatch } from '../../runtime/edits/contracts.ts';
@@ -13,7 +14,7 @@ import {
   libraryOwnedAppendPosition, moveLibraryFolder, moveLibraryItems, removeLibraryFolder, removeLibraryLinks,
   renameLibraryFolder, renameLibraryItem, resolveLibraryDeleteTargets, restoreDeletedLibraryItems,
   setLibraryItemsRead, updateLibraryBibliography, updateLibraryTags,
-  type LibraryBibliographyField, type LibraryBibliographyValues, type LibraryDeleteMode, type LibraryTagsUpdate,
+  type LibraryBibliographyField, type LibraryBibliographyValues, type LibraryDeleteMode, type LibraryTagsUpdate, validBibliography,
 } from './canonicalLibraryOperations.ts';
 import { deletedContent, type DeletedContent } from './recovery/deletedContent.ts';
 import { LibraryQuerySession, type LibraryCorpusPort, type LibraryQueryPreferencePort } from './query/LibraryQuerySession.ts';
@@ -27,12 +28,14 @@ export type LibraryCreateInput = { kind: 'markdown' | 'notebook'; title: string;
 export type LibraryCreateIdentity = { itemId: string; contentVersion: string; batchId: string };
 export type LibraryRepository = EditIntentRepository & Pick<ContentRepository, 'publish'> & Partial<Pick<ContentRepository, 'storeResource' | 'readResource'>>;
 export type LibraryAttachmentInput = { ownerId: string; name: string; mediaType: string } & ({ bytes: Uint8Array } | { read: () => Promise<Uint8Array> });
-/** inferTitle: a guess at the paper's title from the PDF bytes; null, an error or a blank answer keeps the file name. */
-export type LibraryPdfInput = { name: string; folderId?: string | null; inferTitle?: (bytes: Uint8Array) => Promise<string | null> } & ({ bytes: Uint8Array } | { read: () => Promise<Uint8Array> });
+/** What a PDF says of itself. Without a title it keeps the file name; of `metadata` only valid bibliography is taken. */
+export type LibraryPdfDetails = { title: string | null; metadata?: Partial<Record<LibraryBibliographyField, string>> };
+/** inspect: reads these details from the PDF bytes; an error is the same as finding none. */
+export type LibraryPdfInput = { name: string; folderId?: string | null; inspect?: (bytes: Uint8Array) => Promise<LibraryPdfDetails> } & ({ bytes: Uint8Array } | { read: () => Promise<Uint8Array> });
 type AttachmentState = { filename: string; ownerId: string; pdf?: boolean; phase: 'reading' | 'resource' | 'failed' | 'publication'; error: string };
 type AttachmentSource = { ownerId: string; name: string; mediaType: string; bytes?: Uint8Array; read?: () => Promise<Uint8Array>;
   itemId: string; resourceId: string; batchId: string; hash?: string;
-  inferTitle?: (bytes: Uint8Array) => Promise<string | null>; title?: string;
+  inspect?: (bytes: Uint8Array) => Promise<LibraryPdfDetails>; title?: string; metadata?: Record<string, string>;
   pdf?: { folderId: string | null; contentVersion: string; pages?: DocumentSnapshot['pages'] } };
 export type LibrarySessionState = {
   ready: boolean; busy: boolean; items: readonly LibraryItem[]; templates: readonly LibraryItem[]; heads: readonly string[];
@@ -508,9 +511,10 @@ export class LibrarySession {
         source.bytes = Uint8Array.from(bytes);
       }
       if (!source.bytes.length) throw new Error('library-attachment-empty');
-      if (source.pdf && source.inferTitle && source.title === undefined) {
-        source.title = await source.inferTitle(source.bytes).then(title => title?.trim() ?? '', () => '');
+      if (source.pdf && source.inspect && source.title === undefined) {
+        const details = await source.inspect(source.bytes).catch(() => null);
         if (!current()) return false;
+        source.title = details?.title?.trim() ?? ''; source.metadata = validBibliography(details?.metadata ?? {});
       }
       this.update({ attachment: { filename: source.name, ownerId: source.ownerId, pdf: !!source.pdf, phase: 'resource', error: '' } });
       source.hash ??= await resourceHash(source.bytes);
@@ -542,7 +546,7 @@ export class LibrarySession {
       if (!source.pdf && value.items.find(item => item.id === source.ownerId)?.kind === 'attachment') throw new Error('library-owner-invalid');
       const position = source.pdf ? libraryAppendPosition(value, source.pdf.folderId) : libraryOwnedAppendPosition(value, source.ownerId);
       const item: LibraryItem = { id: source.itemId, kind: source.pdf ? 'pdf' : 'attachment', title: source.title || source.name, ownerId: source.pdf ? null : source.ownerId,
-        folderId: source.pdf?.folderId ?? null, resourceId: source.resourceId, position, tags: [], read: false, metadata: {} };
+        folderId: source.pdf?.folderId ?? null, resourceId: source.resourceId, position, tags: [], read: false, metadata: { ...source.metadata } };
       this.install({ libraryBatch: { kind: 'library', id: source.batchId, libraryId: value.id, targetId: value.id,
         parents: [value.version], changes: [{ type: 'put-item', item }] },
         ...(source.pdf ? { content: { kind: 'document' as const, id: source.itemId, version: source.pdf.contentVersion, pages: source.pdf.pages!, deletedPages: [] } } : {}) });
@@ -650,8 +654,18 @@ export class LibrarySession {
     const stableValues = structuredClone(values), stableExpected = expectedMetadata ? structuredClone(expectedMetadata) : undefined;
     return this.changeItems(snapshot => updateLibraryBibliography(snapshot, itemId, stableValues, stableExpected));
   };
-  restoreDeleted = (deletionId: string): Promise<boolean> =>
-    this.changeItems(snapshot => restoreDeletedLibraryItems(snapshot, deletionId));
+  restoreDeleted = async (deletionId: string): Promise<boolean> => {
+    let restoredIds: readonly string[] = [];
+    if (!await this.changeItems(snapshot => {
+      restoredIds = snapshot.deletions.find(record => record.id === deletionId)?.itemIds ?? [];
+      return restoreDeletedLibraryItems(snapshot, deletionId);
+    })) return false;
+    // A paper shows one summary, so one that is asked back changes places with the one made after it.
+    const live = this.state.items.filter(item => item.ownerId && isSummary(item)), back = live.filter(item => restoredIds.includes(item.id));
+    const replaced = live.filter(item => !back.includes(item) && back.some(value => value.ownerId === item.ownerId)).map(item => item.id);
+    if (replaced.length) await this.deleteItems(replaced);
+    return true;
+  };
   cancelCreate = async (): Promise<boolean> => {
     if (this.attachmentSource) return this.cancelAttachment();
     if (!this.active() || this.working) return false;

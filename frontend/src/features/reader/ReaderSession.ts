@@ -14,6 +14,8 @@ export type ReaderLocation = { pageId: string; toEnd: boolean; place: ReadingPla
 export type SavedReaderState = { version: 1; pageId: string; zoom: ReaderZoom; placement: 'center' | 'right';
   /** Whether the reader picked the zoom. Absent in earlier records, where a saved scale counts as picked. */
   zoomChosen?: boolean;
+  /** Whether the reader picked 原文・訳文・左右. Absent in earlier records, where only 左右 can have been picked for certain. */
+  displayChosen?: boolean;
   positions: Record<string, ReaderPlace>; back: ReaderLocation[]; forward: ReaderLocation[];
   activeSurface?: ReaderSurface; display?: ReaderDisplay; translatedOnly?: boolean; surfacePageId?: string | null;
   /** Optional only when reading an earlier v1 record; new writes always preserve the current destination. */
@@ -24,8 +26,8 @@ export interface ReaderStatePort<T = SavedReaderState> {
   read(documentId: string): unknown;
   write(documentId: string, state: T): void;
 }
-export type ReaderState = Omit<SavedReaderState, 'version' | 'landing' | 'zoomChosen'> & {
-  zoomChosen: boolean;
+export type ReaderState = Omit<SavedReaderState, 'version' | 'landing' | 'zoomChosen' | 'displayChosen'> & {
+  zoomChosen: boolean; displayChosen: boolean;
   activeSurface: ReaderSurface; display: ReaderDisplay; translatedOnly: boolean; surfacePageId: string | null; translationStatus: TranslationStatus;
   filterPending: boolean; filterCandidateCount: number;
   reference: ReaderReferenceState;
@@ -74,6 +76,7 @@ function readSaved(value: unknown): SavedReaderState | null {
     || value.display !== undefined && !['original', 'translated', 'split'].includes(String(value.display))
     || value.translatedOnly !== undefined && typeof value.translatedOnly !== 'boolean'
     || value.zoomChosen !== undefined && typeof value.zoomChosen !== 'boolean'
+    || value.displayChosen !== undefined && typeof value.displayChosen !== 'boolean'
     || value.surfacePageId !== undefined && value.surfacePageId !== null && !validId(value.surfacePageId)) throw new Error('invalid-reader-state');
   return structuredClone(value) as SavedReaderState;
 }
@@ -93,6 +96,7 @@ export class ReaderSession {
   private readonly canNavigate: () => boolean;
   private readonly canReposition: () => boolean;
   private readonly canRebind: () => boolean;
+  private readonly roomForBoth: (placement: 'center' | 'right') => boolean;
   private state: ReaderState;
   private pages: string[] = [];
   private previousOrder: string[] = [];
@@ -112,21 +116,27 @@ export class ReaderSession {
   private readonly progress?: (state: ReaderLocation, number: number, total: number) => void;
   private protectFailedRead = false;
 
-  /** `canNavigate`: the reader may move the view. `canRebind`: the view may take over changed pages (by default the same). */
-  constructor({ scope, documentId, persistence, canNavigate, canReposition, canRebind, progress }: {
+  /**
+   * `canNavigate`: the reader may move the view. `canRebind`: the view may take over changed pages (by default the same).
+   * `roomForBoth`: the pane is wide enough to open a translated document in 左右.
+   */
+  constructor({ scope, documentId, persistence, canNavigate, canReposition, canRebind, roomForBoth, progress }: {
     progress?: (state: ReaderLocation, number: number, total: number) => void;
     scope: EditScope; documentId: string; persistence: ReaderStatePort; canNavigate: () => boolean; canReposition?: () => boolean; canRebind?: () => boolean;
+    roomForBoth?: (placement: 'center' | 'right') => boolean;
   }) {
     if (!sameScope(scope, persistence.scope)) throw new Error('reader-state-scope');
     if (!validId(documentId)) throw new Error('reader-document-id');
     this.scope = Object.freeze({ ...scope }); this.documentId = documentId;
     this.progress = progress; this.persistence = persistence; this.canNavigate = canNavigate; this.canReposition = canReposition ?? canNavigate; this.canRebind = canRebind ?? canNavigate;
+    this.roomForBoth = roomForBoth ?? (() => false);
     let saved: SavedReaderState | null = null, error = '';
     try { saved = readSaved(persistence.read(documentId)); }
     catch (cause) { error = String(cause); this.protectFailedRead = true; }
     this.state = immutable({ pageId: saved?.pageId ?? '', zoom: saved?.zoom ?? { kind: 'fit-page' },
       zoomChosen: saved ? saved.zoomChosen ?? saved.zoom.kind === 'scale' : false, placement: saved?.placement ?? 'center',
-      activeSurface: saved?.activeSurface ?? 'original', display: saved?.display ?? 'original', translatedOnly: saved?.translatedOnly ?? false,
+      activeSurface: saved?.activeSurface ?? 'original', display: saved?.display ?? 'original',
+      displayChosen: saved ? saved.displayChosen ?? saved.display === 'split' : false, translatedOnly: saved?.translatedOnly ?? false,
       surfacePageId: saved?.surfacePageId ?? saved?.pageId ?? null, translationStatus: 'missing',
       filterPending: false, filterCandidateCount: 0,
       reference: { mode: 'follow-active', target: null, targetGeneration: 0, zoom: { kind: 'fit-page' }, place: null, landingId: 0 },
@@ -147,7 +157,8 @@ export class ReaderSession {
     return this.state.translatedOnly ? this.pages.filter(id => !!this.resolvePage('translated', id)) : [...this.pages];
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  get minimumZoom() { const value = this.state.surfacePageId ? this.viewports.get(this.state.surfacePageId) : undefined;
+  /** In 左右 a page that is not there on the active side is zoomed by the one beside it. */
+  get minimumZoom() { const value = this.viewports.get(this.state.surfacePageId ?? this.state.pageId);
     return value ? Math.min(4, value.fitPageWidth / value.fitWidth) : 0; }
   get numericZoom() { return this.state.zoom.kind === 'fit-page' ? 0 : this.state.zoom.value; }
   get actualZoom() { return this.state.zoom.kind === 'fit-page' ? this.minimumZoom : Math.max(this.minimumZoom, this.state.zoom.value); }
@@ -234,12 +245,13 @@ export class ReaderSession {
         this.update({ filterPending: true, filterCandidateCount: candidates.length });
       if (!deferInitialFilter) return false;
     }
-    const changed = !this.model || readerSurfaceSignature(document) !== readerSurfaceSignature(this.model);
+    const opening = !this.model, changed = !this.model || readerSurfaceSignature(document) !== readerSurfaceSignature(this.model);
     if (changed && this.model && !this.canRebind()) return false;
     if (!deferInitialFilter) this.pendingFilterDocument = null;
     this.model = immutable(structuredClone(document));
     this.translations = readerTranslationPages(this.model);
     if (changed) this.viewports.clear();
+    if (opening) this.openInDefaultDisplay(candidates.length > 0);
     this.reconcile(document.pages.map(page => page.id), filterMove && !deferInitialFilter ? candidates[0] : forced,
       Object.fromEntries([...document.pages, ...(document.translation?.pages ?? [])].map(page => [page.id, page.backgroundRevision])));
     if (forced && forcedSurface && (this.state.activeSurface !== forcedSurface
@@ -258,6 +270,16 @@ export class ReaderSession {
     if (!deferInitialFilter && (this.state.filterPending || this.state.filterCandidateCount !== candidates.length))
       this.update({ filterPending: false, filterCandidateCount: candidates.length });
     return true;
+  }
+  /**
+   * Until the reader picks a display, a document with a translation opens in 左右 where there is room for it. Only on
+   * opening: a translation that arrives, or a pane that is resized, does not change what is being read.
+   */
+  private openInDefaultDisplay(translated: boolean) {
+    if (this.state.displayChosen) return;
+    const display = translated && this.roomForBoth(this.state.placement) ? 'split'
+      : this.state.display === 'split' ? this.state.activeSurface : this.state.display;
+    if (display !== this.state.display) this.update({ display });
   }
   retryFilteredNavigation = (): ReaderSurfaceResult => {
     const candidate = this.pendingFilterDocument;
@@ -363,13 +385,14 @@ export class ReaderSession {
   }
   /**
    * The pages stand one under another and the view has come to another one: it becomes the page being read, at the
-   * place it is shown at. Nothing is scrolled, and unlike a jump it is no entry of the history.
+   * place it is shown at. Nothing is scrolled, and unlike a jump it is no entry of the history. In 左右 it can be a
+   * page that is not there on the active side, which has no place to remember.
    */
   follow(pageId: string, at: ReadingPlace): boolean {
     if (pageId === this.state.pageId || !place(at) || this.pendingFilterDocument || !this.navigationPageIds.includes(pageId)) return false;
-    const target = this.target(pageId, this.state.activeSurface, false, { x: at.x, y: at.y }), actual = this.actualId(pageId, this.state.activeSurface);
-    if (!actual || !this.admit(target)) return false;
-    this.land(target, { positions: this.positionsWith(actual, { x: at.x, y: at.y, ...this.revision(target.backgroundRevision) }), error: '' }, true, true);
+    const actual = this.actualId(pageId, this.state.activeSurface), target = this.target(pageId, this.state.activeSurface, false, actual ? { x: at.x, y: at.y } : null);
+    if (!actual && this.state.display !== 'split' || !this.admit(target)) return false;
+    this.land(target, { ...(actual ? { positions: this.positionsWith(actual, { x: at.x, y: at.y, ...this.revision(target.backgroundRevision) }) } : {}), error: '' }, true, true);
     return true;
   }
   first(): boolean { if (this.pendingFilterDocument) return this.retryFilteredNavigation().status === 'applied';
@@ -388,9 +411,13 @@ export class ReaderSession {
   setDisplay(display: ReaderDisplay): ReaderSurfaceResult {
     if (!['original', 'translated', 'split'].includes(display)) return { status: 'blocked', reason: 'reader-display' };
     if (!this.canNavigate()) return { status: 'blocked', reason: 'reader-input-active' };
-    if (display === this.state.display) return { status: 'unchanged' };
+    if (display === this.state.display) {
+      // Picking the display already shown is still a choice: it is how the document opens from now on.
+      if (!this.state.displayChosen) this.update({ displayChosen: true }, true, true);
+      return { status: 'unchanged' };
+    }
     if (display !== 'split' && display !== this.state.activeSurface) this.setSurface(display);
-    this.land(this.currentLocation(), { display, error: '' }); return { status: 'applied' };
+    this.land(this.currentLocation(), { display, displayChosen: true, error: '' }); return { status: 'applied' };
   }
   setTranslatedOnly(translatedOnly: boolean): ReaderSurfaceResult {
     if (typeof translatedOnly !== 'boolean') return { status: 'blocked', reason: 'reader-filter' };
@@ -405,7 +432,8 @@ export class ReaderSession {
     }
     return { status: 'applied' };
   }
-  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string, toEnd = false): ReaderSurfaceResult {
+  /** `recordHistory` is off for the last part of a jump that is in the history already. */
+  jumpSurface(surface: ReaderSurface, actualPageId: string, at?: ReadingPlace, backgroundRevision?: string, toEnd = false, recordHistory = true): ReaderSurfaceResult {
     if (!this.canNavigate()) return { status: 'blocked', reason: 'reader-input-active' };
     if (!['original', 'translated'].includes(surface) || !validId(actualPageId) || at !== undefined && !place(at))
       return { status: 'blocked', reason: 'reader-location' };
@@ -422,7 +450,7 @@ export class ReaderSession {
     if (current.pageId === pageId && this.state.activeSurface === surface && (current.place || current.toEnd === target.toEnd)
       && current.backgroundRevision === target.backgroundRevision && JSON.stringify(current.place) === JSON.stringify(target.place)
       && (!this.state.translatedOnly || this.navigationPageIds.includes(pageId))) return { status: 'unchanged' };
-    this.navigate(target);
+    this.navigate(target, recordHistory);
     if (this.state.display !== 'split' && this.state.display !== surface) this.update({ display: surface }, true, true);
     return { status: 'applied' };
   }
@@ -589,11 +617,11 @@ export class ReaderSession {
   flush(): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     if (!this.dirty || !this.state.pageId) return;
-    const { pageId, zoom, zoomChosen, placement, positions, back, forward } = this.state;
+    const { pageId, zoom, zoomChosen, displayChosen, placement, positions, back, forward } = this.state;
     try {
       if (!sameScope(this.scope, this.persistence.scope)) throw new Error('reader-state-scope');
       const current = this.currentLocation();
-      const saved: SavedReaderState = { version: 1, pageId, zoom, zoomChosen, placement, positions, back, forward,
+      const saved: SavedReaderState = { version: 1, pageId, zoom, zoomChosen, displayChosen, placement, positions, back, forward,
         activeSurface: this.state.activeSurface, display: this.state.display, translatedOnly: this.state.translatedOnly, surfacePageId: this.state.surfacePageId,
         landing: { toEnd: current.toEnd, place: current.place, ...this.surfaceFields(this.state.activeSurface, this.state.surfacePageId), ...this.revision(current.backgroundRevision) } };
       this.persistence.write(this.documentId, structuredClone(saved));

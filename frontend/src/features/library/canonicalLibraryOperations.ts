@@ -1,5 +1,6 @@
 import type { ItemLink, LibraryItem, LibrarySnapshot, LibraryChange } from '../../runtime/edits/contracts.ts';
 import { canonicalJson, deletedItemIds, EditRejected } from '../../runtime/edits/editModel.ts';
+import { isSummary } from '../../runtime/markdown/summaries.ts';
 import { PY_SPACE, pyStrip } from '../../lib/pyWhitespace.ts';
 import { validateId } from '../../runtime/edits/contracts.ts';
 
@@ -220,7 +221,7 @@ export function detachLibraryNotes(snapshot: LibrarySnapshot, ids: readonly stri
   const items = liveItems(snapshot, ids);
   const byId = new Map(snapshot.items.map(item => [item.id, item]));
   for (const item of items) {
-    if (!item.ownerId || !['markdown', 'notebook'].includes(item.kind)) throw new EditRejected('library-detach-invalid');
+    if (!item.ownerId || !['markdown', 'notebook'].includes(item.kind) || isSummary(item)) throw new EditRejected('library-detach-invalid');
     const owner = liveItems(snapshot, [item.ownerId])[0];
     if (owner.ownerId !== null) throw new EditRejected('library-owner-invalid');
   }
@@ -237,7 +238,8 @@ export function resolveLibraryDeleteTargets(snapshot: LibrarySnapshot, itemIds: 
   const detachingNotes: LibraryItem[] = [];
   for (const item of snapshot.items) {
     if (deletedAlready.has(item.id) || deleteSet.has(item.id) || !item.ownerId || !deleteSet.has(item.ownerId)) continue;
-    if (item.kind === 'attachment' || childNotes === 'delete') deleteSet.add(item.id);
+    // A summary is about its paper, so it never stays behind as a note of its own.
+    if (item.kind === 'attachment' || isSummary(item) || childNotes === 'delete') deleteSet.add(item.id);
     else detachingNotes.push(item);
   }
   return { deleteIds: [...deleteSet], detachingNotes };
@@ -350,6 +352,13 @@ export function normalizeBibliographyField(field: LibraryBibliographyField, valu
   if (field === 'doi') return typedDoi(value);
   if (field === 'arxiv_id') return cleanArxivId(value);
   throw new EditRejected('library-bibliography-unsupported');
+}
+
+/** What of these a person could have typed in as well; the rest is dropped. */
+export function validBibliography(values: LibraryBibliographyValues): Record<string, string> {
+  return Object.fromEntries(BIBLIOGRAPHY_FIELDS.flatMap(field => {
+    try { const value = normalizeBibliographyField(field, values[field] ?? ''); return value ? [[field, value]] : []; } catch { return []; }
+  }));
 }
 
 export function updateLibraryBibliography(snapshot: LibrarySnapshot, itemId: string, values: LibraryBibliographyValues,

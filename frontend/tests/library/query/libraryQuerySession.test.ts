@@ -35,9 +35,18 @@ test('query preference write failure retains the exact query for retry and rejec
   const restored = new LibraryQuerySession(undefined, () => true, port, scope); await restored.setCatalog([item('a', 'Alpha')]); assert.deepEqual(restored.getSnapshot().query, expected);
 });
 
+test('a sorted or filtered list has no summary rows; searching still finds them', async () => {
+  const summary = { kind: 'markdown' as const, tags: ['t'], metadata: { 'papeer.summary': 'v1' } };
+  const query = new LibraryQuerySession(); await query.setCatalog([item('pdf', 'Paper', { kind: 'pdf', tags: ['t'] }), item('note', 'メモ', { ownerId: 'pdf' }),
+    item('summary', '要約', { ...summary, ownerId: 'pdf' }), item('alone', '要約', summary)]);
+  await query.setQuery({ sort: 'title' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'note', 'pdf']);
+  await query.setQuery({ tag: 't' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'pdf']);
+  await query.setQuery({ tag: '', text: '要約' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'summary']);
+});
+
 test('library query combines normalized AND metadata, exact tag/read filters and deterministic ordering without catalog mutation', async () => {
-  const values = [item('b', 'Ａlpha', { tags: ['Tag'], metadata: { author: 'SMITH', year: '2023' }, read: true }),
-    item('a', 'alpha', { tags: ['Tag'], metadata: { author: 'Smith', year: '2024' }, read: true }), item('c', 'other')];
+  const values = [item('b', 'Ａlpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'SMITH', year: '2023' }, read: true }),
+    item('a', 'alpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'Smith', year: '2024' }, read: true }), item('c', 'other')];
   const original = structuredClone(values), query = new LibraryQuerySession(); await query.setCatalog(values);
   await query.setQuery({ text: 'ａｌｐｈａ SMITH', tag: 'Tag', read: 'read', sort: 'title' });
   assert.deepEqual(query.getSnapshot().ids, ['a', 'b']);
@@ -45,6 +54,15 @@ test('library query combines normalized AND metadata, exact tag/read filters and
   await query.setQuery({ tag: 'tag' }); assert.deepEqual(query.getSnapshot().ids, []);
   await query.clear(); assert.equal(query.getSnapshot().flat, false); assert.deepEqual(query.getSnapshot().ids, ['a', 'b', 'c']);
   assert.deepEqual(values, original);
+});
+
+test('the reading state picks out papers only, whichever way it is set', async () => {
+  const query = new LibraryQuerySession();
+  await query.setCatalog([item('new', 'new', { kind: 'pdf' }), item('done', 'done', { kind: 'pdf', read: true }), item('note', 'note'),
+    item('marked', 'a note marked read before', { read: true }), item('book', 'book', { kind: 'notebook' }), item('file', 'file', { kind: 'attachment', ownerId: 'new' })]);
+  await query.setQuery({ read: 'unread' }); assert.deepEqual(query.getSnapshot().ids, ['new']); assert.equal(query.getSnapshot().flat, true);
+  await query.setQuery({ read: 'read' }); assert.deepEqual(query.getSnapshot().ids, ['done']);
+  await query.setQuery({ read: 'all' }); assert.equal(query.getSnapshot().ids.length, 6);
 });
 
 test('new query, clear and catalog replacement invalidate late corpus replies even when acquisition ignores abort', async () => {
@@ -190,6 +208,37 @@ test('content matches carry a one-line excerpt with its page; name-only matches 
   // Matched by name only: no excerpt, the row stays as it was.
   assert.equal(state.snippets.c, undefined);
   await query.setQuery({ scope: 'metadata' }); assert.deepEqual(query.getSnapshot().snippets, {});
+});
+
+test('ordering by matches counts the words, puts them as typed first, and settles once everything has been read', async () => {
+  const body = (itemId: string, ...texts: string[]): LibraryCorpusEntry => ({ itemId, status: 'complete', text: texts.join('\n'), segments: texts.map(text => ({ text, kind: 'body' })) });
+  const entries = [body('few', 'path planning'), body('apart', 'path path path path, then planning'), body('many', 'a path', 'planning of a path\nplanning, path planning'), body('none', 'path')];
+  let finish = () => {};
+  const query = new LibraryQuerySession({ read: async (_, __, report) => { for (const entry of entries) report!(entry); await new Promise<void>(resolve => { finish = resolve; }); return []; } });
+  await query.setCatalog(entries.map(({ itemId }, position) => item(itemId, itemId, { position })));
+  // Descending belongs to the other orders: the most matches are always at the top.
+  const work = query.setQuery({ scope: 'content', text: 'Path planning', sort: 'matches', descending: true });
+  await new Promise(resolve => setTimeout(resolve, 130));
+  assert.deepEqual(query.getSnapshot().ids, ['few', 'apart', 'many'], 'rows do not move while results still come in');
+  finish(); await work; assert.deepEqual(query.getSnapshot().ids, ['many', 'few', 'apart']);
+  // The excerpt is from where the words stand together, and says how often they do elsewhere.
+  const { hit, more } = query.getSnapshot().snippets.many; assert.deepEqual([hit, more], ['path planning', 1]);
+  assert.deepEqual([query.getSnapshot().snippets.apart.more, query.getSnapshot().snippets.apart.apart], [4, true]);
+  await query.setQuery({ text: '' }); assert.equal(query.getSnapshot().flat, false); assert.deepEqual(query.getSnapshot().ids, ['few', 'apart', 'many', 'none']);
+  assert.equal(decodeLibraryQuery({ ...query.getSnapshot().query }).sort, 'matches');
+});
+
+test('a word the translation keeps is counted once, on the side the excerpt is from', async () => {
+  const part = (text: string, surface: 'original' | 'translated') => ({ text, kind: 'body' as const, place: { pageId: surface, backgroundRevision: 'rev', surface, number: 1 } });
+  const entry = (itemId: string, ...segments: ReturnType<typeof part>[]): LibraryCorpusEntry => ({ itemId, status: 'complete', text: segments.map(segment => segment.text).join('\n'), segments });
+  const query = new LibraryQuerySession({ read: async () => [entry('translated', part('PPO and PPO', 'original'), part('PPO と PPO を使う', 'translated')), entry('plain', part('PPO, PPO, PPO', 'original'))] });
+  await query.setCatalog([item('translated', 'A', { position: 0 }), item('plain', 'B', { position: 1 })]);
+  await query.setQuery({ scope: 'content', text: 'PPO', sort: 'matches' });
+  const { ids, snippets } = query.getSnapshot();
+  assert.deepEqual(ids, ['plain', 'translated']); assert.deepEqual([snippets.translated.more, snippets.plain.more], [1, 2]);
+  await query.setQuery({ text: '使う' }); assert.deepEqual([query.getSnapshot().snippets.translated.place?.surface, query.getSnapshot().snippets.translated.more], ['translated', 0]);
+  // Found only across the two sides, it is still found.
+  await query.setQuery({ text: 'and 使う' }); assert.deepEqual(query.getSnapshot().ids, ['translated']);
 });
 
 test('widening keeps titles available while body results come in, and ignores a cancelled scan', async () => {

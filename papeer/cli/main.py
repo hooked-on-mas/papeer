@@ -217,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--full", action="store_true", help="全ページを対象にします")
     ai_options(child)
     child.add_argument("--replace", action="store_true",
-                       help="要約を AI に作り直させ、新しい要約ノートにします（前のノートは残ります。--no-wait とは併用不可）")
+                       help="要約を AI に作り直させ、前の要約ノートと入れ替えます（前のものは restore で戻せます。--no-wait とは併用不可）")
 
     child = command(sub, "rename", commands.cmd_rename, "資料かフォルダーの名前を変えます", writes=True)
     item(child, "資料の ID、フォルダーは ID かパス")

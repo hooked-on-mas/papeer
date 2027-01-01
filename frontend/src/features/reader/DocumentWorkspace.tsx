@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import type { DocumentLibraryView } from './DocumentLibraryConnection';
 import { ReaderWorkspace } from './ReaderWorkspace';
 import { SurfaceGestureGate } from './input/surfaceGestureGate';
 import { hasOtherPdfPointerContact, hasPdfPointerContact, isPdfPointerDraining } from './input/usePdfPointerInput';
 import { DocumentReferenceSurface } from './reference/DocumentReferenceSurface';
 import { CanonicalPdfOutline } from './pdf/CanonicalPdfOutline';
-import { FinishedPill } from './navigation/FinishedPill';
 import { ReaderBackPill } from './navigation/ReaderBackPill';
 
 /** One editor is placed in either column. A reference borrows only its read model. */
@@ -58,9 +57,8 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
   const backPill = !view.loading && view.pageCount > 0
     ? <ReaderBackPill key={view.documentId} back={view.back} pageNumber={view.pageIndex + 1} goBack={view.goBack} /> : null;
   // The back button sits over the pages, never over the outline.
-  const resume = view.resumeReading, finished = view.finished;
+  const resume = view.resumeReading;
   const reading = <div className="relative flex h-full min-h-0 min-w-0 flex-1">{panes}{backPill}
-    {finished && !resume && !view.loading && <FinishedPill key={`finished:${view.documentId}`} {...finished} raised={!!view.back} />}
     {resume && <div className="absolute inset-x-2 bottom-4 z-20 mx-auto flex w-fit max-w-full items-center gap-2 rounded-lg bg-popover py-1 pr-1 pl-3 text-xs text-popover-foreground shadow-float">
       <span>{resume.mark.device}で{resume.mark.surface === 'translated' ? '訳文の' : ''}{resume.mark.number}ページまで読みました</span>
       <button type="button" className="min-h-8 shrink-0 rounded-md bg-primary px-3 font-medium text-primary-foreground touch:min-h-10" onClick={resume.open}>続きから読む</button>
@@ -77,6 +75,11 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
       ? <DocumentReferenceSurface view={view.reference.view} /> : <div role="status">{view.reference.reason}</div>}</section>} />;
 }
 
+/** A mouse press on the pane's own scrollbar: it moves the pages and presses nothing. */
+function onScrollbar({ target, nativeEvent: { offsetX, offsetY } }: ReactMouseEvent): boolean {
+  return target instanceof HTMLElement && target.hasAttribute('data-pdf-scroller') && (offsetX >= target.clientWidth || offsetY >= target.clientHeight);
+}
+
 function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: {
   view: DocumentLibraryView; surface: 'original' | 'translated'; renderSurface(view: DocumentLibraryView): ReactNode;
   gate: RefObject<SurfaceGestureGate>; suppressClick: RefObject<boolean>;
@@ -84,13 +87,15 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
   const readonlyScope = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const pane = view.surfaces[surface], label = surface === 'original' ? '原文' : '訳文';
-  const activation = useRef({ active: pane.active, activate: view.activateSurface });
-  activation.current = { active: pane.active, activate: view.activateSurface };
+  /** The other side of 左右 with 縦に続けて表示 scrolls by itself, and the side being read with it. */
+  const scrolls = !pane.active && !!pane.stack;
+  const activation = useRef({ active: pane.active, scrolls, activate: view.activateSurface });
+  activation.current = { active: pane.active, scrolls, activate: view.activateSurface };
   useLayoutEffect(() => {
     const section = sectionRef.current;
     if (!section) return;
     const wheel = (event: WheelEvent) => {
-      if (activation.current.active) return;
+      if (activation.current.active || activation.current.scrolls) return;
       // A non-passive native capture listener runs before the reader's zoom/page wheel handler.
       event.preventDefault(); event.stopImmediatePropagation();
       activation.current.activate(surface);
@@ -104,12 +109,16 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
   }, [pane.active, pane.editor.scopeRef]);
   const resolved: DocumentLibraryView = { ...view, ...pane, activeSurface: surface, editable: pane.active && pane.editable,
     annotation: pane.active ? pane.annotation : { ...pane.annotation, available: false, cancelAllowed: false, draft: null }, editor: pane.active ? pane.editor : {
-    ...pane.editor, tool: 'select', scopeRef: readonlyScope, activate: pane.editor.deactivate,
+    ...pane.editor, tool: 'select', scopeRef: readonlyScope, activate: scrolls ? () => {} : pane.editor.deactivate,
   } };
   return <section ref={sectionRef} tabIndex={pane.active ? -1 : 0} className="relative min-h-0 min-w-0 overflow-hidden" aria-label={`${label}の表示`}
     data-reader-surface={surface} data-active-surface={pane.active ? 'true' : 'false'}
     onPointerDownCapture={event => {
       if (pane.active) return;
+      // A finger scrolls; PageStack hears of a tap. Its click is not for what happens to be under it.
+      if (scrolls && event.pointerType === 'touch' && event.currentTarget.querySelector('[data-page-stack]')) { suppressClick.current = true; return; }
+      if (scrolls && onScrollbar(event)) return;
+      if (scrolls && event.target instanceof Element && event.target.closest('[data-missing-page]')) { event.preventDefault(); event.stopPropagation(); return; }
       if (isPdfPointerDraining(view.rootRef.current) || hasOtherPdfPointerContact(view.rootRef.current, event.pointerId)) {
         event.preventDefault(); event.stopPropagation(); return;
       }
@@ -117,7 +126,8 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
       event.preventDefault(); event.stopPropagation();
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners cover detached/canceled pointers. */ }
       view.activateSurface(surface, { kind: 'pointer', pointerId: event.pointerId, target: event.target });
-    }} onFocusCapture={event => {
+    }} onMouseDownCapture={event => { if (scrolls && !onScrollbar(event)) event.preventDefault(); /* A touch that only scrolled or stopped the pages must not focus this side. */ }}
+    onFocusCapture={event => {
       if (!pane.active) {
         event.stopPropagation();
         if (!view.activateSurface(surface, { kind: 'keyboard' })) {

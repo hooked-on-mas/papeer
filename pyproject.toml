@@ -12,7 +12,10 @@ dependencies = [
     "fonttools>=4.64.0",
     "pillow>=12.1.0",
     "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
+    # uvicorn picks httptools by itself as its HTTP parser; the rest of uvicorn[standard] (reload, .env,
+    # WebSocket) is not used.
+    "uvicorn>=0.30.0",
+    "httptools>=0.6.3",
     "pydantic>=2.8.0",
     # Windows.Media.Ocr for OCR of Japanese pages (papeer/layout/ocr_engines.py); Windows only.
     "winrt-runtime>=3.2.1; sys_platform == 'win32'",

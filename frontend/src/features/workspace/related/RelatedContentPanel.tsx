@@ -1,5 +1,6 @@
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, Columns2, FileText, Maximize2, NotebookPen, Paperclip, Plus, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Button } from '../../../components/ui/button';
 import type { DocumentLibraryBinding, LibraryScopeBinding } from '../../reader/DocumentLibraryBinding';
 import type { ContentNavigationSession } from '../../reader/navigation/ContentNavigationSession';
@@ -9,13 +10,17 @@ import { projectRelatedContent } from './relatedContent';
 
 const noSubscribe = () => () => {};
 const noSnapshot = () => 0;
+const itemBinding = (binding: LibraryScopeBinding, id: string | undefined, catalogVersion: string | undefined): DocumentLibraryBinding | null => id
+  ? { ...binding, get replication() { return binding.replication; }, documentId: id, catalogVersion } : null;
 
-export function RelatedContentPanel({ binding, navigation, renderNote, openInPanel, onNoteShown }: {
+export function RelatedContentPanel({ binding, navigation, renderNote, openInPanel, visible, onNoteShown }: {
   binding: LibraryScopeBinding; navigation: ContentNavigationSession;
-  /** Edits an attached Markdown note inside this panel, so the current document stays in view. */
+  /** Shows an attached Markdown note (to edit) or the summary (to read) inside this panel, so the current document stays in view. */
   renderNote(note: DocumentLibraryBinding): ReactNode;
   /** On small phones a note replaces the document. Tablets can keep both visible. */
-  openInPanel: boolean; onNoteShown(shown: boolean): void;
+  openInPanel: boolean;
+  /** A closed panel stays mounted; it reads no summary of the papers opened meanwhile. */
+  visible: boolean; onNoteShown(shown: boolean): void;
 }) {
   const commands = useWorkspaceCommands(), library = binding.sessions.getLibrary();
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
@@ -41,14 +46,22 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   const projection = projectRelatedContent(catalog.ready && catalog.selectedVersion ? library.getSelectedSnapshot() : undefined, selected.documentId);
   const available = registry.ready && registry.active && !selected.busy && !!commands;
   const [noteId, setNoteId] = useState<string | null>(null);
+  // The summary has its own side of this panel, unless it is the main document already. The side chosen stays for the next paper.
+  const [side, setSide] = useState<'summary' | 'notes'>('notes');
+  const summaryId = openInPanel && projection.status === 'ready' && projection.summaryId !== selected.documentId ? projection.summaryId : undefined;
+  const summaryShown = side === 'summary' && !!summaryId;
+  // Once read, it stays behind the notes: writing a note in between does not lose the place.
+  const [readSummaryId, setReadSummaryId] = useState<string | null>(null);
+  const nextSummaryId = !visible ? (readSummaryId === summaryId ? readSummaryId : null) : summaryShown ? summaryId : readSummaryId;
+  if (nextSummaryId !== readSummaryId) setReadSummaryId(nextSummaryId);
+  const keptSummaryId = summaryId && readSummaryId === summaryId ? summaryId : undefined;
   // Never edit one note in two places: while it is the main document the panel shows the list.
-  const note = projection.status === 'ready' && noteId !== selected.documentId
+  const note = projection.status === 'ready' && !summaryShown && noteId !== selected.documentId
     ? projection.items.find(item => item.id === noteId && item.kind === 'markdown') : undefined;
   const noteVersion = catalog.heads.length > 1 ? catalog.selectedVersion ?? undefined : undefined;
-  const noteBinding = useMemo<DocumentLibraryBinding | null>(() => note?.id
-    ? { ...binding, get replication() { return binding.replication; }, documentId: note.id, catalogVersion: noteVersion } : null,
-  [binding, note?.id, noteVersion]);
-  useLayoutEffect(() => { onNoteShown(!!noteBinding); }, [noteBinding, onNoteShown]);
+  const noteBinding = useMemo(() => itemBinding(binding, note?.id, noteVersion), [binding, note?.id, noteVersion]);
+  const summaryBinding = useMemo(() => itemBinding(binding, keptSummaryId, noteVersion), [binding, keptSummaryId, noteVersion]);
+  useLayoutEffect(() => { onNoteShown(!!noteBinding || summaryShown); }, [noteBinding, summaryShown, onNoteShown]);
   // The note's save state sits beside its name, in this panel's own header.
   const [noteStatus, setNoteStatus] = useState<HTMLElement | null>(null);
   const noteSlots = useMemo(() => ({ title: null, status: noteStatus }), [noteStatus]);
@@ -81,7 +94,7 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   const showNewNote = useRef<(id: string, kind: 'markdown' | 'notebook', ownerId: string) => boolean>(() => false);
   showNewNote.current = (id, kind, ownerId) => {
     if (!openInPanel || kind !== 'markdown' || navigation.getSnapshot().documentId !== ownerId) return false;
-    setNoteId(id); return true;
+    setSide('notes'); setNoteId(id); return true;
   };
   const mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -109,7 +122,13 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
       if (current()) setError('表示位置を変更できません。');
     } finally { releases.forEach(release => release()); pending.current = false; if (lifetime.current === generation) setBusy(false); }
   };
-  return <section aria-label="付属ノート・添付" className="flex h-full min-h-0 min-w-0 flex-col border-l bg-background">
+  const sideButton = (value: typeof side, label: string) => {
+    const current = (value === 'summary') === summaryShown;
+    return <button type="button" aria-pressed={current} onClick={() => setSide(value)}
+      className={cn('h-7 rounded-md px-3 text-xs whitespace-nowrap transition-colors touch:h-9',
+        current ? 'bg-card font-semibold text-primary shadow-[0_1px_2px_oklch(0.2_0.03_168/0.16)]' : 'text-muted-foreground hover:text-foreground')}>{label}</button>;
+  };
+  return <section aria-label="付属ノート・添付" className="relative flex h-full min-h-0 min-w-0 flex-col border-l bg-background">
     {note && noteBinding ? <>
       <div className="flex min-h-11 shrink-0 items-center gap-1 border-b px-1.5">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="付属の一覧に戻る" title="一覧に戻る" onClick={() => setNoteId(null)}>
@@ -130,11 +149,13 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
         </Suspense>
       </div>
     </> : <>
-    <div className="flex min-h-11 shrink-0 items-center justify-between pr-1.5 pl-4">
-      <h2 className="truncate text-sm font-semibold text-foreground">付属ノート・添付</h2>
+    <div className={cn('flex min-h-11 shrink-0 items-center justify-between gap-2 pr-1.5', summaryId ? 'pl-3' : 'pl-4', summaryShown && 'border-b')}>
+      {summaryId ? <div role="group" aria-label="右のパネルに表示するもの" className="inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5">
+        {sideButton('summary', '要約')}{sideButton('notes', 'ノート・添付')}
+      </div> : <h2 className="truncate text-sm font-semibold text-foreground">付属ノート・添付</h2>}
       {closeButton}
     </div>
-    <div className="min-h-0 flex-1 overflow-auto px-3 pt-1 pb-4 text-[0.8125rem]">
+    {!summaryShown && <div className="min-h-0 flex-1 overflow-auto px-3 pt-1 pb-4 text-[0.8125rem]">
       {projection.status === 'ready' && projection.ownerId !== selected.documentId && (
         <Button type="button" variant="outline" size="sm" className="mb-3 h-auto w-full justify-start py-2 text-left whitespace-normal"
           disabled={!available || busy} onClick={() => { void open(projection.owner); }}>
@@ -156,7 +177,7 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
         : <ul className="min-w-0 space-y-0.5">
           {projection.items.map(item => {
             const Icon = item.kind === 'attachment' ? Paperclip : item.kind === 'notebook' ? NotebookPen : FileText;
-            const kindLabel = item.summary ? '要約' : item.kind === 'attachment' ? '添付' : item.kind === 'notebook' ? '手書きノート' : 'Markdown';
+            const kindLabel = item.kind === 'attachment' ? '添付' : item.kind === 'notebook' ? '手書きノート' : 'Markdown';
             const isCurrent = selected.documentId === item.id;
             return <li key={item.id} className={`min-w-0 rounded-lg ${isCurrent ? 'bg-accent' : ''}`}>
               <button type="button"
@@ -179,7 +200,12 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
           })}
         </ul>}
       {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
-    </div>
+    </div>}
     </>}
+    {summaryBinding && <div className={summaryShown ? 'min-h-0 flex-1' : 'invisible absolute inset-x-0 top-11 bottom-0'}>
+      <Suspense key={summaryBinding.documentId} fallback={<p role="status" className="p-3 text-xs text-muted-foreground">要約を開いています…</p>}>
+        {renderNote(summaryBinding)}
+      </Suspense>
+    </div>}
   </section>;
 }

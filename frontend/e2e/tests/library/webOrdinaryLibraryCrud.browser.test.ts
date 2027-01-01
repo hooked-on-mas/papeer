@@ -103,8 +103,10 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary library hie
   await page.getByRole('menuitem', { name: 'タグを編集', exact: true }).click();
   await page.getByLabel('タグ（1行に1つ）', { exact: true }).fill('research\nreview');
   await page.getByRole('button', { name: 'タグを適用', exact: true }).click();
+  // Only papers are marked read; this one is a note.
   await page.getByLabel(`「${title} renamed」を選択`, { exact: true }).check();
-  await page.getByRole('button', { name: '既読にする', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '既読にする', exact: true }).isDisabled(), true);
+  await page.getByLabel(`「${title} renamed」を選択`, { exact: true }).uncheck();
   phase = 'owned-child';
   await page.getByLabel(`「${title} renamed」の操作`, { exact: true }).click();
   await page.getByRole('menuitem', { name: '付属ノートを作成', exact: true }).click();
@@ -120,7 +122,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`ordinary library hie
   await child.fill('Owned child body'); await ordinaryMarkdownSaved(page, childId, 'Owned child body', 1);
   const beforeAttachment = await catalogUntil(page, namespace, libraryId, value => {
     const owner = value.items.find(item => item.id === id), owned = value.items.find(item => item.id === childId);
-    return !!owner && owner.title === `${title} renamed` && owner.folderId === folderId && owner.read
+    return !!owner && owner.title === `${title} renamed` && owner.folderId === folderId && !owner.read
       && owner.tags.includes('research') && owner.tags.includes('review') && owned?.ownerId === id;
   });
   phase = 'attachment-failure-retry';

@@ -4,6 +4,7 @@ import type { TranslationPdfImportController } from '../../../features/reader/tr
 import type { DocumentSnapshot, Page } from '../../../runtime/edits/contracts.ts';
 import { resourceHash } from '../../../runtime/edits/contentPublication.ts';
 import { sourceStatus, summaryImage, summaryText, translatedPdf, uploadSource, type AiSourceStatus } from './aiApi.ts';
+import { savedLibrarySummary, saveLibrarySummary } from './saveLibrarySummary.ts';
 import { rewriteSummary, summaryImageNames } from './summaryMarkdown.ts';
 import { sourcePage, translationMapping } from './translationMapping.ts';
 
@@ -39,11 +40,11 @@ export async function registerTranslation(controller: TranslationPdfImportContro
   if ((await controller.submit()).status !== 'applied') throw failed;
 }
 
-/** Save the generated summary as a Markdown note owned by the PDF. Nothing happens if this article is already saved. */
+/** Save the generated summary of the PDF, in place of the one before. Nothing happens if this article is already saved. */
 export async function saveSummary(binding: DocumentLibraryBinding, document: DocumentSnapshot, source: AiSource) {
   const library = binding.sessions.getLibrary();
   const article = await summaryText(source.sha256);
-  if (library.getSnapshot().items.some(item => item.ownerId === binding.documentId && item.metadata['papeer.summaryArticle'] === article.article_sha256)) return;
+  if (savedLibrarySummary(library, binding.documentId, article.article_sha256)) return;
   const images = new Map<string, { resourceId: string; sha256: string }>();
   for (const name of summaryImageNames(article.content)) {
     const bytes = await summaryImage(source.sha256, name);
@@ -56,7 +57,6 @@ export async function saveSummary(binding: DocumentLibraryBinding, document: Doc
     return page ? { libraryId: binding.repository.scope.libraryId, documentId: binding.documentId, pageId: page.id,
       backgroundRevision: page.backgroundRevision, surface: 'original' } : null;
   } });
-  const saved = await library.create({ kind: 'markdown', title: '要約', ownerId: binding.documentId, content,
-    metadata: { 'papeer.summary': 'v1', 'papeer.summaryArticle': article.article_sha256 } });
+  const saved = await saveLibrarySummary(library, { ownerId: binding.documentId, content, article: article.article_sha256 });
   if (!saved) throw new Error(`要約を保存できませんでした（${library.getSnapshot().error || '資料一覧の状態を確認してください'}）。`);
 }

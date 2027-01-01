@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Page } from '../../runtime/edits/contracts';
 import type { DocumentLibraryView } from './DocumentLibraryView';
 import type { CanonicalPdfTextBinding } from './pdf/canonicalPdfHighlight';
 import { PdfSurface, type PdfDocumentObservation } from './pdf/PdfSurface';
@@ -15,6 +16,7 @@ import { hasPdfPointerContact } from './input/usePdfPointerInput';
 import { PdfSearchHitMarks, StackedPageAnnotations } from './stack/StackedPageAnnotations';
 import { canonicalJson } from '../../runtime/edits/editModel';
 
+const NONE: readonly Page[] = [];
 /** Shared by both canonical hosts; the Frame is the only host presentation. */
 export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObserved }: {
   view: DocumentLibraryView; onPdfTextSurface?: (binding: CanonicalPdfTextBinding | null) => void;
@@ -69,7 +71,7 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
       links={page && sameSurface ? { enabled: view.editor.tool === 'select' && view.annotation.mode === 'ink',
         admit: () => current.current.pdfLinks.admit(page), navigate: (physicalPage, y) => current.current.pdfLinks.navigate(page, physicalPage, y) } : undefined}
       onMetrics={view.reportViewport} onPdfTextSurface={receiveTextBinding} onDocumentObserved={onDocumentObserved}
-      neighbours={view.neighbours} stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
+      neighbours={view.neighbours ?? NONE} otherSide={view.otherSide} stack={view.stack} renderStacked={other => view.stack && <StackedPageAnnotations page={view.stack.displayed(other)} visible={view.editor.visible}
         hit={view.pdfSearchHit?.pageId === other.id ? view.pdfSearchHit : null} />}
       renderOverlay={({ ratio, rasterReady, writable }) => <CanonicalPdfAnnotations view={view} ratio={ratio} drawn={rasterReady} ready={writable} binding={binding} />} />
   </div>;

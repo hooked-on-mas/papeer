@@ -3,12 +3,5 @@ overrides:
   # chevrotain (via mermaid) pins lodash-es 4.17.23, which has GHSA-r5fr-rjxr-66jc and GHSA-f23m-r3pf-42rh.
   # Remove this once chevrotain requires lodash-es 4.18.1 or later (README「依存ライブラリ」).
   lodash-es: "^4.18.1"
-  # Security fixes for transitive dependencies; direct KaTeX alone does not update Mermaid/rehype.
-  dompurify: "^3.5.0"
+  # rehype-katex and its math parser still ask for KaTeX 0.16; the direct KaTeX alone does not update them.
   katex: "^0.18.7"
-  source-map-js: "^1.2.2"
-  # eslint-plugin-react-hooks 7.1.1 pulls zod 3.25.x, which has GHSA-mrhx-c7xc-m3w5.
-  zod: "^4.6.6"
-  # eslint pulls cross-spawn 7.0.6 and several packages pull minimatch 11.0.9; both have advisories.
-  cross-spawn: "^7.1.1"
-  "minimatch@^11": "^11.0.10"

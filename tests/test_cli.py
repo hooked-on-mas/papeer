@@ -104,7 +104,10 @@ def test_a_session_from_adding_a_paper_to_restoring_it(cli, tmp_path):
     assert cli.run("summarize", paper, "--replace", "--no-wait").error["code"] == "usage"
     replaced = cli.ok("summarize", paper, "--pages", "1", "--replace")
     assert replaced["status"] == "created" and replaced["noteId"] != note
-    assert cli.ok("summary", paper)["id"] == replaced["noteId"] and cli.ok("note", "show", note)["id"] == note
+    assert cli.ok("summary", paper)["id"] == replaced["noteId"]
+    assert cli.run("note", "show", note).error["code"] == "not-found"
+    assert cli.ok("restore", replaced["deletionId"])["restored"] == [note] and cli.ok("note", "show", note)["id"] == note
+    assert cli.ok("delete", note)["items"][0]["id"] == note
     note = replaced["noteId"]
     assert cli.ok("show", paper)["summaryId"] == note
     assert cli.ok("summary", paper)["id"] == note
@@ -587,6 +590,23 @@ def test_summarize_saves_the_note_after_the_job(quick):
     code, stdout, _ = run(["--json", "summarize", "P"], transport)
     assert code == 0 and envelope(stdout)["data"] == {"id": "P", "noteId": "N", "status": "created"}
     assert transport.bodies("POST", "/api/commands/ai/save-summary") == [{"id": "P", "replace": False, "library": None}]
+
+
+def test_summarize_replace_says_how_to_get_the_earlier_summary_back(quick):
+    def ran(deletion_id):
+        transport = FakeTransport({
+            ("POST", "/api/commands/ai/prepare-source"): answer(prepared("generate", pages=None)),
+            ("POST", f"/api/ai/sources/{SHA}/summary"): {"job_id": "j1"},
+            ("GET", "/api/jobs/j1"): job_state("succeeded", kind="summary"),
+            ("POST", "/api/commands/ai/save-summary"): answer(
+                {"id": "P", "noteId": "N", "status": "created", "deletionId": deletion_id}),
+        })
+        return run(["summarize", "P", "--replace"], transport)
+
+    code, stdout, _ = ran("D")
+    assert code == 0 and "restore D" in stdout
+    code, stdout, stderr = ran(None)
+    assert code == 0 and "restore" not in stdout and "前の要約を削除できませんでした" in stdout + stderr
 
 
 # --- sync, --sync, --pull-only ---

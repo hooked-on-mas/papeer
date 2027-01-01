@@ -173,7 +173,7 @@ function AiControls({ view, binding }: { view: DocumentLibraryView; binding: Doc
             </div>
             {job?.kind === 'article' && <JobStatus job={job} onCancel={cancel} />}
             {!!status?.summary && !running && !savedSummary && <Button type="button" variant="outline" disabled={busy || !catalog.ready} onClick={() => void save()}>生成済みの要約を保存</Button>}
-            {savedSummary && !running && <p className="text-muted-foreground">要約は保存済みです。本文の上の「本文｜要約」の切り替えか、右上の「付属」から開けます。</p>}
+            {savedSummary && !running && <p className="text-muted-foreground">要約は保存済みです。上の「本文｜要約」で切り替えて読めます。本文と並べて読むには、右の「ノート・添付」を開いて「要約」を選びます。</p>}
           </TabsContent>
           <TabsContent value="settings"><AiSettingsTab active={open && tab === 'settings'} /></TabsContent>
         </Tabs>

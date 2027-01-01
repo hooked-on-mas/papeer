@@ -1,4 +1,5 @@
 import type { Folder, ItemLink, LibraryItem } from '../../../runtime/edits/contracts.ts';
+import { isSummary } from '../../../runtime/markdown/summaries.ts';
 
 export type CanonicalLibraryRow = {
   key: string; id: string; kind: 'folder' | 'item' | 'link' | 'more'; depth: number; parentKey: string | null;
@@ -9,7 +10,8 @@ export const canonicalFolderKey = (id: string) => `folder:${id}`;
 export const canonicalItemKey = (id: string) => `item:${id}`;
 export const canonicalLinkKey = (ownerId: string, targetId: string) => `link:${ownerId}:${targetId}`;
 
-/** Catalog IDs determine identity; owned content appears only beneath its live owner, followed by bilateral links. */
+/** Catalog IDs determine identity; owned content appears only beneath its live owner, followed by bilateral links.
+ * A paper's generated summary has no row: it is read from the paper itself. */
 export function canonicalLibraryRows({ items, folders, links = [], expanded, deletedIds = new Set<string>() }: {
   items: readonly LibraryItem[]; folders: readonly Folder[]; links?: readonly ItemLink[];
   expanded: ReadonlySet<string>; deletedIds?: ReadonlySet<string>;
@@ -26,7 +28,7 @@ export function canonicalLibraryRows({ items, folders, links = [], expanded, del
   for (const folder of folders) add(folder.parentId ? canonicalFolderKey(folder.parentId) : null,
     { key: canonicalFolderKey(folder.id), id: folder.id, kind: 'folder', label: folder.title, position: folder.position });
   for (const item of items) {
-    if (!liveItems.has(item.id) || item.ownerId && !liveItems.has(item.ownerId)) continue;
+    if (!liveItems.has(item.id) || item.ownerId && (!liveItems.has(item.ownerId) || isSummary(item))) continue;
     add(item.ownerId ? canonicalItemKey(item.ownerId) : item.folderId ? canonicalFolderKey(item.folderId) : null,
       { key: canonicalItemKey(item.id), id: item.id, kind: 'item', label: item.title, position: item.position });
   }

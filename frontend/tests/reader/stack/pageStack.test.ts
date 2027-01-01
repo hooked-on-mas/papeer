@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pageInView, pagesNear, STACK_GAP, stackLayout } from '../../../src/features/reader/stack/stackLayout.ts';
+import { levelTop, pageInView, pagesNear, STACK_GAP, stackLayout } from '../../../src/features/reader/stack/stackLayout.ts';
+import { nearestPage, stackedPages, stackSizes, type StackRow } from '../../../src/features/reader/stack/stackedPages.ts';
 import { createGlideMeter, GLIDE_TIME_MS, glideDistance, glideEnded } from '../../../src/features/reader/stack/touchGlide.ts';
 import { ZOOM_FIT_PAGE } from '../../../src/features/reader/zoomLevels.ts';
+import type { Page } from '../../../src/runtime/edits/contracts.ts';
 
 const A4 = { widthPt: 600, heightPt: 800 }, WIDE = { widthPt: 800, heightPt: 400 };
 const layout = (zoom: number, fitHeight = 600) =>
@@ -39,6 +41,40 @@ test('the page being read is the one that shows most, and either end of the docu
   assert.equal(pageInView(small, { ...all, atStart: true }, 'b'), 'a');
   assert.equal(pageInView(small, { ...all, atEnd: true }, 'b'), 'c');
   assert.equal(pageInView([], all, 'a'), null);
+});
+
+const pdfPage = (resourceId: string, number: number, size = A4): Page => ({ id: `${resourceId}${number}`, backgroundRevision: 'r', lifecycleVersion: 'v', annotationVersion: 'a', ...size,
+  background: { kind: 'pdf', resourceId, sourceRevision: 's', pdfPage: number }, annotations: [] });
+const row = (number: number, translated: Page | null = pdfPage('ja', number)): StackRow =>
+  ({ id: `en${number}`, original: pdfPage('en', number), translated, missing: 'none' });
+
+test('in 左右 both sides have every row, and a page without a translation leaves its place empty', () => {
+  const rows = [row(1), row(2, null), row(3)], both = stackedPages(rows, 'split')!;
+  assert.deepEqual(both.original!.map(entry => [entry.id, entry.page?.id, entry.beside?.id]), [['en1', 'en1', 'ja1'], ['en2', 'en2', undefined], ['en3', 'en3', 'ja3']]);
+  assert.deepEqual(both.translated!.map(entry => [entry.id, entry.page?.id, entry.missing]), [['en1', 'ja1', undefined], ['en2', undefined, 'none'], ['en3', 'ja3', undefined]]);
+  // One side alone has only its own pages.
+  const alone = stackedPages(rows, 'translated')!;
+  assert.deepEqual(alone.translated!.map(entry => entry.id), ['en1', 'en3']); assert.equal(alone.original, null);
+  // Pages from two files cannot be drawn in one pane, and there is nothing to pair without a translation.
+  assert.equal(stackedPages([row(1), row(2, pdfPage('other', 2))], 'split'), null);
+  assert.ok(stackedPages([row(1), row(2, pdfPage('other', 2))], 'original'));
+  assert.equal(stackedPages([row(1, null), row(2, null)], 'split'), null);
+  assert.equal(nearestPage(both.translated!, 'en2')!.id, 'en1');
+  assert.equal(nearestPage([...both.translated!].slice(1), 'en2')!.id, 'en3');
+});
+
+test('pages of different shapes stand level in 左右, each row as tall as the taller page', () => {
+  const both = stackedPages([row(1, pdfPage('ja', 1, WIDE)), row(2, null), row(3)], 'split')!;
+  const of = (surface: 'original' | 'translated', fitWidth = 600) => stackLayout(stackSizes(both[surface]!), { zoom: 1, fitWidth, fitHeight: 600, border: 1 });
+  const original = of('original'), translated = of('translated');
+  assert.deepEqual(translated.boxes.map(box => box.top), original.boxes.map(box => box.top));
+  assert.deepEqual(translated.boxes.map(box => box.height), [302, 802, 802]);
+  assert.deepEqual([translated.width, translated.height, translated.fitPageWidth], [original.width, original.height, original.fitPageWidth]);
+  assert.equal(levelTop(original, translated, 1234), 1234);
+  // The panes may differ by a pixel: the same part of the same row is found, not the same number of pixels.
+  const narrower = of('translated', 599), third = original.boxes[2], same = narrower.boxes[2];
+  for (const [top, expected] of [[third.top, same.top], [third.top + third.row / 2, same.top + same.row / 2], [third.top - 4, same.top - 4], [-16, -16]])
+    assert.ok(Math.abs(levelTop(original, narrower, top) - expected) < 1e-6);
 });
 
 test('a finger that leaves in motion throws the page, and one that has rested does not', () => {

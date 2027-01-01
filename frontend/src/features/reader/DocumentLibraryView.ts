@@ -12,7 +12,7 @@ import type { ReaderViewport } from './ReaderSession';
 import type { CaptureBounds } from './pdf/canonicalPdfCapturePlan';
 import type { NoteAppendState } from '../notes/append/NoteAppendSession';
 import type { CanonicalAnnotationFacade } from './annotations/CanonicalAnnotationEditor';
-import type { CanonicalPdfAsset } from './pdf/canonicalPdfResource';
+import type { OpenPdf, OpenPdfAsset } from './pdf/openPdfs';
 import type { CanonicalPdfTextBinding } from './pdf/canonicalPdfHighlight';
 import type { ReaderSelectionKeyPort } from './input/readerSelectionKeys';
 import type { PdfInkGestureReadPort } from './pdf/pdfTextGesture';
@@ -40,7 +40,7 @@ export type DocumentPdfSelectionSurface = {
 };
 
 export type DocumentSurfaceView = Pick<DocumentLibraryView,
-  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'stack' | 'neighbours' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
+  'inputBundle' | 'page' | 'asset' | 'assetError' | 'assetWaiting' | 'retryAsset' | 'zoom' | 'editor' | 'annotation' | 'pdfSelection' | 'inkGesture' | 'inkGestureRef' | 'pointerLifetimeKey' | 'stack' | 'neighbours' | 'otherSide' | 'paneRef' | 'reportViewport' | 'changeZoom' | 'swipe' | 'editable' | 'allowTouch' | 'capture'> & {
   surface: 'original' | 'translated'; active: boolean; status: 'ready' | 'missing' | 'ambiguous';
 };
 
@@ -65,7 +65,7 @@ export type DocumentLibraryView = {
     reorder(amount: -1 | 1): Promise<DocumentCommandResult>;
     applyPaper(request: { pageId: string; expected: PageExpectation; widthPt: number; heightPt: number; spec: PaperSpec; fit?: boolean }): Promise<DocumentCommandResult>;
   };
-  page: Page | null; asset: CanonicalPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void; pageIndex: number; pageCount: number;
+  page: Page | null; asset: OpenPdfAsset | null; assetError: string; assetWaiting?: string; retryAsset(): void; pageIndex: number; pageCount: number;
   canPrevious: boolean; canNext: boolean;
   /** Where Back would return to (page number as in the page box) and how deep the history is. */
   /** `top` is the newest history entry itself: a new object after every jump, so a jump at the full history cap is noticed too. */
@@ -75,6 +75,8 @@ export type DocumentLibraryView = {
   stack: PageStackPort | null;
   /** The pages before and after this one on the same surface, the next one first. */
   neighbours?: readonly Page[];
+  /** The same page on the side not shown, once its PDF is open. */
+  otherSide?: { pdf: OpenPdf; page: Page } | null;
   /** 縦に続けて表示: this device's choice. Absent where it cannot be kept; `possible` is false for a document that has to be shown a page at a time. */
   continuous?: { on: boolean; possible: boolean; change(on: boolean): void };
   annotation: CanonicalAnnotationFacade;
@@ -83,11 +85,10 @@ export type DocumentLibraryView = {
   inkGestureRef: RefObject<PdfInkGestureReadPort | null>;
   pointerLifetimeKey: unknown;
   pdfTextCommands: { canBegin: boolean; copy(format: 'plain' | 'tex'): void; highlight(): void };
-  pdfSearch: { asset?: import('./pdf/canonicalPdfResource').CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit): boolean; clear(): void };
+  pdfSearch: { asset?: import('./pdf/canonicalPdfResource').CanonicalPdfAsset | null; pages: readonly Page[]; currentPageId: string; resources: Pick<ContentRepository, 'scope' | 'readResource'>; navigate(hit: PdfSearchHit, arriving?: boolean): boolean; clear(): void;
+    /** Words the document was opened for: they are looked up and marked on that page. */ request?: { text: string; pageId: string } | null; accept?(): void };
   pdfSearchHit: PdfSearchHit | null;
   resumeReading?: { mark: import('./navigation/readingShelf').ReadingMark; dismiss(): void; open(): void };
-  /** A paper's reading state, offered to be changed at its end; absent for notes. */
-  finished?: { read: boolean; setRead(read: boolean): Promise<boolean>; atEnd: boolean };
   pdfLinks: { admit(page: Page): boolean; navigate(page: Page, physicalPage: number, y?: number): boolean };
   annotationCandidate: null | { edit(): void; cancel(): void };
   annotationRenderGeneration: number;

@@ -10,12 +10,13 @@ test('related projection uses exact live owner and child identities for owner or
  if(owner.status==='ready')assert.deepEqual(owner.owner,{id:'owner',kind:'pdf',title:'owner'});
  assert.deepEqual(projectRelatedContent(catalog,'note'),owner);assert.deepEqual(projectRelatedContent(catalog,'missing'),{status:'unavailable'});
 });
-test('the newest live summary is offered beside the owner', () => {
+test('the newest live summary is offered beside the owner, apart from its notes', () => {
  const catalog=make();
  const summary=(id: string, position: number): LibraryItem => ({...item(id,'markdown','owner'), position, metadata:{'papeer.summary':'v1'}});
  catalog.items.push(summary('new',9),summary('old',2));
  const ready=projectRelatedContent(catalog,'owner');assert.equal(ready.status,'ready');if(ready.status!=='ready')return;
- assert.equal(ready.summaryId,'new');assert.deepEqual(ready.items.filter(x=>x.summary).map(x=>x.id),['new','old']);
+ assert.equal(ready.summaryId,'new');assert.deepEqual(ready.items.map(x=>x.id),['note','ink','file']);
+ const shown=projectRelatedContent(catalog,'new');assert.deepEqual(shown,ready);
  catalog.deletions=[{id:'deletion',active:true,itemIds:['new'],observed:[]}];
  const after=projectRelatedContent(catalog,'owner');assert.equal(after.status==='ready'&&after.summaryId,'old');
 });

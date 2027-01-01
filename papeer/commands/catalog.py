@@ -120,10 +120,13 @@ class Catalog:
         return sorted((item for item in self.items.values() if item["ownerId"] == owner_id),
                       key=lambda item: (item["position"], item["id"]))
 
+    def summary_ids(self, pdf_id: str) -> list[str]:
+        """The summaries of a PDF, the newest last; more than one only after an earlier one was restored."""
+        return [item["id"] for item in self.children(pdf_id) if is_summary(item)]
+
     def summary_id(self, pdf_id: str) -> str | None:
-        """The newest summary note of a PDF (the one the window shows)."""
-        summaries = [item for item in self.children(pdf_id) if is_summary(item)]
-        return summaries[-1]["id"] if summaries else None
+        """The newest summary of a PDF (the one the window shows)."""
+        return next(reversed(self.summary_ids(pdf_id)), None)
 
     def contents(self, items: Iterable[dict]) -> dict[str, dict]:
         """{item id: its current document or note}, in one read; attachments and missing content are left out."""

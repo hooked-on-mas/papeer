@@ -41,6 +41,16 @@ test('a drawing that is no longer wanted is cancelled, and its late result is le
   assert.equal(pictures.at(2), null); assert.deepEqual(released, ['late']);
 });
 
+test('a paper that is put aside holds the page that was being read and nothing else', async () => {
+  const { pictures, draw, released, jobs } = setup();
+  pictures.keep(spec(2), () => 'two'); pictures.prepare(2, [spec(3)], draw, 0); assert.equal(pictures.busy, true);
+  await wait(); jobs.get('3@600')!('three'); await wait(); assert.equal(pictures.busy, false);
+  pictures.rest(); assert.deepEqual(released, ['three']); assert.equal(pictures.at(2), 'two');
+  // The other language is drawn for one page alone; the page read before goes.
+  pictures.prepare(5, [spec(5)], draw, 0); assert.deepEqual(released, ['three', 'two']);
+  await wait(); jobs.get('5@600')!('five'); await wait(); pictures.rest(); assert.equal(pictures.at(5), 'five');
+});
+
 test('another zoom keeps the old picture until the new one is drawn', async () => {
   const { pictures, draw, released, jobs } = setup();
   pictures.prepare(1, [spec(2)], draw, 0); await wait(); jobs.get('2@600')!('small'); await wait();

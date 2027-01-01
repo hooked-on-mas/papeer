@@ -79,8 +79,20 @@ test('PDF metadata inspection failure is retained for explicit retry or cancella
 
 test('PDF import names the item by the inferred title, and keeps the file name when none comes', async () => {
   const { session } = await setup();
-  assert.equal(await session.importPdf({ name: 'Halbach2018.pdf', bytes: bytes(), inferTitle: async () => '  Automated Pile Transfer Work Cycles  ' }), true, session.getSnapshot().error);
-  assert.equal(await session.importPdf({ name: 'a.pdf', bytes: bytes(), inferTitle: async () => null }), true, session.getSnapshot().error);
-  assert.equal(await session.importPdf({ name: 'b.pdf', bytes: bytes(), inferTitle: async () => { throw new Error('unreadable'); } }), true, session.getSnapshot().error);
+  assert.equal(await session.importPdf({ name: 'Halbach2018.pdf', bytes: bytes(), inspect: async () => ({ title: '  Automated Pile Transfer Work Cycles  ' }) }), true, session.getSnapshot().error);
+  assert.equal(await session.importPdf({ name: 'a.pdf', bytes: bytes(), inspect: async () => ({ title: null }) }), true, session.getSnapshot().error);
+  assert.equal(await session.importPdf({ name: 'b.pdf', bytes: bytes(), inspect: async () => { throw new Error('unreadable'); } }), true, session.getSnapshot().error);
   assert.deepEqual(session.getSnapshot().items.map(item => item.title).sort(), ['Automated Pile Transfer Work Cycles', 'a.pdf', 'b.pdf']);
+});
+
+test('PDF import takes the bibliography the PDF states, and none of it that could not be typed in', async () => {
+  const { session, reopen } = await setup(); let reads = 0;
+  const inspect = async () => { reads++; return { title: 'A paper of its own', metadata: { author: ' Jane Smith ', year: '2021?', doi: 'https://doi.org/10.1000/xyz123', venue: '' } }; };
+  assert.equal(await session.importPdf({ name: 'a.pdf', bytes: bytes(), inspect }), true, session.getSnapshot().error);
+  const fresh = reopen(); assert.equal(await fresh.refresh(), true); const [item] = fresh.getSnapshot().items;
+  assert.deepEqual([item.title, item.metadata, reads], ['A paper of its own', { author: 'Jane Smith', doi: '10.1000/xyz123' }, 1]);
+  // It is corrected and taken back like what was typed.
+  assert.equal(await fresh.updateBibliography(item.id, { year: '2021' }), true, fresh.getSnapshot().error);
+  assert.equal(await fresh.undo(), true, fresh.getSnapshot().error); assert.deepEqual(fresh.getSnapshot().items[0].metadata, item.metadata);
+  assert.equal(await fresh.undo(), true, fresh.getSnapshot().error); assert.equal(fresh.getSnapshot().items.length, 0);
 });

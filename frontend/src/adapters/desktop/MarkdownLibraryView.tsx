@@ -1,11 +1,11 @@
 import type { DocumentLibraryBinding } from '../../features/reader/DocumentLibraryBinding';
 import { MarkdownLibraryConnection, type MarkdownLibraryView } from '../../features/notes/markdown/MarkdownLibraryConnection';
-import { CanonicalMarkdownToolbar, CanonicalMarkdownView, EmbeddedMarkdownView } from '../../features/notes/markdown/CanonicalMarkdownView';
+import { CanonicalMarkdownToolbar, CanonicalMarkdownView, EmbeddedMarkdownView, hasMarkdownToolbar } from '../../features/notes/markdown/CanonicalMarkdownView';
 import { CanonicalReaderFrame, ReaderSyncStatus } from '../../features/workspace/CanonicalReaderFrame';
 
 export function DesktopMarkdownLibraryView({ view }: { view: MarkdownLibraryView }) {
   return <CanonicalReaderFrame title={view.title} onRename={view.rename} rootRef={view.rootRef}
-    status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />} toolbar={<CanonicalMarkdownToolbar view={view} />}>
+    status={<ReaderSyncStatus status={view.status} syncDisabled={view.syncDisabled} onSync={view.sync} />} toolbar={hasMarkdownToolbar(view) && <CanonicalMarkdownToolbar view={view} />}>
     <CanonicalMarkdownView view={view} />
   </CanonicalReaderFrame>;
 }

@@ -9,6 +9,7 @@ import { usePdfPointerInput } from './input/usePdfPointerInput';
 import { fitWidthFor, pageWidthFor, ZOOM_FIT_PAGE } from './zoomLevels';
 import { stackLayout } from './stack/stackLayout';
 import { PageStack } from './stack/PageStack';
+import { stackSizes } from './stack/stackedPages';
 import { StackedPageAnnotations } from './stack/StackedPageAnnotations';
 
 /** Space kept around the page, as in the PDF reader, so that a whole page is not cut off at the pane's edge. */
@@ -23,7 +24,7 @@ export function DocumentPaperPane({ view, onMetrics }: { view: DocumentLibraryVi
   const page = view.page, key = page?.id ?? '', ratio = page ? page.heightPt / page.widthPt : 1;
   const fitWidth = fitWidthFor(room.width - PAPER_PADDING * 2), fitHeight = room.height - PAPER_PADDING * 2;
   const stack = view.stack, entries = stack?.entries;
-  const stacked = useMemo(() => entries ? stackLayout(entries.map(({ id, page }) => ({ id, widthPt: page.widthPt, heightPt: page.heightPt })),
+  const stacked = useMemo(() => entries ? stackLayout(stackSizes(entries),
     { zoom: view.zoom, fitWidth, fitHeight, border: 0 }) : null, [entries, view.zoom, fitWidth, fitHeight]);
   const fitPageWidth = stacked ? stacked.fitPageWidth : pageWidthFor(ZOOM_FIT_PAGE, fitWidth, fitHeight, ratio);
   const drawnWidth = pageWidthFor(view.zoom, fitWidth, fitHeight, ratio);
