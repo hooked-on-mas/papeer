@@ -253,4 +253,4 @@ Papeer の主な変更を記録します。形式は [Keep a Changelog](https://
 - 本番の sidecar では開発サーバーのオリジンを CORS で許可せず、CSP の接続先を起動時に決めた sidecar のポートだけに絞りました。
 - mermaid（chevrotain 経由）が使う `lodash-es` を、脆弱性（GHSA-r5fr-rjxr-66jc、GHSA-f23m-r3pf-42rh）を直した 4.18.1 以上に上げました（`frontend/pnpm-workspace.yaml` の `overrides`）。chevrotain が `lodash-es` の固定を上げたら上書きを外します。
 
-[Unreleased]: https://github.com/fukao-m/paperdesk/commits/main
+[Unreleased]: https://github.com/hooked-on-mas/papeer/commits/main
