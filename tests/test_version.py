@@ -83,8 +83,8 @@ def test_bump_rewrites_only_the_project_version(repo):
         assert "\r\n" not in after
     log = (repo / CHANGELOG).read_text(encoding="utf-8")
     assert f"## [Unreleased]\n\n## [{target}] - 2026-10-01\n" in log
-    assert f"[Unreleased]: https://github.com/fukao-m/paperdesk/compare/v{target}...HEAD" in log
-    assert f"[{target}]: https://github.com/fukao-m/paperdesk/releases/tag/v{target}" in log
+    assert f"[Unreleased]: https://github.com/hooked-on-mas/papeer/compare/v{target}...HEAD" in log
+    assert f"[{target}]: https://github.com/hooked-on-mas/papeer/releases/tag/v{target}" in log
     notes = release_notes(log, target)
     assert notes == expected_notes and "[Unreleased]" not in notes and "## [" not in notes
 
