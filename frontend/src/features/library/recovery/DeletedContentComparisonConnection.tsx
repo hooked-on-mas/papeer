@@ -4,16 +4,18 @@ import { DeletedContentComparisonSession } from './DeletedContentComparisonSessi
 import { DeletedContentComparisonPanel } from './DeletedContentComparisonPanel';
 
 export type DeletedContentComparisonRequest = { deletionId: string; itemId: string };
-export function DeletedContentComparisonConnection({ binding, request, canRestore, close }: {
-  binding: LibraryScopeBinding; request: DeletedContentComparisonRequest | null; canRestore: boolean; close(): void;
+export function DeletedContentComparisonConnection({ binding, request, canRestore, restoreDeleted, close }: {
+  binding: LibraryScopeBinding; request: DeletedContentComparisonRequest | null; canRestore: boolean;
+  restoreDeleted(deletionId: string): Promise<boolean>; close(): void;
 }) {
   assertLibraryScopeBinding(binding);
   const scope = binding.repository.scope;
   return <ComparisonConnection key={JSON.stringify([scope.accountId, scope.libraryId, scope.epoch])}
-    binding={binding} request={request} allowRestore={canRestore} close={close} />;
+    binding={binding} request={request} allowRestore={canRestore} restoreDeleted={restoreDeleted} close={close} />;
 }
-function ComparisonConnection({ binding, request, allowRestore, close }: {
-  binding: LibraryScopeBinding; request: DeletedContentComparisonRequest | null; allowRestore: boolean; close(): void;
+function ComparisonConnection({ binding, request, allowRestore, restoreDeleted, close }: {
+  binding: LibraryScopeBinding; request: DeletedContentComparisonRequest | null; allowRestore: boolean;
+  restoreDeleted(deletionId: string): Promise<boolean>; close(): void;
 }) {
   const library = useMemo(() => binding.sessions.getLibrary(), [binding.sessions]);
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
@@ -69,7 +71,7 @@ function ComparisonConnection({ binding, request, allowRestore, close }: {
   const restore = async () => {
     const selection = session.getSnapshot().selection, generation = lifetime.current.generation;
     if (!selection || !canRestore || !lifetime.current.active) return false;
-    const saved = await library.restoreDeleted(selection.deletionId);
+    const saved = await restoreDeleted(selection.deletionId);
     return saved && generation === lifetime.current.generation && lifetime.current.active && binding.sessions.getSnapshot().active
       && session.getSnapshot().selection?.deletionId === selection.deletionId;
   };

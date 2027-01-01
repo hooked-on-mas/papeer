@@ -1184,7 +1184,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       </DialogContent>
     </Dialog>
 
-    <DeletedContentComparisonConnection binding={binding} request={comparison} canRestore={canEdit && !formOpen}
+    <DeletedContentComparisonConnection binding={binding} request={comparison} canRestore={canEdit && !formOpen} restoreDeleted={restoreDeleted}
       close={() => setComparison(null)} />
   </section>;
 }
