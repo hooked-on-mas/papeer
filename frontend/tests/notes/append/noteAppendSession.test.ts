@@ -4,7 +4,7 @@ import { NoteAppendSession, uniqueNoteTitle, type NoteAppendInput } from '../../
 import type { MarkdownDraftPort } from '../../../src/features/notes/markdown/MarkdownDraftPort.ts';
 import { MarkdownEditSession } from '../../../src/features/notes/markdown/MarkdownEditSession.ts';
 import { DurableEditRepository } from '../../../src/runtime/edits/repository.ts';
-import type { LibrarySnapshot, MarkdownSnapshot } from '../../../src/runtime/edits/contracts.ts';
+import type { LibraryItem, LibrarySnapshot, MarkdownSnapshot } from '../../../src/runtime/edits/contracts.ts';
 import { EditMemoryDatabase } from '../../support/editMemoryDatabase.ts';
 import { LibrarySession } from '../../../src/features/library/LibrarySession.ts';
 import { freezeAnnotationExport, projectCanonicalAnnotations } from '../../../src/features/library/annotations/canonicalAnnotationBrowser.ts';
@@ -410,6 +410,23 @@ test('an accepted, not yet dismissed append already answers as the last destinat
   assert.equal(await append.submit(root.id), true);
   assert.equal(append.getSnapshot().phase, 'accepted');
   assert.equal(append.lastDestinationId(), root.id);
+});
+
+test('generated summaries and templates are never offered or accepted as a destination', async () => {
+  const { repository, root, input } = await setup();
+  const library = (await repository.read(repository.scope.libraryId)).checkpoint.root as LibrarySnapshot, note = library.items[0];
+  const summary: LibraryItem = { ...note, id: crypto.randomUUID(), title: '要約', position: 1, metadata: { 'papeer.summary': 'v1' } };
+  const template: LibraryItem = { ...note, id: crypto.randomUUID(), title: 'Template', position: 2, metadata: { 'papeer.note-template': 'v1' } };
+  const stored = new DurableEditRepository(repository.scope, new EditMemoryDatabase());
+  for (const item of [note, summary, template]) await stored.initialize({ ...root, id: item.id, version: crypto.randomUUID() });
+  await stored.initialize({ ...library, version: crypto.randomUUID(), items: [note, summary, template] });
+  const append = new NoteAppendSession({ repository: stored, getMarkdown: () => { throw new Error('unexpected'); }, isActive: () => true });
+  assert.equal(await append.begin(input), true);
+  assert.deepEqual(append.getSnapshot().candidates.map(value => value.id), [root.id]);
+  for (const id of [summary.id, template.id]) {
+    await append.begin(input); assert.equal(await append.submit(id), false);
+    assert.match(append.getSnapshot().error, /append-target-unavailable/); assert.equal(append.cancel(), true);
+  }
 });
 
 test('a new note name never repeats an existing one', () => {

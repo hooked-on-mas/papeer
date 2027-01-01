@@ -3,6 +3,8 @@ import { EditGraph } from '../../../runtime/edits/editGraph.ts';
 import { sharedGraph } from '../../../runtime/edits/sharedGraph.ts';
 import { assertAnnotation, canonicalJson } from '../../../runtime/edits/editModel.ts';
 import { formatMarkdownCitationUri, parseMarkdownCitationUri, markdownCitationLink, markdownQuote, type CitationTarget } from '../../../runtime/markdown/markdownCitations.ts';
+import { isNoteTemplate } from '../../../runtime/markdown/noteTemplates.ts';
+import { isSummary } from '../../../runtime/markdown/summaries.ts';
 import type { MarkdownEditSession } from '../markdown/MarkdownEditSession.ts';
 import { freezeAnnotationExport, type AnnotationBrowserExport } from '../../library/annotations/canonicalAnnotationBrowser.ts';
 import type { LibraryCreateIdentity, LibraryCreateInput } from '../../library/LibrarySession.ts';
@@ -172,13 +174,14 @@ export class NoteAppendSession {
     if (!this.saveDraft()) return false;
     return this.loadCandidates();
   };
+  /** The reader's own Markdown notes: neither generated summaries nor templates. */
   private async candidates() {
     const read = await this.repository.read(this.repository.scope.libraryId);
     if (read.checkpoint.libraryId !== this.repository.scope.libraryId || read.heads.length !== 1) throw new Error('append-catalog-head-selection');
     const library = sharedGraph(this.repository, read.checkpoint).snapshot(read.heads[0]);
     if (library?.kind !== 'library' || library.id !== this.repository.scope.libraryId) throw new Error('append-catalog-invalid');
     const deleted = new Set(library.deletions.filter(value => value.active).flatMap(value => value.itemIds));
-    return library.items.filter(item => item.kind === 'markdown' && !deleted.has(item.id)).map(({ id, title, ownerId }) => Object.freeze({ id, title, ownerId }));
+    return library.items.filter(item => item.kind === 'markdown' && !isSummary(item) && !isNoteTemplate(item) && !deleted.has(item.id)).map(({ id, title, ownerId }) => Object.freeze({ id, title, ownerId }));
   }
   private loadCandidates = async (): Promise<boolean> => {
     if (!this.active() || this.state.busy || !this.state.request) return false;
