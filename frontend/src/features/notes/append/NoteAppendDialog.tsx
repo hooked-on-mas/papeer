@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
+import { formulaPreview } from '../../../components/ui/FormulaPreview';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { uniqueNoteTitle, type NoteAppendState } from './NoteAppendSession';
 
@@ -117,8 +118,9 @@ export function NoteAppendDialog({ append }: { append: NoteAppendActions }) {
             onChange={event => append.setQuoteTex?.(event.target.checked)} />
           数式をTeX形式で追加
         </label>}
-        <blockquote className="line-clamp-3 border-l-2 border-mark/60 pl-3 font-paper text-sm leading-relaxed break-words">
-          {state.request.input.useTex !== false && state.request.input.math ? state.request.input.math.text : state.request.input.text}
+        <blockquote className="max-h-36 overflow-auto border-l-2 border-mark/60 py-1 pl-3 font-paper text-sm leading-loose break-words">
+          {state.request.input.useTex !== false && state.request.input.math
+            ? formulaPreview(state.request.input.math.parts).content : state.request.input.text}
         </blockquote>
       </>}
       {createFirst ? <>

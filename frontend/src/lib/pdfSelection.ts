@@ -1,3 +1,6 @@
+import { formatTex, type FormulaPart } from './texCopy.ts';
+export type { FormulaPart } from './texCopy.ts';
+
 const CJK = /[　-ヿ㐀-鿿豈-﫿＀-￯]/;
 
 /**
@@ -25,8 +28,6 @@ export function pdfRangeText(range: Range): string {
     : node.nodeName === "BR" ? "\n" : Array.from(node.childNodes, walk).join("");
   return cleanPdfSelection(typeof range.cloneContents === "function" ? walk(range.cloneContents()) : range.toString());
 }
-
-export type FormulaPart = string | { tex: string };
 
 /** Keep prose separate so a quote can still escape any Markdown in the PDF.
  * Cloning a Range omits the common ancestor and can truncate its edge spans. */
@@ -78,7 +79,7 @@ export function pdfRangeTex(range: Range): { text: string; parts: FormulaPart[] 
   formulas.forEach((tex, i) => {
     parts.push({ tex }, prose[i + 1] || (i + 1 < formulas.length ? ' ' : ''));
   });
-  return { parts, text: parts.map(part => typeof part === 'string' ? part : '$' + part.tex + '$').join('') };
+  return { parts, text: formatTex(parts) };
 }
 
 /** Non-space characters in comparable form (NFKC undoes ligatures), each mapped to its span in `text`. */

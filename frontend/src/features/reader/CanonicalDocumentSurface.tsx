@@ -33,6 +33,7 @@ export function CanonicalDocumentSurface({ view, onPdfTextSurface, onDocumentObs
     && textBinding.asset.binding.backgroundRevision === view.page?.backgroundRevision
     && canonicalJson(textBinding.asset.binding) === canonicalJson(view.asset.binding) ? textBinding : null;
   const selection = useCanonicalPdfTextSelection({ binding, lifetimeKey: view.pdfSelection.lifetimeKey,
+    texFormat: view.output.texFormat,
     readerRootRef: view.pdfSelection.readerRootRef, pageLabel: `${view.activeSurface === 'translated' ? '訳文' : '原文'} ${view.pageIndex + 1}ページの本文`,
     available: () => current.current.pdfSelection.paneRef === current.current.paneRef && current.current.pdfSelection.available(),
     hasContact: () => hasPdfPointerContact(current.current.rootRef.current),

@@ -102,6 +102,7 @@ export function useDocumentOutput({ binding, session, active, inputBlocked, titl
     return saved === 'cancelled' ? '保存を取り消しました。' : `画像を${saved === 'saved' ? '保存' : 'ダウンロード'}しました。`;
   });
   return { pool, setPool, translatedOnly, setTranslatedOnly, includeAnnotations, setIncludeAnnotations, destination, setDestination, canRelayout: () => !controller.current,
+    texFormat: binding.outputFile?.texFormat,
     busy, status, error, exportPdf, capture, canCancel: busy && !delivering, cancel: () => { if (!delivering) controller.current?.abort(); }, canDownloadCapture,
     downloadCapture: () => run(async signal => {
       const value = fallback.current; if (!value || !providers.current.active()) throw new Error('capture-unavailable');

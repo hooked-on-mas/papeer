@@ -1,6 +1,8 @@
 import type { OutputFilePort } from '../../features/reader/output/ports';
 import fontkit from '@pdf-lib/fontkit';
 
+const texFormatKey = 'papeer.reader.texCopyFormat';
+
 export const browserOutputFile: OutputFilePort = { async save(bytes, mediaType, suggestedName) {
   const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes).buffer], { type: mediaType }));
   const link = document.createElement('a'); link.href = url; link.download = suggestedName; link.click();
@@ -26,6 +28,15 @@ async fonts(pages, signal) {
     fonts.push({ family, bytes });
   }
   return fonts;
+},
+texFormat: {
+  read() {
+    try { return window.localStorage.getItem(texFormatKey) === 'display' ? 'display' : 'inline'; }
+    catch { return 'inline'; }
+  },
+  write(value) {
+    try { window.localStorage.setItem(texFormatKey, value); } catch { /* Still usable for this copy. */ }
+  },
 },
 async copyImage(bytes) {
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('clipboard-unavailable');

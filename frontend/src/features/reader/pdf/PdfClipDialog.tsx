@@ -1,24 +1,39 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Image, TextSelect } from 'lucide-react';
+import { Image, Table2, TextSelect } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import type { DocumentLibraryView } from '../DocumentLibraryView';
 import { CaptureDestinationSelect } from '../output/DocumentOutputControls';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
 import type { CaptureBounds } from './canonicalPdfCapturePlan';
-import { pdfBoxSelection } from './pdfBoxSelection';
+import { pdfBoxSelection, type PdfBoxSelection } from './pdfBoxSelection';
+import { ClipText } from './ClipText';
+import { ClipTable } from './ClipTable';
 
 export function PdfClipDialog({ bounds, binding, view, append, dismiss }: {
   bounds: CaptureBounds; binding: CanonicalPdfTextBinding | null; view: DocumentLibraryView;
   append: NonNullable<DocumentLibraryView['noteAppend']>; dismiss(): void;
 }) {
-  const [asText, setAsText] = useState(false), [error, setError] = useState('');
+  const [mode, setMode] = useState<'image' | 'text' | 'table'>('image'), [fallback, setFallback] = useState('');
   const { output } = view;
-  const clip = useMemo(() => binding && pdfBoxSelection(binding, bounds), [binding, bounds]);
+  // Loading a math font can rebuild the PDF text layer. Keep the content the
+  // user chose so that a transient missing binding never resets their edits.
+  const [selection, setSelection] = useState<PdfBoxSelection | null>(null);
+  const clip = useMemo(() => selection ?? (binding && pdfBoxSelection(binding, bounds)), [selection, binding, bounds]);
+  const choose = (value: typeof mode) => {
+    if (value !== 'image') setSelection(clip);
+    setFallback('');
+    setMode(value);
+  };
   const close = () => { dismiss(); view.editor.setTool('select'); };
   const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); close(); }
-    catch { setError('コピーできませんでした。下の文字を選んでコピーしてください。'); }
+    try {
+      const clipboard = binding?.textLayer.ownerDocument.defaultView?.navigator.clipboard;
+      if (!clipboard) { setFallback(text); return; }
+      await clipboard.writeText(text);
+      close();
+    }
+    catch { setFallback(text); }
   };
   // Just a preview of the underlying PDF. Image export still renders the
   // original resource and selected annotations independently of screen zoom.
@@ -34,29 +49,27 @@ export function PdfClipDialog({ bounds, binding, view, append, dismiss }: {
   const note = output.destination === 'note';
   const disabled = !append.canBegin || output.busy;
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className="gap-4 sm:max-w-lg">
+    <DialogContent className="grid-cols-[minmax(0,1fr)] gap-4 sm:max-w-lg" onChangeCapture={() => setFallback('')}>
       <DialogHeader><DialogTitle>切り抜き</DialogTitle></DialogHeader>
       {binding && <div className="flex min-h-16 items-center justify-center overflow-hidden rounded-md border bg-white p-2">
         <canvas ref={preview} aria-label="切り抜くPDFの範囲" className="max-h-36 max-w-full object-contain" />
       </div>}
-      <div role="group" aria-label="取り出す形式" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-        <Button variant={asText ? 'ghost' : 'outline'} aria-pressed={!asText} onClick={() => setAsText(false)}>
+      <div role="group" aria-label="取り出す形式" className="grid auto-cols-fr grid-flow-col gap-1 rounded-lg bg-muted p-1">
+        <Button variant={mode === 'image' ? 'outline' : 'ghost'} aria-pressed={mode === 'image'} onClick={() => choose('image')}>
           <Image />画像</Button>
-        <Button variant={asText ? 'outline' : 'ghost'} aria-pressed={asText} disabled={!clip} onClick={() => setAsText(true)}>
+        <Button variant={mode === 'text' ? 'outline' : 'ghost'} aria-pressed={mode === 'text'} disabled={!clip} onClick={() => choose('text')}>
           <TextSelect />{clip?.math ? '文字・TeX' : '文字'}</Button>
+        {clip?.table && <Button variant={mode === 'table' ? 'outline' : 'ghost'} aria-pressed={mode === 'table'} onClick={() => choose('table')}>
+          <Table2 />表</Button>}
       </div>
-      {asText && clip ? <>
-        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-        <div className="grid max-h-[28dvh] gap-2 overflow-y-auto rounded-md bg-muted/50 p-3 text-sm break-all select-text">
-          <p className="whitespace-pre-wrap">{clip.text}</p>
-          {clip.math && <pre className="border-t pt-2 font-mono text-xs leading-5 whitespace-pre-wrap">{clip.math.text}</pre>}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button variant="outline" disabled={disabled} onClick={() => { dismiss(); view.capture(bounds, clip); }}>ノートへ追加</Button>
-          <Button variant={clip.math ? 'outline' : 'default'} onClick={() => void copy(clip.text)}>コピー</Button>
-          {clip.math && <Button onClick={() => void copy(clip.math!.text)}>TeXでコピー</Button>}
-        </div>
-      </> : <>
+      {selection && <div hidden={mode !== 'text'} className="space-y-4">
+        <ClipText clip={selection} preference={output.texFormat} disabled={disabled} copy={copy}
+          quote={value => { dismiss(); view.capture(bounds, value); }} />
+      </div>}
+      {selection?.table && <div hidden={mode !== 'table'} className="space-y-3">
+        <ClipTable rows={selection.table} copy={copy} />
+      </div>}
+      {mode === 'image' && <>
         {!clip && <p className="text-xs text-muted-foreground">この範囲には取り出せるPDFの文字がありません。</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CaptureDestinationSelect output={output} />
@@ -71,6 +84,11 @@ export function PdfClipDialog({ bounds, binding, view, append, dismiss }: {
           {note ? '画像をノートへ追加' : output.destination === 'clipboard' ? '画像をコピー' : '画像を保存'}
         </Button>
       </>}
+      {fallback && <div role="alert" className="space-y-2 text-xs">
+        <p>コピーできませんでした。下の文字を選んでコピーしてください。</p>
+        <textarea aria-label="コピーする内容" className="w-full rounded-md border p-2 font-mono" readOnly value={fallback}
+          onFocus={event => event.currentTarget.select()} />
+      </div>}
     </DialogContent>
   </Dialog>;
 }

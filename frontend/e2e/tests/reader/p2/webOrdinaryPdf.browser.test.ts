@@ -41,15 +41,19 @@ test('clipping a PDF offers text and TeX for the rectangle only', { timeout: 120
   sheet.drawText('2', { x: 170, y: 707, size: 12 });
   sheet.drawText('Other column', { x: 340, y: 660, size: 20 });
   sheet.drawText('Second line', { x: 60, y: 620, size: 20 });
+  sheet.drawText('Name', { x: 60, y: 550, size: 20 });
+  sheet.drawText('Value', { x: 200, y: 550, size: 20 });
+  sheet.drawText('Data', { x: 60, y: 510, size: 20 });
+  sheet.drawText('100', { x: 200, y: 510, size: 20 });
   await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles({
     name: 'clip.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
   });
   await page.locator('[data-rendered="true"] .textLayer [data-pdf-tex]').first().waitFor();
   const clip = page.getByRole('button', { name: '範囲を切り抜く', exact: true });
   const dialog = page.getByRole('dialog', { name: '切り抜き' });
-  const selectBox = async (left: number, bottom: number, right: number) => {
+  const selectBox = async (left: number, bottom: number, right: number, top = 735) => {
     await clip.click();
-    await gesture(page, [[left / sheet.getWidth(), 1 - 735 / sheet.getHeight()],
+    await gesture(page, [[left / sheet.getWidth(), 1 - top / sheet.getHeight()],
       [right / sheet.getWidth(), 1 - bottom / sheet.getHeight()]], 'PDF書き込みレイヤー');
     await dialog.getByRole('button', { name: /^文字/ }).click();
   };
@@ -59,16 +63,46 @@ test('clipping a PDF offers text and TeX for the rectangle only', { timeout: 120
     const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
     return data.some((byte, i) => i % 4 === 3 && byte > 0 && data[i - 1] < 160);
   }), 'the preview contains ink from the PDF');
+  await dialog.locator('.katex msup').first().waitFor({ state: 'attached' });
+  assert.equal(await dialog.getByRole('textbox').count(), 0);
   await dialog.getByRole('button', { name: 'TeXでコピー' }).click();
   await dialog.waitFor({ state: 'hidden' });
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(copied, /Compute\s*\$x\^\{2\}\$\s*Second line/);
   assert.doesNotMatch(copied, /Other column/);
+  await selectBox(156, 689, 191);
+  await dialog.getByRole('button', { name: 'TeXを編集' }).click();
+  const expression = dialog.getByLabel('TeXの数式 1');
+  await expression.fill('x^{');
+  await dialog.getByRole('alert').waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'TeXでコピー' }).isDisabled(), true);
+  await expression.fill('\\mathbb{R}^{n_{\\theta}}');
+  await dialog.locator('.katex msup msub').waitFor({ state: 'attached' });
+  const format = dialog.getByLabel('TeXのコピー形式');
+  await format.selectOption('display');
+  await format.selectOption('brackets');
+  await dialog.getByRole('button', { name: 'TeXでコピー' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '\\[\\mathbb{R}^{n_{\\theta}}\\]');
+  await selectBox(156, 689, 191);
+  assert.equal(await format.inputValue(), 'display');
+  await dialog.getByRole('button', { name: 'ノートへ追加' }).click();
+  const quote = page.getByRole('dialog', { name: '引用をノートへ追加' });
+  await quote.locator('.katex msup').first().waitFor({ state: 'attached' });
+  await quote.getByRole('button', { name: '追加を取り消す' }).click();
   await selectBox(156, 689, 170);
   assert.equal(await dialog.getByRole('button', { name: 'TeXでコピー' }).count(), 0);
   await dialog.getByRole('button', { name: 'コピー', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'x');
+  await selectBox(44, 495, 290, 575);
+  await dialog.getByRole('button', { name: '表', exact: true }).click();
+  await dialog.getByRole('button', { name: '表を編集' }).click();
+  await dialog.getByLabel('2行2列').fill('1,200');
+  await dialog.getByLabel('表のコピー形式').selectOption('CSV');
+  await dialog.getByRole('button', { name: 'CSVでコピー' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Name,Value\r?\nData,"1,200"$/);
 });
 
 for (const engine of ['chromium', 'webkit'] as const) test(`ordinary P2 imports rotated CropBox PDF, draws canonical ink and restores resource after restart (${engine})`, { timeout: 180_000 }, async t => {

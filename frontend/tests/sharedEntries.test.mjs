@@ -50,6 +50,7 @@ test('shared views may use DOM and approved UI packages but never host storage o
 test('canonical content connections and preview retain their injected storage and navigation boundaries', () => {
   const allowedPackagesByModule = {
     'components/ui/MarkdownContent.tsx': ['react-markdown', 'remark-gfm', 'remark-math', 'rehype-katex', 'katex/dist/katex.min.css', 'mermaid'],
+    'components/ui/FormulaPreview.tsx': ['katex', 'katex/dist/katex.min.css'],
     'features/notes/markdown/CanonicalMarkdownPreview.tsx': ['react-markdown'],
     // Dynamic-height DOM windowing is a view concern, approved only for this tree component.
     'features/library/tree/LibraryHierarchy.tsx': ['@tanstack/react-virtual'],

@@ -2,6 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CS
 import { createPortal } from 'react-dom';
 import type { CanonicalPdfTextBinding } from './canonicalPdfHighlight';
 import { pdfRangeTex, pdfRangeText } from '../../../lib/pdfSelection';
+import { formatTex, type TexFormatPreference } from '../../../lib/texCopy';
 import { mapPdfCaretText, isCurrentPdfCaretMap, movePdfCaret, pdfCaretAtOffset, pdfCaretFromPoint, pdfCaretRange,
   pdfWordAt, snapPdfRangeToWords, restorePdfSelectionBodyFocus, type PdfCaretMap } from './canonicalPdfCaret';
 import { pdfHandleMotion, type PdfTextEndpoint, type PdfTextPointerPort } from './pdfTextGesture';
@@ -18,6 +19,7 @@ export type PdfSelectionMenuPlacement = Readonly<{ kind: 'selection'; box: Box }
 export type CanonicalPdfSelectionRead = Readonly<{ binding: CanonicalPdfTextBinding; range: Range }>;
 export type CanonicalPdfTextSelectionOptions = {
   binding: CanonicalPdfTextBinding | null;
+  texFormat?: TexFormatPreference;
   /** Changes on scope, owner/lease, page and active surface replacement. Not a new owner. */
   lifetimeKey: unknown;
   readerRootRef: RefObject<HTMLElement | null>;
@@ -264,8 +266,9 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
         const clipboard = read.binding.textLayer.ownerDocument.defaultView?.navigator.clipboard;
         if (!clipboard) return false;
         try {
-          const text = format === 'tex' ? pdfRangeTex(read.range)?.text : pdfRangeText(read.range);
-          if (text === undefined) return false;
+          const math = format === 'tex' ? pdfRangeTex(read.range) : null;
+          if (format === 'tex' && !math) return false;
+          const text = math ? formatTex(math.parts, current.current.texFormat?.read()) : pdfRangeText(read.range);
           await clipboard.writeText(text);
           return true;
         } catch { return false; }
