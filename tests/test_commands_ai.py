@@ -140,8 +140,8 @@ def test_replace_makes_the_summary_again_and_deletes_the_earlier_note(ai):
     second = data(api, "ai/save-summary", id=paper, replace=True)
     assert second["status"] == "created" and second["noteId"] != first["noteId"]
     assert data(api, "summary", id=paper)["id"] == second["noteId"]
-    # The earlier one is deleted like any other item, so restore brings it back; the new one stays the summary.
+    # The earlier one is deleted like any other item, and restore makes it the summary again.
     assert [item["id"] for item in data(api, "ls", owner=paper)] == [second["noteId"]]
     assert data(api, "restore", deletionId=second["deletionId"])["restored"] == [first["noteId"]]
-    assert data(api, "summary", id=paper)["id"] == second["noteId"]
-    assert data(api, "note/show", id=first["noteId"])["content"] != data(api, "summary", id=paper)["content"]
+    assert data(api, "summary", id=paper)["id"] == first["noteId"]
+    assert data(api, "note/show", id=second["noteId"])["content"] != data(api, "summary", id=paper)["content"]

@@ -1,6 +1,7 @@
 import type { LibraryItem } from '../../../runtime/edits/contracts.ts';
 import { canonicalJson } from '../../../runtime/edits/editModel.ts';
 import type { EditScope } from '../../../runtime/edits/ports.ts';
+import { isSummary } from '../../../runtime/markdown/summaries.ts';
 import { countLibraryMatches, findLibrarySnippet, type LibrarySnippet } from './librarySnippet.ts';
 
 export type { LibrarySnippet } from './librarySnippet.ts';
@@ -132,8 +133,10 @@ export class LibraryQuerySession {
       if (this.corpusRevision !== undefined && revision !== this.corpusRevision) await this.run();
     } catch { /* The running scan reports acquisition failures; a later poll retries revision acquisition. */ }
   }
+  /** A paper's summary is listed only when words are searched for; a list that is just sorted or filtered has none, like the tree. */
   private filteredItems(query: Readonly<LibraryQuery>) {
-    return this.items.filter(item => (!query.tag || item.tags.includes(query.tag))
+    const searching = !!query.text.trim();
+    return this.items.filter(item => (searching || !item.ownerId || !isSummary(item)) && (!query.tag || item.tags.includes(query.tag))
       && (query.read === 'all' || isLibraryPaper(item) && item.read === (query.read === 'read')));
   }
   private async run(typing = false) {

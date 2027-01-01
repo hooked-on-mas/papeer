@@ -1,4 +1,5 @@
 import { isNoteTemplate, noteTemplateMetadata, validateTemplateInput } from '../../runtime/markdown/noteTemplates.ts';
+import { isSummary } from '../../runtime/markdown/summaries.ts';
 import { analyzeMarkdownImages } from '../../runtime/markdown/markdownImages.ts';
 import type { ContentRepository, EditIntentRepository } from '../../runtime/edits/ports.ts';
 import type { ContentPublication, DeletionRecord, DocumentSnapshot, EditIntent, Folder, HistoryRecord, ItemLink, LibraryChange, LibraryEditBatch, LibraryItem, LibrarySnapshot, ResolutionBatch } from '../../runtime/edits/contracts.ts';
@@ -653,8 +654,18 @@ export class LibrarySession {
     const stableValues = structuredClone(values), stableExpected = expectedMetadata ? structuredClone(expectedMetadata) : undefined;
     return this.changeItems(snapshot => updateLibraryBibliography(snapshot, itemId, stableValues, stableExpected));
   };
-  restoreDeleted = (deletionId: string): Promise<boolean> =>
-    this.changeItems(snapshot => restoreDeletedLibraryItems(snapshot, deletionId));
+  restoreDeleted = async (deletionId: string): Promise<boolean> => {
+    let restoredIds: readonly string[] = [];
+    if (!await this.changeItems(snapshot => {
+      restoredIds = snapshot.deletions.find(record => record.id === deletionId)?.itemIds ?? [];
+      return restoreDeletedLibraryItems(snapshot, deletionId);
+    })) return false;
+    // A paper shows one summary, so one that is asked back changes places with the one made after it.
+    const live = this.state.items.filter(item => item.ownerId && isSummary(item)), back = live.filter(item => restoredIds.includes(item.id));
+    const replaced = live.filter(item => !back.includes(item) && back.some(value => value.ownerId === item.ownerId)).map(item => item.id);
+    if (replaced.length) await this.deleteItems(replaced);
+    return true;
+  };
   cancelCreate = async (): Promise<boolean> => {
     if (this.attachmentSource) return this.cancelAttachment();
     if (!this.active() || this.working) return false;

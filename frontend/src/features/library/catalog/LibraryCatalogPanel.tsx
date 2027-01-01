@@ -484,12 +484,19 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     }
     return true;
   };
+  /** An open summary that the restored one took the place of is left for that one. */
+  const restoreDeleted = async (deletionId: string): Promise<boolean> => {
+    if (!await library.restoreDeleted(deletionId)) return false;
+    const openId = navigation.getSnapshot().documentId, open = openId ? itemById.get(openId) : undefined, items = library.getSnapshot().items;
+    if (open?.ownerId && isSummary(open) && !items.some(item => item.id === open.id)) void navigation.openDocument(newestSummary(items, open.ownerId)?.id ?? open.ownerId);
+    return true;
+  };
   // The notice's 元に戻す: while the delete is still the newest history entry it is a real undo (links and detached notes come back too);
   // otherwise only the deletion record is restored.
   const undoDelete = async (notice: { deletionId?: string; undoId?: string }): Promise<boolean> => {
     if (notice.deletionId) revealDeletion(notice.deletionId);
     if (canEdit && !formOpen && notice.undoId && library.latestUndoId() === notice.undoId) return library.undo();
-    return notice.deletionId ? library.restoreDeleted(notice.deletionId) : false;
+    return notice.deletionId ? restoreDeleted(notice.deletionId) : false;
   };
   const saveFolder = async () => {
     if (!folderDraft) return;
@@ -1062,7 +1069,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
                 onClick={() => {
                   revealFolder(deletedItem.folderId);
                   if (deletedItem.ownerId && !isSummary(deletedItem)) revealItems([deletedItem.ownerId]);
-                  void library.restoreDeleted(deletion.id);
+                  void restoreDeleted(deletion.id);
                 }}>復元</Button>}
             </div>
           </li>;

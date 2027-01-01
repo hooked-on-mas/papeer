@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LibrarySession } from '../../src/features/library/LibrarySession.ts';
 import { saveLibrarySummary, savedLibrarySummary } from '../../src/adapters/desktop/ai/saveLibrarySummary.ts';
+import { newestSummary } from '../../src/runtime/markdown/summaries.ts';
 import { DurableEditRepository } from '../../src/runtime/edits/repository.ts';
 import { resourceHash } from '../../src/runtime/edits/contentPublication.ts';
 import { EditMemoryDatabase } from '../support/editMemoryDatabase.ts';
@@ -701,7 +702,10 @@ test('a paper has one summary: making it again deletes the one before, which can
   assert.notEqual(second.id, first.id); assert.deepEqual(live(), [ownerId, memo, second.id].sort());
   const record = session.getSnapshot().deletions.find(value => value.itemIds.includes(first.id))!;
   assert.deepEqual(record.itemIds, [first.id]);
-  assert.equal(await session.restoreDeleted(record.id), true); assert.deepEqual(live(), [ownerId, memo, first.id, second.id].sort());
+  assert.equal(await session.restoreDeleted(record.id), true);
+  assert.deepEqual(live(), [ownerId, memo, first.id].sort(), 'the one asked back changes places with the newer one');
+  assert.equal(await session.undo(), true); assert.deepEqual(live(), [ownerId, memo, first.id, second.id].sort());
+  assert.equal(newestSummary(session.getSnapshot().items, ownerId)?.id, second.id);
 
   // Keeping the notes of a deleted paper keeps the reader's own, not its summaries.
   assert.equal(await session.deleteItems([ownerId], 'detach'), true);

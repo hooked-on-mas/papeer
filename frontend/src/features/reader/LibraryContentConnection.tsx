@@ -378,7 +378,7 @@ function WorkspaceShell({
           <aside ref={panelRef} id="workspace-related-panel"
             className={!panelShown ? 'hidden' : `${noteShown ? 'w-[max(20rem,40%)]' : 'w-[min(20rem,38%)]'} min-w-0 shrink-0`}
             hidden={!panelShown} inert={!panelShown}>
-            <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow || tablet} onNoteShown={setNoteShown} />
+            <RelatedContentPanel binding={base} navigation={navigation} renderNote={renderNote} openInPanel={!narrow || tablet} visible={panelShown} onNoteShown={setNoteShown} />
           </aside>
         </div>
       </div>

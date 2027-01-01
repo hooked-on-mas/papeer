@@ -13,12 +13,14 @@ const noSnapshot = () => 0;
 const itemBinding = (binding: LibraryScopeBinding, id: string | undefined, catalogVersion: string | undefined): DocumentLibraryBinding | null => id
   ? { ...binding, get replication() { return binding.replication; }, documentId: id, catalogVersion } : null;
 
-export function RelatedContentPanel({ binding, navigation, renderNote, openInPanel, onNoteShown }: {
+export function RelatedContentPanel({ binding, navigation, renderNote, openInPanel, visible, onNoteShown }: {
   binding: LibraryScopeBinding; navigation: ContentNavigationSession;
   /** Shows an attached Markdown note (to edit) or the summary (to read) inside this panel, so the current document stays in view. */
   renderNote(note: DocumentLibraryBinding): ReactNode;
   /** On small phones a note replaces the document. Tablets can keep both visible. */
-  openInPanel: boolean; onNoteShown(shown: boolean): void;
+  openInPanel: boolean;
+  /** A closed panel stays mounted; it reads no summary of the papers opened meanwhile. */
+  visible: boolean; onNoteShown(shown: boolean): void;
 }) {
   const commands = useWorkspaceCommands(), library = binding.sessions.getLibrary();
   const catalog = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
@@ -50,7 +52,8 @@ export function RelatedContentPanel({ binding, navigation, renderNote, openInPan
   const summaryShown = side === 'summary' && !!summaryId;
   // Once read, it stays behind the notes: writing a note in between does not lose the place.
   const [readSummaryId, setReadSummaryId] = useState<string | null>(null);
-  if (summaryShown && readSummaryId !== summaryId) setReadSummaryId(summaryId);
+  const nextSummaryId = !visible ? (readSummaryId === summaryId ? readSummaryId : null) : summaryShown ? summaryId : readSummaryId;
+  if (nextSummaryId !== readSummaryId) setReadSummaryId(nextSummaryId);
   const keptSummaryId = summaryId && readSummaryId === summaryId ? summaryId : undefined;
   // Never edit one note in two places: while it is the main document the panel shows the list.
   const note = projection.status === 'ready' && !summaryShown && noteId !== selected.documentId

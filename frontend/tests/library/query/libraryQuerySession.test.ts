@@ -35,6 +35,15 @@ test('query preference write failure retains the exact query for retry and rejec
   const restored = new LibraryQuerySession(undefined, () => true, port, scope); await restored.setCatalog([item('a', 'Alpha')]); assert.deepEqual(restored.getSnapshot().query, expected);
 });
 
+test('a sorted or filtered list has no summary rows; searching still finds them', async () => {
+  const summary = { kind: 'markdown' as const, tags: ['t'], metadata: { 'papeer.summary': 'v1' } };
+  const query = new LibraryQuerySession(); await query.setCatalog([item('pdf', 'Paper', { kind: 'pdf', tags: ['t'] }), item('note', 'メモ', { ownerId: 'pdf' }),
+    item('summary', '要約', { ...summary, ownerId: 'pdf' }), item('alone', '要約', summary)]);
+  await query.setQuery({ sort: 'title' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'note', 'pdf']);
+  await query.setQuery({ tag: 't' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'pdf']);
+  await query.setQuery({ tag: '', text: '要約' }); assert.deepEqual([...query.getSnapshot().ids].sort(), ['alone', 'summary']);
+});
+
 test('library query combines normalized AND metadata, exact tag/read filters and deterministic ordering without catalog mutation', async () => {
   const values = [item('b', 'Ａlpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'SMITH', year: '2023' }, read: true }),
     item('a', 'alpha', { kind: 'pdf', tags: ['Tag'], metadata: { author: 'Smith', year: '2024' }, read: true }), item('c', 'other')];

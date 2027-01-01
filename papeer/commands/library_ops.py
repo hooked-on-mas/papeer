@@ -9,7 +9,7 @@ from copy import deepcopy
 import re
 from typing import Any
 
-from papeer.commands.catalog import Catalog, is_template
+from papeer.commands.catalog import Catalog, is_summary, is_template
 from papeer.commands.changes import change_library, checked_title, new_id
 from papeer.commands.errors import CommandError
 from papeer.commands.ids import match_id
@@ -261,6 +261,15 @@ def restore(repository, deletion_id: str) -> dict[str, list[str]]:
             if owner is not None and (owner not in items or items[owner]["ownerId"] is not None or owner in others):
                 raise CommandError("conflict", f"「{item['title']}」の親の資料がないため、戻せません。")
         change = {"type": "put-deletion", "deletion": {**deepcopy(record), "active": False}}
-        return [change], {"restored": list(record["itemIds"])}
+        # The newest summary of a paper is the one shown, so one asked back goes after the one that took its place.
+        gone = deleted_item_ids(state)
+        replaced = {item["ownerId"] for item in state["items"] if item["id"] not in gone and is_summary(item)}
+        raised: list[dict] = []
+        for item in sorted((items[key] for key in record["itemIds"]), key=lambda value: value["position"]):
+            if item["ownerId"] in replaced and item["ownerId"] is not None and is_summary(item):
+                position = max([owned_append_position(state, item["ownerId"]),
+                                *(value["item"]["position"] + 1 for value in raised)])
+                raised.append({"type": "put-item", "item": {**deepcopy(item), "position": position}})
+        return [change, *raised], {"restored": list(record["itemIds"])}
 
     return change_library(repository, make)
