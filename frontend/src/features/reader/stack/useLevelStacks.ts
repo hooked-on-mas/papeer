@@ -41,7 +41,8 @@ export function useLevelStacks({ reader, enabled, active, page, landing, origina
     if (Math.abs(to.scrollLeft - from.scrollLeft) >= 1) to.scrollLeft = from.scrollLeft;
   }, [paneOf]);
   // Going to a page, or to the other side, is done in the pane being read. Coming to a page by scrolling is not.
-  useLayoutEffect(() => { if (!landing.still) leader.current = active; }, [active, landing]);
+  // Nor does a pane go on leading once the pages are shown one at a time: it is somewhere else when they stand in a stack again.
+  useLayoutEffect(() => { if (!enabled || !landing.still) leader.current = active; }, [enabled, active, landing]);
   const links = useMemo(() => {
     const link = (surface: ReaderSurface): StackLink => ({
       laidOut: layout => { layouts.current[surface] = layout; if (layout) level(); },

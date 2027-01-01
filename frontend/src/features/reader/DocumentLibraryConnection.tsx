@@ -228,6 +228,9 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   /** What stands ready in the translation's stack while the page being read has no translation. */
   const held = split && !translatedPage && stacks?.translated ? nearestPage(stacks.translated, reading.pageId) : null;
   const translatedShown = held ? displayedPage(held.page, 'translated') : translatedPage;
+  /** Where the translation being read has no such page: the nearest it has. The contents and the search keep its PDF. */
+  const nearby = held ?? (reading.activeSurface === 'translated' && !translatedPage
+    ? nearestPage(reader.navigationPageIds.map(id => ({ id, page: reader.resolvePage('translated', id) })), reading.pageId) : null);
   const primaryPlace = useDocumentReadingPlace({ reader, paneRef, pageId: page?.id ?? '',
     surfaceKey: `${page?.id}:${page?.backgroundRevision}`, placement, landing, stacked: !!stacks });
   const referencePlace = useDocumentReferencePlace(reader, referencePaneRef, referenceLease,
@@ -474,7 +477,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
     return startReplicationPolling(() => binding.replication.getSnapshot().running, synchronize);
   }, [synchronize, session, binding]);
   const originalAsset = useDocumentPdfAsset(binding.repository, reading.display === 'translated' ? null : originalPage, resourceAttempt);
-  const translatedAsset = useDocumentPdfAsset(binding.repository, reading.display === 'original' ? null : translatedShown, resourceAttempt);
+  const translatedAsset = useDocumentPdfAsset(binding.repository, reading.display === 'original' ? null : translatedShown ?? nearby?.page ?? null, resourceAttempt);
   const [referenceAttempt, setReferenceAttempt] = useState(0);
   const referenceAsset = useDocumentPdfAsset(binding.repository, placement === 'right' ? referencePage : null, referenceAttempt);
   const asset = reading.activeSurface === 'translated' ? translatedAsset : originalAsset;
@@ -767,12 +770,12 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
   const surfaceView = (surface: 'original' | 'translated'): DocumentSurfaceView => {
     const active = reading.activeSurface === surface;
     const targetPage = surface === 'original' ? originalPage : translatedPage, shownPage = surface === 'original' ? originalPage : translatedShown;
-    const ownStack = active ? stack : passiveStack(surface);
+    const ownStack = active ? stack : passiveStack(surface), shownAsset = surface === 'original' ? originalAsset : translatedAsset;
     const targetInk = surface === 'original' ? originalInk : translatedInk;
     return { inputBundle, surface, active, status: shownPage ? 'ready' : surface === 'translated' && reading.translationStatus === 'ambiguous' ? 'ambiguous' : 'missing',
-      page: shownPage, asset: (surface === 'original' ? originalAsset : translatedAsset).asset,
-      assetError: (surface === 'original' ? originalAsset : translatedAsset).error, assetWaiting: (surface === 'original' ? originalAsset : translatedAsset).waiting, retryAsset, zoom,
-      editor: targetInk.editor, paneRef: surface === 'original' ? originalPaneRef : translatedPaneRef,
+      page: shownPage, asset: shownPage ? shownAsset.asset : null, assetError: shownPage ? shownAsset.error : '', assetWaiting: shownPage ? shownAsset.waiting : '', retryAsset, zoom,
+      // The page being read is not on this side, so there is nothing to write on: a press is for the pages around it.
+      editor: targetPage ? targetInk.editor : { ...targetInk.editor, activate: () => {} }, paneRef: surface === 'original' ? originalPaneRef : translatedPaneRef,
       annotation: targetInk.annotation,
       pdfSelection: surface === 'original' ? originalSelection : translatedSelection,
       inkGesture: surface === 'original' ? originalInkGesture : translatedInkGesture,
@@ -910,7 +913,7 @@ function DocumentLibraryState({ binding, render }: { binding: DocumentLibraryBin
         return reader.jumpSurface(current.activeSurface, target.id, y === undefined ? undefined : { x: .5, y }, target.backgroundRevision).status !== 'blocked';
       },
     },
-    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? held?.page.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null),
+    pdfSearch: { asset: asset.asset, pages: searchPages, currentPageId: page?.id ?? nearby?.page.id ?? '', resources: binding.repository, clear: () => setPdfSearchHit(null),
       request: pdfSearchRequest, accept: () => setPdfSearchRequest(null), navigate: (hit, arriving) => {
       if (!initializedRef.current || !lifetime.current.active || deletedRef.current || !session.canMoveView() || !append.canLeave()) return false;
       const surface = reading.activeSurface;

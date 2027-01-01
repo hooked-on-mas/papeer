@@ -74,13 +74,16 @@ export function PageStack({ stack, layout, border, paneRef, ready, renderPage, c
   // A new layout is drawn before the view has been put back on it, so the pages that are there stay until it has been:
   // the scroll that puts it back looks again, and so does the timer where nothing had to be scrolled.
   const drawn = useRef<StackLayout | null>(null), shown = useRef({ id: stack.currentId, landing: stack.landing.id });
+  // Read while the old layout still stands: in a shorter one the browser has already moved the view up by then.
+  const stood = useRef(0);
+  if (absent && drawn.current && drawn.current !== layout && paneRef.current) stood.current = paneRef.current.scrollTop;
   useLayoutEffect(() => {
     const before = drawn.current, pane = paneRef.current, { currentId, landing } = latest.current.stack;
     drawn.current = layout;
-    if (!before) { look.current(); return; }
+    if (!before || before === layout) { look.current(); return; }
     // Pages have come, gone or moved above the one being read: it stays where it was in the view.
     const box = layout.boxes.find(value => value.id === currentId), old = before.boxes.find(value => value.id === currentId);
-    if (pane && absent) pane.scrollTop = levelTop(before, layout, pane.scrollTop - STACK_GAP) + STACK_GAP;
+    if (pane && absent) pane.scrollTop = levelTop(before, layout, stood.current - STACK_GAP) + STACK_GAP;
     else if (pane && box && old && shown.current.id === currentId && shown.current.landing === landing.id && box.pageWidth === old.pageWidth) pane.scrollTop += box.top - old.top;
     const timer = setTimeout(() => look.current(), 120);
     return () => clearTimeout(timer);
@@ -91,9 +94,13 @@ export function PageStack({ stack, layout, border, paneRef, ready, renderPage, c
     link.laidOut(layout);
     return () => link.laidOut(null);
   }, [layout, link]);
+  const placed = useRef(false);
   useLayoutEffect(() => {
     const pane = paneRef.current, view = measure(), box = layout.boxes.find(value => value.id === stack.currentId);
-    if (absent && !stack.landing.still && pane && view && box && pageInView(layout.boxes, view, stack.currentId) !== box.id) pane.scrollTop = box.top + STACK_GAP / 2;
+    // A new stack would start at the top. The place within the page is put back a moment later, but not where there is
+    // none to put back, or where a wheel that is still running has called it off.
+    const fresh = !placed.current; placed.current = true;
+    if ((fresh || absent && !stack.landing.still) && pane && view && box && pageInView(layout.boxes, view, stack.currentId) !== box.id) pane.scrollTop = box.top + STACK_GAP / 2;
   }, [stack.landing.id]); // eslint-disable-line react-hooks/exhaustive-deps -- once for every page gone to
 
   // Only the reader's own scrolling changes the page: going to a page also scrolls, and stays with the page gone to.
@@ -128,9 +135,9 @@ export function PageStack({ stack, layout, border, paneRef, ready, renderPage, c
     const input = (event: Event) => { moved.current = true; latest.current.stack.link?.moved(event); };
     pane.addEventListener('scroll', scroll, { passive: true });
     for (const name of ['pointerdown', 'wheel', 'keydown', READER_SCROLL_INTENT]) pane.addEventListener(name, input, { capture: true, passive: true });
-    let width = pane.clientWidth;
+    let width = pane.clientWidth, height = pane.clientHeight;
     const resize = new ResizeObserver(() => {
-      if (pane.clientWidth !== width) { width = pane.clientWidth; latest.current.stack.link?.resized(); }
+      if (pane.clientWidth !== width || pane.clientHeight !== height) { width = pane.clientWidth; height = pane.clientHeight; latest.current.stack.link?.resized(); }
       look.current();
     });
     resize.observe(pane);

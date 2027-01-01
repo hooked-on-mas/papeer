@@ -32,6 +32,8 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
   const settledPanes = useRef(new Set<HTMLElement>());
   const followed = useRef<number | null>(null);
   const latest = useRef({ pageId, surfaceKey, landing }); latest.current = { pageId, surfaceKey, landing };
+  /** Whether the view stands where it is meant to, and not still on its way to a page gone to. */
+  const settled = useCallback(() => !pending.current || !latest.current.pageId, []);
   /** Puts the point a zoom is anchored at back where it was in the view. */
   const settleZoom = useCallback((pane: HTMLElement) => {
     zoomAnchors.current = zoomAnchors.current.filter(held => {
@@ -50,7 +52,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
   // Together with the zoom, not a frame later: until then the view stands on another page, which the stack would take
   // for the one being read, and the next turn of the wheel would be anchored there.
   useLayoutEffect(() => {
-    const [zoomed] = zoomAnchors.current; if (!zoomed || pending.current || zoomed.pageId !== pageId || zoomed.pane !== paneRef.current) return;
+    const [zoomed] = zoomAnchors.current; if (!zoomed || !settled() || zoomed.pageId !== pageId || zoomed.pane !== paneRef.current) return;
     const surface = zoomed.pane.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
     if (surface && surface.getBoundingClientRect().width !== zoomed.width) settleZoom(zoomed.pane);
   });
@@ -109,7 +111,7 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
     reader.setViewport(latest.current.pageId, metrics); restore();
   }, [reader, paneRef, restore]);
   const prepareZoom = useCallback((point?: { x: number; y: number }) => {
-    if (pending.current) return;
+    if (!settled()) return;
     zoomAnchors.current = []; settledPanes.current.clear();
     for (const pane of [paneRef.current]) {
       const surface = pane?.querySelector<HTMLElement>('.ink-page, [data-pdf-surface]');
@@ -121,10 +123,8 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
       zoomAnchors.current.push({ pane, pageId: latest.current.pageId, width: rect.width,
         anchor: { x: (x - rect.left) / rect.width, y: (y - rect.top) / rect.height, atX: x, atY: y } });
     }
-  }, [paneRef]);
+  }, [paneRef, settled]);
   const cancelZoom = useCallback(() => { zoomAnchors.current = []; }, []);
-  /** Whether the view stands where it is meant to, and not still on its way to a page gone to. */
-  const settled = useCallback(() => !pending.current || !latest.current.pageId, []);
   useLayoutEffect(() => {
     const pane = paneRef.current;
     held.current = reader.getSnapshot().positions[pageId] ?? (landing.place
@@ -145,6 +145,8 @@ export function useDocumentReadingPlace({ reader, paneRef, pageId, surfaceKey, p
     });
     resize.observe(pane);
     const userIntent = (event: Event) => {
+      // While the PDF is still on its way nothing can be scrolled, so the place to come back to stays.
+      if (!pane.querySelector('.ink-page, [data-pdf-surface]')) return;
       const zoomModifier = (event instanceof WheelEvent || event instanceof KeyboardEvent) && (event.ctrlKey || event.metaKey);
       if (!zoomModifier) zoomAnchors.current = [];
       intent.current = true; pending.current = false;

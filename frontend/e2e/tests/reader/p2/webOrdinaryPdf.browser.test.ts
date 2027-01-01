@@ -183,6 +183,29 @@ for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one unde
   await stage.waitFor();
   const reopened = await app.restart(title);
   await reopened.locator('[data-page-stack]').waitFor();
+  // Wheeled over while its PDF is still on its way, the paper opens where it was left all the same.
+  await reopened.addInitScript(() => {
+    const Real = window.Worker, waiting: (() => void)[] = []; let held = true;
+    window.Worker = function (url: string | URL, options?: WorkerOptions) {
+      const worker = new Real(url, options), post = worker.postMessage.bind(worker) as (...message: unknown[]) => void;
+      if (String(url).includes('pdf.worker')) worker.postMessage = (...message: unknown[]) => { if (held) waiting.push(() => post(...message)); else post(...message); };
+      return worker;
+    } as unknown as typeof Worker;
+    Object.assign(window, { pdfWaiting: () => waiting.length > 0, letPdfIn: () => { held = false; for (const send of waiting.splice(0)) send(); } });
+  });
+  await reopened.reload();
+  const pane = reopened.locator('[data-pdf-scroller]'), steps = ['同期せずこの端末だけで使う', app.library, title].map(name => reopened.getByRole('button', { name, exact: true }));
+  for (let step = 0; step < 4 && !await pane.isVisible(); step++) {
+    await steps.reduce((any, button) => any.or(button), pane).first().waitFor();
+    for (const button of steps) if (!await pane.isVisible() && await button.isVisible()) { await button.click(); await reopened.waitForTimeout(700); }
+  }
+  await reopened.waitForFunction(() => (window as unknown as { pdfWaiting(): boolean }).pdfWaiting());
+  const frame = (await pane.boundingBox())!; await reopened.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
+  let turning = true; const wheel = (async () => { while (turning) { await reopened.mouse.wheel(0, 2); await reopened.waitForTimeout(8); } })();
+  await reopened.waitForTimeout(300); assert.equal(await reopened.locator('[data-page-stack]').count(), 0);
+  await reopened.evaluate(() => (window as unknown as { letPdfIn(): void }).letPdfIn()); await reopened.locator('[data-page-stack]').waitFor(); await reopened.waitForTimeout(500);
+  turning = false; await wheel; await reopened.waitForTimeout(1000);
+  assert.equal(await reopened.getByLabel('ページ番号', { exact: true }).inputValue(), '5');
   await reopened.getByLabel('ページ番号', { exact: true }).fill('1'); await reopened.getByLabel('ページ番号', { exact: true }).press('Enter');
   // Seen on the second page from the first.
   await reopened.locator(`[data-stacked-page="${published.root.pages[1].id}"] [data-ink-id="${written[0].id}"]`).waitFor({ state: 'attached' });
@@ -212,7 +235,7 @@ for (const engine of ['chromium', 'webkit'] as const) test(`pages shown one unde
   await reopened.waitForTimeout(1000); assert.equal(await heading.count(), 0);
 });
 
-test('原文 and 訳文 side by side scroll together, page for page', { timeout: 120_000 }, async t => {
+test('原文 and 訳文 side by side scroll together, page for page', { timeout: 180_000 }, async t => {
   const app = await ordinaryWeb(t, 'chromium'), page = app.page, title = 'shared-coordinate-pages.pdf', fixtures = path.resolve(import.meta.dirname, '../../../../../tests/fixtures');
   await page.getByLabel('取り込むPDF', { exact: true }).setInputFiles(path.join(fixtures, title));
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
@@ -236,4 +259,31 @@ test('原文 and 訳文 side by side scroll together, page for page', { timeout:
   const number = page.getByLabel('ページ番号', { exact: true }); await number.fill('5'); await number.press('Enter');
   await translated.locator(`[data-missing-page="${pages[4].id}"]`).waitFor(); await page.waitForTimeout(800);
   await level(pages[4].id);
+  // Shown a page at a time and one under another again, after the other side was scrolled: still at the same page.
+  const shown = async () => { const top = await level(pages[4].id); assert.ok(top > box.y - box.height / 2 && top < box.y + box.height / 2, `${top} in ${box.y}+${box.height}`); return top; };
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, -40); await page.waitForTimeout(800); await shown();
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: true }).click(); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: false }).click(); await page.waitForTimeout(1200); await shown();
+  // Also a page at a time the contents column still tells of the translation's PDF there, which has none.
+  const contents = page.getByRole('button', { name: 'このPDFには目次がありません', exact: true });
+  await number.fill('1'); await number.press('Enter'); await page.waitForTimeout(800); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.locator('[data-reader-surface="translated"][data-active-surface="true"]').waitFor();
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: true }).click(); await contents.waitFor();
+  await number.fill('5'); await number.press('Enter'); await translated.getByText('このページの訳文はまだありません。').waitFor();
+  await page.waitForTimeout(500); assert.ok(await contents.isVisible());
+  // One under another, a finger moves the side being read also where its page is missing.
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: false }).click(); await page.waitForTimeout(1200);
+  const resting = await shown(), cdp = await page.context().newCDPSession(page), finger = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y, id: 1 }] });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await finger('touchStart', 500); for (let y = 520; y <= 700; y += 20) { await finger('touchMove', y); await page.waitForTimeout(20); }
+  await page.waitForTimeout(150); await finger('touchEnd'); await page.waitForTimeout(1000);
+  const dragged = await level(pages[4].id) - resting; assert.ok(Math.abs(dragged - 200) < 30, `moved by ${dragged}`);
+  // Come to by scrolling, that page is also where the pages stand when they are put one under another again.
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await number.fill('4'); await number.press('Enter'); await page.waitForTimeout(800); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let turn = 0; turn < 20 && await number.inputValue() !== '5'; turn++) { await page.mouse.wheel(0, 150); await page.waitForTimeout(300); }
+  assert.equal(await number.inputValue(), '5'); assert.equal(await translated.getAttribute('data-active-surface'), 'true');
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: true }).click(); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: '縦に続けて表示', exact: true, pressed: false }).click(); await page.waitForTimeout(1200); await shown();
 });

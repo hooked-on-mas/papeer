@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import type { DocumentLibraryView } from './DocumentLibraryConnection';
 import { ReaderWorkspace } from './ReaderWorkspace';
 import { SurfaceGestureGate } from './input/surfaceGestureGate';
@@ -75,6 +75,11 @@ export function DocumentWorkspace({ view, renderSurface }: { view: DocumentLibra
       ? <DocumentReferenceSurface view={view.reference.view} /> : <div role="status">{view.reference.reason}</div>}</section>} />;
 }
 
+/** A mouse press on the pane's own scrollbar: it moves the pages and presses nothing. */
+function onScrollbar({ target, nativeEvent: { offsetX, offsetY } }: ReactMouseEvent): boolean {
+  return target instanceof HTMLElement && target.hasAttribute('data-pdf-scroller') && (offsetX >= target.clientWidth || offsetY >= target.clientHeight);
+}
+
 function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: {
   view: DocumentLibraryView; surface: 'original' | 'translated'; renderSurface(view: DocumentLibraryView): ReactNode;
   gate: RefObject<SurfaceGestureGate>; suppressClick: RefObject<boolean>;
@@ -111,7 +116,8 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
     onPointerDownCapture={event => {
       if (pane.active) return;
       // A finger scrolls; PageStack hears of a tap. Its click is not for what happens to be under it.
-      if (scrolls && event.pointerType === 'touch') { suppressClick.current = true; return; }
+      if (scrolls && event.pointerType === 'touch' && event.currentTarget.querySelector('[data-page-stack]')) { suppressClick.current = true; return; }
+      if (scrolls && onScrollbar(event)) return;
       if (scrolls && event.target instanceof Element && event.target.closest('[data-missing-page]')) { event.preventDefault(); event.stopPropagation(); return; }
       if (isPdfPointerDraining(view.rootRef.current) || hasOtherPdfPointerContact(view.rootRef.current, event.pointerId)) {
         event.preventDefault(); event.stopPropagation(); return;
@@ -120,7 +126,7 @@ function DocumentSurface({ view, surface, renderSurface, gate, suppressClick }: 
       event.preventDefault(); event.stopPropagation();
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners cover detached/canceled pointers. */ }
       view.activateSurface(surface, { kind: 'pointer', pointerId: event.pointerId, target: event.target });
-    }} onMouseDownCapture={event => { if (scrolls) event.preventDefault(); /* A touch that only scrolled or stopped the pages must not focus this side. */ }}
+    }} onMouseDownCapture={event => { if (scrolls && !onScrollbar(event)) event.preventDefault(); /* A touch that only scrolled or stopped the pages must not focus this side. */ }}
     onFocusCapture={event => {
       if (!pane.active) {
         event.stopPropagation();
