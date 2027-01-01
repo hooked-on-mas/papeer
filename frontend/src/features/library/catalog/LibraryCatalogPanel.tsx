@@ -42,6 +42,7 @@ import { startIdlePdfPreparation } from '../query/idlePdfPreparation';
 import { createCanonicalLibraryCorpus, type LibraryPdfTextExtractor } from '../query/canonicalLibraryCorpus';
 import type { LibraryCorpusPlace, LibraryQuery, LibrarySnippet } from '../query/LibraryQuerySession';
 import { isLibraryPaper } from '../query/LibraryQuerySession';
+import { isSummary, newestSummary, summaryLabel } from '../../../runtime/markdown/summaries';
 import { DeletedContentComparisonConnection, type DeletedContentComparisonRequest } from '../recovery/DeletedContentComparisonConnection';
 
 /** 「p.3」。注釈の一致は「注釈 p.3」、翻訳側は「訳 p.3」。 */
@@ -162,14 +163,18 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       parentKey: null, label: item.title, expandable: false, expanded: false }] : [];
   }) : canonicalLibraryRows({ items: state.items, folders: state.folders, links: state.links, expanded: openKeys }),
   [state.items, state.folders, state.links, openKeys, display.flat, display.ids, itemById]);
+  // A summary has no row in the tree, so the row of its paper stands for it.
+  const openedItem = selected.documentId ? itemById.get(selected.documentId) : undefined;
+  const treeItemId = openedItem && isSummary(openedItem) && openedItem.ownerId ? openedItem.ownerId : selected.documentId;
   const locationKeys = useMemo(() => {
-    const item = selected.documentId ? itemById.get(selected.documentId) : undefined; if (!item) return '';
+    const item = treeItemId ? itemById.get(treeItemId) : undefined; if (!item) return '';
     const owner = item.ownerId ? itemById.get(item.ownerId) : undefined;
     const keys = owner ? [canonicalItemKey(owner.id)] : [], seen = new Set<string>(); let folderId = (owner ?? item).folderId;
     while (folderId && !seen.has(folderId)) { seen.add(folderId); keys.push(canonicalFolderKey(folderId)); folderId = folderById.get(folderId)?.parentId ?? null; }
     return keys.join('|');
-  }, [selected.documentId, itemById, folderById]);
+  }, [treeItemId, itemById, folderById]);
   const visibleIds = useMemo(() => new Set(rows.filter(row => row.kind === 'item').map(row => row.id)), [rows]);
+  const currentRowId = selected.documentId && visibleIds.has(selected.documentId) ? selected.documentId : treeItemId;
   const checkedIds = checked.filter(id => visibleIds.has(id));
   const selectedFolder = state.folders.find(folder => folder.id === selectedFolderId);
   const selectionAttempted = useRef(false), selectionMounted = useRef(false);
@@ -453,23 +458,29 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       for (const id of draft.ids) revealFolder(itemById.get(id)?.folderId ?? null);
     }
     const before = new Set(library.getSnapshot().deletions.map(record => record.id));
-    const titles = draft.ids.map(id => itemById.get(id)?.title ?? '');
+    const titles = draft.ids.map(id => {
+      const item = itemById.get(id), paper = item && isSummary(item) && item.ownerId ? itemById.get(item.ownerId) : undefined;
+      return paper ? summaryLabel(paper.title) : item?.title ?? '';
+    });
     if (!await library.deleteItems(draft.ids, draft.childNotes)) return;
     setRelationDraft(null);
     // The record this delete made, if it can be found, is what "元に戻す" restores.
     const record = library.getSnapshot().deletions.find(value => !before.has(value.id) && draft.ids.some(id => value.itemIds.includes(id)));
     setDeleteNotice({ seq: ++deleteNoticeSeq.current, deletionId: record?.id, undoId: library.latestUndoId() ?? undefined,
       message: draft.ids.length === 1 ? `「${titles[0]}」を削除しました` : `${draft.ids.length}件の資料を削除しました` });
-    // The deleted document would otherwise stay open read-only; go back to the one before it.
+    // The deleted document would otherwise stay open read-only; go back to the one before it, or from a summary to its paper.
     const openId = navigation.getSnapshot().documentId;
-    if (record && openId && record.itemIds.includes(openId) && navigation.getSnapshot().back.length > 0) void navigation.back();
+    if (!record || !openId || !record.itemIds.includes(openId)) return;
+    const deleted = itemById.get(openId);
+    if (deleted && isSummary(deleted) && deleted.ownerId && !record.itemIds.includes(deleted.ownerId)) void navigation.openDocument(deleted.ownerId);
+    else if (navigation.getSnapshot().back.length > 0) void navigation.back();
   };
   const revealDeletion = (deletionId: string) => {
     const record = state.deletions.find(value => value.id === deletionId); if (!record) return false;
     for (const id of record.itemIds) {
       const deletedItem = deletedItemById.get(id); if (!deletedItem) continue;
       revealFolder(deletedItem.folderId);
-      if (deletedItem.ownerId) revealItems([deletedItem.ownerId]);
+      if (deletedItem.ownerId && !isSummary(deletedItem)) revealItems([deletedItem.ownerId]);
     }
     return true;
   };
@@ -556,7 +567,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       if (folder) setFolderDraft({ mode: 'remove', id: folder.id, title: folder.title, parentId: folder.parentId });
     }}>フォルダーを削除（内容を残す）</DropdownMenuItem>
   </>;
-  const renderItemMenu = (item: (typeof state.items)[number], startMove?: () => void) => <>
+  const renderItemMenu = (item: (typeof state.items)[number], startMove?: () => void) => {
+    // A search also finds summaries: one can be opened or deleted there, and everything else is done on its paper.
+    const ofPaper = isSummary(item) && item.ownerId !== null, summary = item.ownerId === null ? newestSummary(state.items, item.id) : undefined;
+    return <>
     {/* The box beside a title waits for a pointer to hover, so on a touch screen a selection starts here. */}
     <DropdownMenuItem disabled={!enabled || state.busy || formOpen} onClick={() => setChecked(values => values.includes(item.id) ? values.filter(value => value !== item.id) : [...values, item.id])}>
       {checked.includes(item.id) ? '選択から外す' : '選択（まとめて操作）'}
@@ -566,8 +580,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
     {isLibraryPaper(item) && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { void library.setRead([item.id], !item.read); }}>
       {item.read ? '未読にする' : '既読にする'}
     </DropdownMenuItem>}
-    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setRenaming({ itemId: item.id, title: item.title, expectedTitle: item.title })}>改名</DropdownMenuItem>
-    <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => editTags('replace', [item.id])}>タグを編集</DropdownMenuItem>
+    {!ofPaper && <>
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setRenaming({ itemId: item.id, title: item.title, expectedTitle: item.title })}>改名</DropdownMenuItem>
+      <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => editTags('replace', [item.id])}>タグを編集</DropdownMenuItem>
+    </>}
     {item.kind === 'pdf' && !item.ownerId && (
       <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setBibliographyDraft(createBibliographyDraft(item.id, item.title, item.metadata))}>書誌情報を編集</DropdownMenuItem>
     )}
@@ -578,17 +594,21 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => openLinkDraft([item.id])}>関連を追加</DropdownMenuItem>
       <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => setFolderDraft({ mode: 'move-items', ids: [item.id], title: '', parentId: item.folderId })}>フォルダーへ移動</DropdownMenuItem>
     </>}
-    {item.ownerId !== null && (item.kind === 'markdown' || item.kind === 'notebook') && (
+    {item.ownerId !== null && !ofPaper && (item.kind === 'markdown' || item.kind === 'notebook') && (
       <DropdownMenuItem disabled={!canEdit || formOpen} onClick={() => { revealFolder(itemById.get(item.ownerId!)?.folderId ?? null); void library.detachNotes([item.id]); }}>独立したノートにする</DropdownMenuItem>
     )}
-    {startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
-    <DropdownMenuSeparator />
+    {!ofPaper && startMove && <DropdownMenuItem disabled={!canEdit || formOpen} onClick={startMove}>並べ替え（位置を変える）</DropdownMenuItem>}
+    {!ofPaper && <DropdownMenuSeparator />}
+    {summary && <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => setRelationDraft({ mode: 'delete', ids: [summary.id], childNotes: 'detach' })}>要約を削除</DropdownMenuItem>}
     <DropdownMenuItem variant="destructive" disabled={!canEdit || formOpen} onClick={() => setRelationDraft({ mode: 'delete', ids: [item.id], childNotes: 'detach' })}>削除</DropdownMenuItem>
-  </>;
+    </>;
+  };
   // Once the new item has been opened, leaving it again does not bring the announcement back.
   const [openedCreatedId, setOpenedCreatedId] = useState<string | null>(null);
   if (state.createdId && state.createdId === selected.documentId && openedCreatedId !== state.createdId) setOpenedCreatedId(state.createdId);
-  const showCreatedBanner = !!state.createdId && state.createdId !== selected.documentId && state.createdId !== openedCreatedId;
+  const createdItem = state.createdId ? itemById.get(state.createdId) : undefined;
+  // Where a new summary is read is said beside the button that made it.
+  const showCreatedBanner = !!createdItem && !isSummary(createdItem) && state.createdId !== selected.documentId && state.createdId !== openedCreatedId;
   // The announcement fades by itself, so it does not stay in the list for good.
   const bannerId = showCreatedBanner ? state.createdId : null;
   useEffect(() => {
@@ -737,10 +757,10 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-max min-w-44">
-            <DropdownMenuItem disabled={!selected.documentId || !itemById.has(selected.documentId)} onClick={() => {
-              if (!selected.documentId) return;
-              void library.query.reveal(selected.documentId); revealItems([selected.documentId]);
-              setFocusedKey(canonicalItemKey(selected.documentId)); setFocusRequest(value => value + 1);
+            <DropdownMenuItem disabled={!treeItemId || !itemById.has(treeItemId)} onClick={() => {
+              if (!treeItemId) return;
+              void library.query.reveal(treeItemId); revealItems([treeItemId]);
+              setFocusedKey(canonicalItemKey(treeItemId)); setFocusRequest(value => value + 1);
             }}>開いている資料を一覧で探す</DropdownMenuItem>
             <DropdownMenuItem disabled={!enabled || state.busy || formOpen || !visibleIds.size} onClick={() => setChecked([...visibleIds])}>すべて選択</DropdownMenuItem>
             <DropdownMenuItem disabled={formOpen} onClick={() => { setSelectedFolderId(null); setSelectedOwnerId(null); }}>フォルダーの選択を解除</DropdownMenuItem>
@@ -951,7 +971,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
       renderItem={(id, row, actions) => {
         const item = itemById.get(id); if (!item) return null;
         const isChecked = checkedIds.includes(item.id);
-        const isCurrent = item.id === selected.documentId;
+        const isCurrent = item.id === currentRowId;
         const pdfSummary = item.kind === 'pdf' ? [
           typeof item.metadata.author === 'string' ? item.metadata.author : '',
           typeof item.metadata.year === 'string' ? item.metadata.year : '',
@@ -1041,7 +1061,7 @@ export function LibraryCatalogPanel({ binding, navigation, selection, receiving,
                 aria-label={`「${deletedItem.title}」を復元`}
                 onClick={() => {
                   revealFolder(deletedItem.folderId);
-                  if (deletedItem.ownerId) revealItems([deletedItem.ownerId]);
+                  if (deletedItem.ownerId && !isSummary(deletedItem)) revealItems([deletedItem.ownerId]);
                   void library.restoreDeleted(deletion.id);
                 }}>復元</Button>}
             </div>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LibrarySession } from '../../src/features/library/LibrarySession.ts';
+import { saveLibrarySummary, savedLibrarySummary } from '../../src/adapters/desktop/ai/saveLibrarySummary.ts';
 import { DurableEditRepository } from '../../src/runtime/edits/repository.ts';
 import { resourceHash } from '../../src/runtime/edits/contentPublication.ts';
 import { EditMemoryDatabase } from '../support/editMemoryDatabase.ts';
@@ -684,4 +685,25 @@ test('a generated note is published with its body and metadata under its owner; 
   assert.deepEqual(session.getSnapshot().items.find(item => item.id === id)!.metadata, { 'papeer.summary': 'v1' });
   const root = (await repository.read(id)).checkpoint.root;
   assert.equal(root.kind === 'markdown' && root.content, '# 要約');
+});
+
+test('a paper has one summary: making it again deletes the one before, which can be restored, and it goes with its paper', async () => {
+  const { session } = await setup(), live = () => session.getSnapshot().items.map(item => item.id).sort();
+  assert.equal(await session.create({ kind: 'notebook', title: 'paper' }), true); const ownerId = session.getSnapshot().createdId!;
+  assert.equal(await session.create({ kind: 'markdown', title: 'memo', ownerId }), true); const memo = session.getSnapshot().createdId!;
+  assert.equal(await saveLibrarySummary(session, { ownerId, content: '# first', article: 'a' }), true);
+  const first = session.getSnapshot().items.find(item => item.metadata['papeer.summary'] === 'v1')!;
+  assert.equal(savedLibrarySummary(session, ownerId, 'a'), true); assert.equal(savedLibrarySummary(session, ownerId, 'b'), false);
+  assert.equal(await session.detachNotes([first.id]), false, 'a summary never becomes a note of its own');
+
+  assert.equal(await saveLibrarySummary(session, { ownerId, content: '# second', article: 'b' }), true);
+  const second = session.getSnapshot().items.find(item => item.metadata['papeer.summary'] === 'v1')!;
+  assert.notEqual(second.id, first.id); assert.deepEqual(live(), [ownerId, memo, second.id].sort());
+  const record = session.getSnapshot().deletions.find(value => value.itemIds.includes(first.id))!;
+  assert.deepEqual(record.itemIds, [first.id]);
+  assert.equal(await session.restoreDeleted(record.id), true); assert.deepEqual(live(), [ownerId, memo, first.id, second.id].sort());
+
+  // Keeping the notes of a deleted paper keeps the reader's own, not its summaries.
+  assert.equal(await session.deleteItems([ownerId], 'detach'), true);
+  assert.deepEqual(live(), [memo]); assert.equal(session.getSnapshot().items[0].ownerId, null);
 });

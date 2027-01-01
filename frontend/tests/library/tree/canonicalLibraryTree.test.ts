@@ -70,6 +70,14 @@ test('tree keys and focus follow logical IDs through collapse, removal, and reor
   assert.equal(canonicalTreeFocus([...open].reverse(), open, 'item:a'), 'item:a');
   assert.equal(canonicalTreeFocus([], open, 'item:a'), null);
 });
+test('the summary of a paper has no row and does not make the paper expandable', () => {
+  const pdf: LibraryItem = { ...item('pdf', null), kind: 'pdf', resourceId: '00000000-0000-4000-8000-000000000001' };
+  const summary: LibraryItem = { ...item('summary', null, 'pdf'), metadata: { 'papeer.summary': 'v1' } };
+  const rows = (items: LibraryItem[]) => canonicalLibraryRows({ items, folders: [], expanded: new Set(['item:pdf']) }).map(row => [row.key, row.expandable]);
+  assert.deepEqual(rows([pdf, summary]), [['item:pdf', false]]);
+  assert.deepEqual(rows([pdf, summary, item('note', null, 'pdf', 1)]), [['item:pdf', true], ['item:note', false]]);
+  assert.deepEqual(rows([{ ...summary, ownerId: null }]), [['item:summary', false]], 'one without a paper stays within reach');
+});
 test('bilateral links appear after owned children, never expand, and focus parent on ArrowLeft', () => {
   const pdf: LibraryItem = { ...item('pdf-1', null, null, 0), kind: 'pdf', resourceId: '00000000-0000-4000-8000-000000000001' };
   const owned: LibraryItem = { ...item('owned-1', null, 'pdf-1', 0), kind: 'markdown' };

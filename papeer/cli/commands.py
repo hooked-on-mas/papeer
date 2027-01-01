@@ -600,7 +600,12 @@ def cmd_summarize(ctx: Context) -> int:
         notes = ["生成済みの要約を反映しました（ページ・モデルの指定は使っていません）。"]
     answer = ctx.call("ai/save-summary", {"id": prepared["id"], "replace": args.replace})
     data = answer["data"]
-    return ctx.done(answer, ("要約を作りました" if data["status"] == "created" else "要約はすでにあります") + f"（ノート {data['noteId']}）。", notes)
+    text = ("要約を作りました" if data["status"] == "created" else "要約はすでにあります") + f"（ノート {data['noteId']}）。"
+    if data.get("deletionId"):
+        text += f"前の要約は削除しました（戻すには restore {data['deletionId']}）。"
+    elif "deletionId" in data:
+        notes.append("前の要約を削除できませんでした。新しい要約は保存されていて、この PDF の要約になっています。")
+    return ctx.done(answer, text, notes)
 
 
 # --- sync ---

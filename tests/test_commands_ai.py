@@ -125,7 +125,7 @@ def test_summary_is_saved_once_as_the_papers_note(ai):
     assert (prepared["action"], prepared["noteId"]) == ("none", saved["noteId"])
 
 
-def test_replace_makes_the_summary_again_and_keeps_the_earlier_note(ai):
+def test_replace_makes_the_summary_again_and_deletes_the_earlier_note(ai):
     api, paper = ai
     assert data(api, "ai/prepare-source", id=paper, kind="summary", pages="1")["action"] == "generate"
     run_job(api, "summary", pages="1")
@@ -139,5 +139,9 @@ def test_replace_makes_the_summary_again_and_keeps_the_earlier_note(ai):
     run_job(api, "summary", pages="2")
     second = data(api, "ai/save-summary", id=paper, replace=True)
     assert second["status"] == "created" and second["noteId"] != first["noteId"]
+    assert data(api, "summary", id=paper)["id"] == second["noteId"]
+    # The earlier one is deleted like any other item, so restore brings it back; the new one stays the summary.
+    assert [item["id"] for item in data(api, "ls", owner=paper)] == [second["noteId"]]
+    assert data(api, "restore", deletionId=second["deletionId"])["restored"] == [first["noteId"]]
     assert data(api, "summary", id=paper)["id"] == second["noteId"]
     assert data(api, "note/show", id=first["noteId"])["content"] != data(api, "summary", id=paper)["content"]

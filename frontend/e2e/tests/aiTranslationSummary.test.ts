@@ -38,9 +38,18 @@ scenario('翻訳と要約を実行して資料へ登録し、本文と要約を�
   t.diagnostic('phase: switch between body and summary');
   const tabs = page.getByRole('navigation', { name: '本文と要約の切り替え' });
   await tabs.getByRole('button', { name: '要約', exact: true }).click();
-  await page.getByRole('heading', { name: '要約' }).first().waitFor();
+  // The stand-in AI answers with the evidence, which has the heading again.
+  await page.getByRole('heading', { name: 'サマリー', exact: true }).first().waitFor();
   await page.waitForTimeout(1500);
+  // A summary is only read, and it is not among the notes.
+  assert.equal(await page.getByRole('textbox', { name: 'Markdownノート', exact: true }).count(), 0);
   await tabs.getByRole('button', { name: '本文', exact: true }).click();
+  await open.waitFor();
+  await page.getByRole('button', { name: '付属ノート・添付を開く', exact: true }).click();
+  const panel = page.getByRole('region', { name: '付属ノート・添付', exact: true });
+  await panel.getByText('付属ノート・添付はまだありません。').waitFor();
+  await panel.getByRole('button', { name: '要約', exact: true }).click();
+  await panel.getByRole('heading', { name: 'サマリー', exact: true }).first().waitFor();
   await open.waitFor();
   assert.equal(await page.getByRole('alert').count(), 0);
 });
