@@ -322,7 +322,10 @@ export function useCanonicalPdfTextSelection(options: CanonicalPdfTextSelectionO
     // A finger needs a large target; with a mouse the same one hides the words beside the selection.
     className="size-11 rounded-full pointer-fine:size-5"
     style={{ position: 'fixed', left: rect.left, top: rect.top + rect.height - 8, transform: 'translateX(-50%)', padding: 0,
-      border: 0, background: 'transparent', pointerEvents: 'auto', touchAction: 'none', cursor: 'grab' }}>
+      // During a drag the moving handle can cover the next line. Let the
+      // browser resolve the caret on the text underneath until release.
+      border: 0, background: 'transparent', pointerEvents: !display.settled && options.hasContact() ? 'none' : 'auto',
+      touchAction: 'none', cursor: 'grab' }}>
     <span aria-hidden="true" className="mx-auto mt-2 block size-3.5 rounded-full bg-[#2563eb] pointer-fine:size-2" />
   </button>;
   const state = actions.valid();

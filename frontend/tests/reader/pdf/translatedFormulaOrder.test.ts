@@ -19,7 +19,13 @@ function layerFor(items: TextItem[]) {
     for (const span of moved) nodes.splice(nodes.indexOf(span), 1);
     nodes.splice(nodes.indexOf(node) + offset, count, ...moved);
   }
-  const layer = { querySelectorAll: () => nodes.slice() } as unknown as HTMLElement;
+  const layer = {
+    querySelectorAll: () => nodes.slice(), querySelector: () => null,
+    append(...others: Span[]) {
+      for (const span of others) nodes.splice(nodes.indexOf(span), 1);
+      nodes.push(...others);
+    },
+  } as unknown as HTMLElement;
   const content: TextContent = { items, styles: {}, lang: 'ja' };
   return { layer, content, nodes };
 }
@@ -96,4 +102,57 @@ test('leave in-order text, unrelated lines and a mismatched layer alone', () => 
   content.items.push(run('z', 31, 60, 8, 7));
   assert.equal(orderTranslatedFormulas(layer, content), content);
   assert.equal(nodes.map(node => node.textContent).join(''), '値は です。x');
+});
+
+test('dragging to a preserved final line does not traverse the header or equations in the other column', () => {
+  const items = [
+    run('t; θ(ω))', 9, 65, 32), run(' = x(z, t; ζ(ω)).', 43, 65, 60, 10, true),
+    run('A + B', 190, 66, 45), run('(3)', 260, 66, 10, 10, true),
+    run('ページの見出し', 10, 130, 75, 10, true),
+    run('確率変数', 10, 100, 40, 10, true), run('状態の等価な表現は', 10, 78, 90), run('x(z,', 100, 78, 14),
+    run('確率過程', 10, 50, 45, 10, true),
+    run('右の段の文章', 170, 82, 100, 10, true), run('次の文章', 170, 51, 45, 10, true),
+  ];
+  const { layer, content, nodes } = layerFor(items);
+  const ordered = orderTranslatedFormulas(layer, content);
+  const text = nodes.map(n => n.textContent);
+  assert.deepEqual(text.slice(text.indexOf('確率変数'), text.indexOf('確率過程')),
+    ['確率変数', '状態の等価な表現は', 'x(z,', 't; θ(ω))', ' = x(z, t; ζ(ω)).']);
+  assert.deepEqual(text.slice(-4), ['右の段の文章', 'A + B', '(3)', '次の文章']);
+  assert.deepEqual(ordered.items.map(item => 'str' in item ? item.str : ''), text);
+  assert.equal((ordered.items[text.indexOf(' = x(z, t; ζ(ω)).')] as TextItem).hasEOL, true);
+  assert.equal(items[0].str, 't; θ(ω))');
+});
+
+test('do not pull text from another column, a rotated margin, or a line already in order', () => {
+  const margin = { ...run('margin', 10, 70, 60), transform: [0, 10, -10, 0, 10, 70] };
+  const { layer, content } = layerFor([run('elsewhere', 180, 70, 25, 10, true), margin,
+    run('上の行', 10, 90, 95, 10, true), run('下の行', 10, 50, 95, 10, true),
+    run('x + 1', 15, 38, 40, 10, true), run('次の行', 10, 25, 95, 10, true)]);
+  assert.equal(orderTranslatedFormulas(layer, content), content);
+});
+
+test('repeated source forms do not insert hidden copies between translated paragraphs', () => {
+  const { layer, content } = layerFor([run('a = b', 12, 70, 35, 10, true), run('a = b', 12, 70, 35, 10, true),
+    run('上の行', 10, 90, 95, 10, true), run('下の行', 10, 50, 95, 10, true)]);
+  assert.equal(orderTranslatedFormulas(layer, content), content);
+});
+
+test('a short legacy label at the column edge does not send a selection to the page end', () => {
+  const { layer, content, nodes } = layerFor([
+    run('ベクトル', 140, 90, 40, 10, true), run('を考える。', 133, 78, 50, 10, true),
+    run('確率変数', 60, 66, 40, 10, true), run('θ : → ⊆Rnθ', 60, 78, 34, 6),
+  ]);
+  orderTranslatedFormulas(layer, content);
+  assert.equal(nodes.map(n => n.textContent).join(''), 'ベクトルθ : → ⊆Rnθを考える。確率変数');
+});
+
+test('a numbered display below the last paragraph belongs to that column', () => {
+  const { layer, content, nodes } = layerFor([
+    run('min J', 165, 50, 32, 10, true), run('x + y', 165, 35, 40), run('(5)', 235, 35, 12),
+    run('左の段', 10, 80, 95, 10, true), run('右の段', 150, 90, 100, 10, true), run('を求める。', 150, 70, 55, 10, true),
+  ]);
+  const ordered = orderTranslatedFormulas(layer, content);
+  assert.equal(nodes.map(n => n.textContent).join(''), '左の段右の段を求める。min Jx + y(5)');
+  assert.deepEqual(ordered.items.map(item => 'str' in item ? item.str : ''), nodes.map(n => n.textContent));
 });

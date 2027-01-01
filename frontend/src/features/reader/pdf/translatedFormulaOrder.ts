@@ -59,7 +59,15 @@ function translatedFormulaPlacements(items: TextItem[]) {
       const boundary = !gap || !gap.str || (side === 'after' ? line : gap).hasEOL
         || Math.abs(gap.transform[5] - line.transform[5]) > em;
       const slack = side === 'after' ? .5 * em : Math.min(3 * em, em + formula.width * .5);
-      if (boundary && Math.max(after, before) <= slack) position = { index: j, side };
+      if (!boundary) continue;
+      if (Math.max(after, before) <= slack) position = { index: j, side };
+      // Old translations can lose symbols from a leading search label.
+      // Require its left edge to match the column on an adjoining line.
+      else if (side === 'before' && before <= formula.width * 1.25 && prose.some(k =>
+        Math.abs(left(items[k]) - left(formula)) < .1 * em
+        && Math.abs(items[k].transform[5] - line.transform[5]) < 1.6 * em)) {
+        position ??= { index: j, side };
+      }
     }
     // A line can end in several adjacent images with no intervening prose.
     if (!position) {
@@ -77,13 +85,72 @@ function translatedFormulaPlacements(items: TextItem[]) {
   return placements;
 }
 
+type Row = { start: number; end: number; x: number; right: number; y: number; em: number; translated: boolean };
+
+/** A formula left on the source page (including the last line of a wrapped
+ * sentence) can precede ALL translated text in the PDF stream. Only insert
+ * such rows into an unambiguous vertical gap in the same column. */
+function preservedRowTargets(items: TextItem[]) {
+  const rows: Row[] = [];
+  let row: Row | undefined;
+  items.forEach((item, i) => {
+    if (!item.str || !horizontal(item)) { row = undefined; return; }
+    const y = item.transform[5];
+    if (!row || Math.abs(row.y - y) > .55 * Math.max(row.em, item.height)) {
+      if (!item.str.trim()) { row = undefined; return; }
+      row = { start: i, end: i, x: left(item), right: right(item), y, em: item.height, translated: false };
+      rows.push(row);
+    }
+    row.end = i;
+    if (item.str.trim()) row.right = Math.max(row.right, right(item));
+    row.translated ||= japanese.test(item.str);
+    if (item.hasEOL) row = undefined;
+  });
+  const targets = new Map<number, number>();
+  const first = rows.findIndex(r => r.translated);
+  if (first <= 0) return targets;
+  const sources = rows.slice(0, first);
+  const prose = rows.slice(first).filter(r => r.translated);
+  // A numbered display at the bottom can have no following sentence.
+  // Its equation number marks the bottom edge of the final column.
+  const last = prose[prose.length - 1], end = sources[sources.length - 1];
+  const following = rows.slice(first + 1, rows.indexOf(last) + 1);
+  if (end.y < last.y && /^\(\d+[a-z]?\)$/.test(items[end.end].str.trim())) {
+    following.push({ ...last, start: items.length, y: end.y - last.em });
+  }
+  const gaps = following.flatMap((below, i) => {
+    const above = rows[first + i], em = Math.max(above.em, below.em);
+    if (!above.translated || !below.translated || Math.abs(above.x - below.x) > 2 * em
+      || above.y - below.y < 1.6 * em) return [];
+    // A short heading next to an equation doesn't determine column width.
+    const x = Math.min(above.x, below.x);
+    const edge = prose.reduce((max, r) => Math.abs(r.x - x) <= em ? Math.max(max, r.right) : max, below.right);
+    return [{ above, below, x, edge, em }];
+  });
+  // A clipped form may expose dozens of copies of the same source page to
+  // PDF.js. A shared origin cannot tell us which copy is visible.
+  const origins = new Map<string, number>();
+  const origin = (r: Row) => r.x + ',' + r.y;
+  for (const r of sources) origins.set(origin(r), (origins.get(origin(r)) ?? 0) + 1);
+  for (const source of sources) {
+    if (origins.get(origin(source)) !== 1) continue;
+    const matches = gaps.filter(({ above, below, x, edge, em }) =>
+      source.y < above.y - .55 * em && source.y > below.y + .55 * em
+      && source.x >= x - em && source.right <= edge + em);
+    if (matches.length !== 1) continue;
+    for (let i = source.start; i <= source.end; i++) targets.set(i, matches[0].below.start);
+  }
+  return targets;
+}
+
 /** Move the actual selection spans and their PDF items together, before the
  * reader records the rendered layer. Keep PDF.js's shared text data untouched. */
 export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent): TextContent {
   const items = content.items.filter((item): item is TextItem => 'str' in item);
   if (items.length !== content.items.length) return content;
   const placements = translatedFormulaPlacements(items);
-  if (!placements.size) return content;
+  const rows = preservedRowTargets(items);
+  if (!placements.size && !rows.size) return content;
   const spans = layer.querySelectorAll<HTMLElement>('span[role="presentation"]');
   const nodes = new Map<number, HTMLElement>();
   let cursor = 0;
@@ -94,6 +161,12 @@ export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent
     nodes.set(i, span);
   }
   if (cursor !== spans.length) return content;
+  const insertions = new Map<number, number[]>();
+  for (const [i, target] of rows) {
+    const group = insertions.get(target) ?? [];
+    group.push(i);
+    insertions.set(target, group);
+  }
   const groups = new Map<number, number[]>();
   for (const [i, { index }] of placements) {
     // Search labels are flattened. Only a verified TeX binding can restore them.
@@ -103,7 +176,26 @@ export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent
     groups.set(index, group);
   }
   const ordered: TextItem[] = [];
+  const insertRows = (index: number) => {
+    const preserved = insertions.get(index);
+    if (preserved) {
+      // Keep the original symbol order, scripts and PDF.js line breaks.
+      const elements: Node[] = [];
+      for (const i of preserved) {
+        const span = nodes.get(i)!;
+        span.dataset.pdfUnresolved = 'true';
+        elements.push(span);
+        if (items[i].hasEOL && span.nextSibling?.nodeName === 'BR') elements.push(span.nextSibling);
+        ordered.push(items[i]);
+      }
+      const target = nodes.get(index) ?? layer.querySelector('.endOfContent');
+      if (target) target.before(...elements);
+      else layer.append(...elements);
+    }
+  };
   items.forEach((item, index) => {
+    if (rows.has(index)) return;
+    insertRows(index);
     if (placements.has(index)) {
       // A break, if present, belongs to the old location.
       if (item.hasEOL) ordered.push({ ...item, str: '' });
@@ -124,5 +216,6 @@ export function orderTranslatedFormulas(layer: HTMLElement, content: TextContent
     const line = replace ? group : [...before, index, ...after];
     line.forEach((i, offset) => ordered.push({ ...items[i], hasEOL: item.hasEOL && offset === line.length - 1 }));
   });
+  insertRows(items.length);
   return { ...content, items: ordered };
 }
